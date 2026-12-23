@@ -2,33 +2,29 @@ type ScanJobStatus = Extract<BackgroundJobStatus, { kind: 'scan' }>;
 
 import type { BackgroundJobStatus } from '@/model/generated';
 
-import { dispatchControl } from '@/native/invoke';
+import type { HostBridge } from '@/native/invoke';
 
 export interface JobApi {
   startScanJob(path?: string): Promise<ScanJobStatus>;
-  getBackgroundJob(id: string): Promise<BackgroundJobStatus | null>;
   cancelBackgroundJob(id: string): Promise<BackgroundJobStatus | null>;
 }
 
-async function startScanJob(path?: string): Promise<ScanJobStatus> {
-  const job = await dispatchControl({
-    command: 'plugin.scan.start',
-    params: { path: path ?? null },
-  });
-  if (job?.kind !== 'scan') throw new Error('Host returned a non-scan job for plugin.scan.start');
-  return job;
-}
+export function createJobApi(bridge: HostBridge): JobApi {
+  async function startScanJob(path?: string): Promise<ScanJobStatus> {
+    const job = await bridge.dispatchControl({
+      command: 'plugin.scan.start',
+      params: { path: path ?? null },
+    });
+    if (job?.kind !== 'scan') throw new Error('Host returned a non-scan job for plugin.scan.start');
+    return job;
+  }
 
-async function getBackgroundJob(id: string): Promise<BackgroundJobStatus | null> {
-  return dispatchControl({ command: 'job.get', params: { id } });
-}
+  async function cancelBackgroundJob(id: string): Promise<BackgroundJobStatus | null> {
+    return bridge.dispatchControl({ command: 'job.cancel', params: { id } });
+  }
 
-async function cancelBackgroundJob(id: string): Promise<BackgroundJobStatus | null> {
-  return dispatchControl({ command: 'job.cancel', params: { id } });
+  return {
+    startScanJob,
+    cancelBackgroundJob,
+  };
 }
-
-export const jobsApi: JobApi = {
-  startScanJob,
-  getBackgroundJob,
-  cancelBackgroundJob,
-};

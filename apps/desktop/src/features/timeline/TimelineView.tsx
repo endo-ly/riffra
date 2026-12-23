@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
-import type { AutomationTarget } from '@/model/generated';
-import { useSession, useSessionContext } from '@/session/session-context';
+import type { AutomationTarget, TrackId } from '@/model/generated';
+import {
+  useActiveSession,
+  useChangeHighlight,
+  useMirror,
+  useSessionActions,
+  useSessionApi,
+  useView,
+} from '@/session';
 import { TimelineRuler } from './TimelineRuler';
 import { TimelineToolbar } from './TimelineToolbar';
 import { TimelineTrackList } from './TimelineTrackList';
@@ -24,7 +31,6 @@ import { useTimelineDrop } from '@/features/timeline/hooks/useTimelineDrop';
 import { useTimelineShortcuts } from '@/features/timeline/hooks/useTimelineShortcuts';
 import { useTimelineTrackOperations } from '@/features/timeline/hooks/useTimelineTrackOperations';
 import { useWaveformAnalyses } from '@/features/timeline/hooks/useWaveformAnalyses';
-import { useChangeHighlight } from '@/features/history/hooks/useChangeHighlight';
 import styles from './TimelineView.module.css';
 
 interface TimelineViewProps {
@@ -33,26 +39,29 @@ interface TimelineViewProps {
 }
 
 export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
-  const { api } = useSessionContext();
-  const session = useSession((state) => state.project.boot!.canonical.session);
-  const work = useSession((state) => state.project.boot!.canonical.work);
-  const selection = useSession((state) => state.workspace.selection);
-  const setSelection = useSession((state) => state.workspace.setSelection);
-  const trackTargets = useSession((state) => state.workspace.automation.trackTargets);
-  const browserOpen = useSession((state) => state.workspace.browserOpen);
-  const toggleBrowser = useSession((state) => state.workspace.toggleBrowser);
-  const inspectorOpen = useSession((state) => state.workspace.inspectorOpen);
-  const toggleInspector = useSession((state) => state.workspace.toggleInspector);
-  const openMidiEditor = useSession((state) => state.workspace.openMidiEditor);
-  const toggleTrackAutomation = useSession((state) => state.workspace.toggleTrackAutomation);
-  const openDevices = useSession((state) => state.workspace.openDevices);
-  const transportStatus = useSession((state) => state.transport.status);
-  const playhead = useSession((state) => state.transport.playhead);
-  const activeDiagnostics = useSession((state) => state.runtime.projection.activeDiagnostics);
-  const hostGeneration = useSession((state) => state.host.connection.generation);
+  const api = useSessionApi();
+  const { canonical, session } = useActiveSession();
+  const { work } = canonical;
+  const selection = useView((view) => view.workspace.selection);
+  const trackTargets = useView((view) => view.workspace.automation.trackTargets);
+  const browserOpen = useView((view) => view.workspace.browserOpen);
+  const inspectorOpen = useView((view) => view.workspace.inspectorOpen);
+  const { workspace, transport } = useSessionActions();
+  const {
+    setSelection,
+    toggleBrowser,
+    toggleInspector,
+    openMidiEditor,
+    toggleTrackAutomation,
+    openDevices,
+  } = workspace;
+  const { playhead } = transport;
+  const transportStatus = useMirror((mirror) => mirror.transportStatus);
+  const activeDiagnostics = useMirror((mirror) => mirror.runtimeProjection.activeDiagnostics);
+  const hostGeneration = useMirror((mirror) => mirror.hostScope.hostGeneration);
   const [tool, setTool] = useState<TimelineTool>('select');
   const [snap, setSnap] = useState<SnapGrid>('1/16');
-  const [trackSizes, setTrackSizes] = useState<Record<string, TrackSize>>({});
+  const [trackSizes, setTrackSizes] = useState<Partial<Record<TrackId, TrackSize>>>({});
   const [rulerMode, setRulerMode] = useState<'bars' | 'time'>('bars');
   const { arrangement } = session;
   const { timebase } = arrangement;

@@ -17,6 +17,7 @@ import type { TransportStatus } from '@/model/generated';
 import { useWaveformAnalyses } from '@/features/timeline/hooks/useWaveformAnalyses';
 import { useClipInteractions } from '@/features/timeline/hooks/useClipInteractions';
 import { TestSessionProvider } from '@/test/support/session-provider';
+import { loadHistory } from '@/test/support/load-history';
 import { renderWithSession } from '@/test/support/session-provider';
 import {
   canonicalState,
@@ -25,7 +26,7 @@ import {
   defaultWork,
 } from '@/native/preview/fixtures';
 import { DEFAULT_TRACK_WORK } from '@/model/work';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId, asTrackId, asClipId } from '@/model/ids';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 import type { TimelineTrack } from '@/features/timeline/TimelineTrack';
 import { TRACK_HEADER_WIDTH } from '@/features/timeline/model/timeline-layout';
@@ -48,7 +49,7 @@ function mergeTrack(id: string, kind: Track['kind']): Track {
   return {
     externalAudioSourceTrackIds: [],
     panLaw: 'equalPower',
-    id,
+    id: asTrackId(id),
     name: id,
     kind,
     gainDb: 0,
@@ -59,10 +60,10 @@ function mergeTrack(id: string, kind: Track['kind']): Track {
 
 function mergeAudioClip(id: string, startTick: number, sourceStart: number): AudioClip {
   return {
-    id,
+    id: asClipId(id),
     name: id,
-    trackId: 'track:audio',
-    assetId: toAssetId('asset:audio'),
+    trackId: asTrackId('track:audio'),
+    assetId: asAssetId('asset:audio'),
     startTick,
     sourceRange: { start: sourceStart, end: sourceStart + 48_000 },
     sourceSampleRate: 48_000,
@@ -97,9 +98,9 @@ function mergeMidiClip(
   };
   return {
     instrumentControlEvents: [],
-    id,
+    id: asClipId(id),
     name: id,
-    trackId: 'track:instrument',
+    trackId: asTrackId('track:instrument'),
     startTick,
     durationTicks,
     notes: [
@@ -126,9 +127,9 @@ describe('TimelineView', () => {
     const select = vi.fn();
     const next = structuredClone(session);
     next.arrangement.audioClips = [
-      { ...clip, id: 'unrelated', trackId: 'other', startTick: 960 },
+      { ...clip, id: asClipId('unrelated'), trackId: asTrackId('other'), startTick: 960 },
       clip,
-      { ...clip, id: 'right', startTick: 960 },
+      { ...clip, id: asClipId('right'), startTick: 960 },
     ];
     const mutation = api.mutationResult(next);
     mutation.createdEntityIds.audioClips = ['right'];
@@ -246,7 +247,7 @@ describe('TimelineView', () => {
     const analyze = vi.fn(async (assetId: string) => analysisFor(assetId));
     api.analyzeAsset = analyze;
     const first = mergeAudioClip('clip:a', 0, 0);
-    const second = { ...mergeAudioClip('clip:b', 960, 0), assetId: toAssetId('asset:audio:two') };
+    const second = { ...mergeAudioClip('clip:b', 960, 0), assetId: asAssetId('asset:audio:two') };
     function WaveformProbe({ clips }: { clips: AudioClip[] }) {
       const analyses = useWaveformAnalyses(clips);
       return <output data-testid="analyses">{JSON.stringify(analyses)}</output>;
@@ -278,17 +279,17 @@ describe('TimelineView', () => {
     session.arrangement.tracks.push(mergeTrack('track:audio', 'audio'));
     session.arrangement.audioClips.push(mergeAudioClip('clip:audio', 0, 0));
     const api = createFakeNativeApi();
-    const { store } = renderWorkspace(api, { session });
+    const { session: testSession } = renderWorkspace(api, { session });
     await act(() => Promise.resolve());
     trackRenders.count = 0;
 
     // Act
     act(() => {
-      store.getState().transport.seekLocally(1_920);
+      testSession.actions.transport.seekLocally(1_920);
     });
 
     // Assert
-    expect(store.getState().transport.displayTick).toBe(1_920);
+    expect(testSession.store.getState().mirror.transportDisplayTick).toBe(1_920);
     expect(trackRenders.count).toBe(0);
   });
 
@@ -375,11 +376,11 @@ describe('TimelineView', () => {
       ['track:soloed', false, true],
       ['track:other', false, false],
     ] as const) {
-      work.tracks[id] = { ...DEFAULT_TRACK_WORK, muted, solo };
+      work.tracks[asTrackId(id)] = { ...DEFAULT_TRACK_WORK, muted, solo };
       session.arrangement.tracks.push({
         externalAudioSourceTrackIds: [],
         panLaw: 'equalPower' as const,
-        id,
+        id: asTrackId(id),
         name: id,
         kind: 'instrument',
         gainDb: 0,
@@ -423,7 +424,7 @@ describe('TimelineView', () => {
       ).toBe(!solo);
 
       const next = structuredClone(work);
-      next.tracks['track:soloed'].solo = solo;
+      next.tracks[asTrackId('track:soloed')]!.solo = solo;
       await act(async () => resolveUpdate(api.mutationResult(session, {}, next)));
       expect(
         container.querySelector('[data-track-id="track:other"]')?.hasAttribute('data-inaudible'),
@@ -528,7 +529,7 @@ describe('TimelineView', () => {
         recordingPhase: 'recording',
         recordingStartTick: 960,
         recordingPassOrdinal: 2,
-        armedTrackIds: ['track:audio'],
+        armedTrackIds: [asTrackId('track:audio')],
         discontinuity: 1,
       });
     });
@@ -547,11 +548,11 @@ describe('TimelineView', () => {
 
   it('keeps an unavailable clip on the timeline and labels its missing source', async () => {
     const session = defaultSession();
-    const assetId = toAssetId('asset:018f85b9-5fe1-7ef2-91d8-e6b4e665d41a');
+    const assetId = asAssetId('asset:018f85b9-5fe1-7ef2-91d8-e6b4e665d41a');
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:audio',
+      id: asTrackId('track:audio'),
       name: 'Audio',
       kind: 'audio',
       gainDb: 0,
@@ -559,9 +560,9 @@ describe('TimelineView', () => {
       effects: [],
     });
     session.arrangement.audioClips.push({
-      id: 'clip:missing',
+      id: asClipId('clip:missing'),
       name: 'Lost Take',
-      trackId: 'track:audio',
+      trackId: asTrackId('track:audio'),
       assetId,
       startTick: 0,
       sourceRange: { start: 0, end: 48_000 },
@@ -596,7 +597,7 @@ describe('TimelineView', () => {
     const runtimeProjectionStatus = {
       ...api.runtimeProjection,
       activeDiagnostics: {
-        unavailableClipIds: ['clip:missing'],
+        unavailableClipIds: [asClipId('clip:missing')],
         missingDeviceIds: [],
         quarantinedDeviceIds: [],
       },
@@ -704,7 +705,7 @@ describe('TimelineView', () => {
       {
         externalAudioSourceTrackIds: [],
         panLaw: 'equalPower' as const,
-        id: 'track:audio',
+        id: asTrackId('track:audio'),
         name: 'Audio',
         kind: 'audio',
         gainDb: 0,
@@ -714,7 +715,7 @@ describe('TimelineView', () => {
       {
         externalAudioSourceTrackIds: [],
         panLaw: 'equalPower' as const,
-        id: 'track:instrument',
+        id: asTrackId('track:instrument'),
         name: 'Instrument',
         kind: 'instrument',
         gainDb: 0,
@@ -723,10 +724,10 @@ describe('TimelineView', () => {
       },
     );
     session.arrangement.audioClips.push({
-      id: 'clip:movable-audio',
+      id: asClipId('clip:movable-audio'),
       name: 'Movable audio',
-      trackId: 'track:audio',
-      assetId: toAssetId('asset:audio'),
+      trackId: asTrackId('track:audio'),
+      assetId: asAssetId('asset:audio'),
       startTick: 0,
       sourceRange: { start: 0, end: 48_000 },
       sourceSampleRate: 48_000,
@@ -812,7 +813,7 @@ describe('TimelineView', () => {
       clipId: 'clip:off-grid',
       trackId: 'track:target',
     });
-    expect(movedClips[0].startTick).not.toBe(1_100);
+    expect(movedClips[0]!.startTick).not.toBe(1_100);
   });
 
   it('adds a Track from the context menu on the empty area below the Tracks', async () => {
@@ -821,7 +822,7 @@ describe('TimelineView', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:instrument',
+      id: asTrackId('track:instrument'),
       name: 'Instrument',
       kind: 'instrument',
       gainDb: 0,
@@ -912,9 +913,9 @@ describe('TimelineView', () => {
     session.arrangement.midiClips.push(
       {
         instrumentControlEvents: [],
-        id: 'clip:fit-start',
+        id: asClipId('clip:fit-start'),
         name: 'Fit start',
-        trackId: 'track:unused',
+        trackId: asTrackId('track:unused'),
         startTick: 0,
         durationTicks: 960,
         notes: [],
@@ -924,9 +925,9 @@ describe('TimelineView', () => {
       },
       {
         instrumentControlEvents: [],
-        id: 'clip:fit-end',
+        id: asClipId('clip:fit-end'),
         name: 'Fit end',
-        trackId: 'track:unused',
+        trackId: asTrackId('track:unused'),
         startTick: 2880,
         durationTicks: 960,
         notes: [],
@@ -967,7 +968,7 @@ describe('TimelineView', () => {
     const added = defaultWork();
     added.markers.push({ id: 'marker:1', name: 'Marker 1', tick: 960 });
     const renamed = structuredClone(added);
-    renamed.markers[0].name = 'Verse';
+    renamed.markers[0]!.name = 'Verse';
     const removed = structuredClone(renamed);
     removed.markers = [];
     const api = createFakeNativeApi({
@@ -1045,11 +1046,11 @@ describe('TimelineView', () => {
         },
       ],
     });
-    const { container, store } = renderWorkspace(api, { session });
-    await store.getState().history.refreshList();
+    const { container, session: testSession } = renderWorkspace(api, { session });
+    await loadHistory(testSession);
     act(() => {
-      store.getState().workspace.toggleLowerView('history');
-      store.getState().history.selectGroup(0);
+      testSession.actions.workspace.toggleLowerView('history');
+      testSession.actions.history.selectGroup(0);
     });
 
     // Assert: track group highlights only that track's lane
@@ -1061,12 +1062,12 @@ describe('TimelineView', () => {
     expect(container.querySelector('[data-change-highlight="ruler"]')).not.toBeInTheDocument();
 
     // Act & Assert: song-level group highlights the ruler instead
-    act(() => store.getState().history.selectGroup(1));
+    act(() => testSession.actions.history.selectGroup(1));
     expect(container.querySelector('[data-change-highlight="ruler"]')).toBeInTheDocument();
     expect(container.querySelector('[data-change-highlight="lane"]')).not.toBeInTheDocument();
 
     // Act & Assert: deselect clears highlight
-    act(() => store.getState().history.selectGroup(null));
+    act(() => testSession.actions.history.selectGroup(null));
     expect(container.querySelector('[data-change-highlight]')).not.toBeInTheDocument();
   });
 });

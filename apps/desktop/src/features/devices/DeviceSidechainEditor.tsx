@@ -1,22 +1,26 @@
 import type {
+  SidechainSendId,
+  DeviceId,
   Arrangement,
   ArrangementMutationResult,
   DeviceSidechainCapability,
   EffectOwner,
+  SidechainSend,
 } from '@/model/generated';
-import { useSession, useSessionContext } from '@/session/session-context';
-import { SidechainSendControls } from '@/features/mixer/SidechainSendControls';
+import { useActiveSession, useSessionApi, useSidechainSendControl } from '@/session';
+import { SidechainSendControls } from '@/shared/ui/audio/SidechainSendControls';
 import controls from '@/shared/ui/controls.module.css';
 import styles from './Devices.module.css';
+import { asTrackId } from '@/model/ids';
 
 interface DeviceSidechainEditorProps {
   arrangement: Arrangement;
   owner: EffectOwner;
-  deviceId: string;
+  deviceId: DeviceId;
   capabilities: DeviceSidechainCapability;
   isInstrument: boolean;
   commit: (operation: Promise<ArrangementMutationResult>) => void;
-  onOpenAutomation: (sidechainSendId: string) => void;
+  onOpenAutomation: (sidechainSendId: SidechainSendId) => void;
 }
 
 export function DeviceSidechainEditor({
@@ -28,8 +32,8 @@ export function DeviceSidechainEditor({
   commit,
   onOpenAutomation,
 }: DeviceSidechainEditorProps) {
-  const { api } = useSessionContext();
-  const sessionId = useSession((state) => state.project.boot?.canonical.session.sessionId ?? '');
+  const api = useSessionApi();
+  const sessionId = useActiveSession((active) => active.session.sessionId);
   const sends = arrangement.mixer.sidechainSends.filter((send) => send.targetDeviceId === deviceId);
   if (isInstrument || (!capabilities.available && sends.length === 0)) return null;
   const canAddSource = capabilities.mono || capabilities.stereo;
@@ -53,7 +57,14 @@ export function DeviceSidechainEditor({
           disabled={!canAddSource || !candidates.length}
           onChange={(event) => {
             if (event.currentTarget.value)
-              commit(api.addSidechainSend(event.currentTarget.value, deviceId, -6, 'postFader'));
+              commit(
+                api.addSidechainSend(
+                  asTrackId(event.currentTarget.value),
+                  deviceId,
+                  -6,
+                  'postFader',
+                ),
+              );
           }}
         >
           <option value="">+ Add Source</option>
@@ -70,7 +81,7 @@ export function DeviceSidechainEditor({
         </p>
       )}
       {sends.map((send) => (
-        <SidechainSendControls
+        <SourceSidechain
           key={send.id}
           sessionId={sessionId}
           send={send}
@@ -84,5 +95,28 @@ export function DeviceSidechainEditor({
       ))}
       {!candidates.length && <p className={controls.hint}>All Tracks already feed this device.</p>}
     </section>
+  );
+}
+
+function SourceSidechain({
+  sessionId,
+  send,
+  endpointName,
+  commit,
+  onOpenAutomation,
+}: {
+  sessionId: string;
+  send: SidechainSend;
+  endpointName: string;
+  commit: (operation: Promise<ArrangementMutationResult>) => void;
+  onOpenAutomation: () => void;
+}) {
+  const control = useSidechainSendControl(send, { sessionId, commit });
+  return (
+    <SidechainSendControls
+      {...control}
+      endpointName={endpointName}
+      onOpenAutomation={onOpenAutomation}
+    />
   );
 }

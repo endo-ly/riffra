@@ -1,3 +1,4 @@
+import { asClipId, asTrackId } from '@/model/ids';
 import { describe, expect, it } from 'vitest';
 import type { AudioClip, MidiClip, ProjectTimebase } from '@/model/generated';
 import {
@@ -16,8 +17,8 @@ const timebase: ProjectTimebase = {
 
 function audioClip(): AudioClip {
   return {
-    id: 'clip:1',
-    trackId: 'audio:1',
+    id: asClipId('clip:1'),
+    trackId: asTrackId('audio:1'),
     assetId: 'asset:test' as AudioClip['assetId'],
     startTick: 0,
     sourceRange: { start: 0, end: 1_000 },
@@ -38,9 +39,9 @@ function audioClip(): AudioClip {
 function midiClip(): MidiClip {
   return {
     instrumentControlEvents: [],
-    id: 'midi-clip:1',
+    id: asClipId('midi-clip:1'),
     name: 'MIDI',
-    trackId: 'instrument:1',
+    trackId: asTrackId('instrument:1'),
     startTick: 100,
     durationTicks: 960,
     notes: [],
@@ -55,27 +56,27 @@ describe('clip interaction calculations', () => {
     expect(
       trackIdAtPointer(
         [
-          { trackId: 'audio:1', top: 0, bottom: 70 },
-          { trackId: 'audio:2', top: 70, bottom: 140 },
+          { trackId: asTrackId('audio:1'), top: 0, bottom: 70 },
+          { trackId: asTrackId('audio:2'), top: 70, bottom: 140 },
         ],
         100,
-        'audio:1',
+        asTrackId('audio:1'),
       ),
     ).toBe('audio:2');
-    expect(trackIdAtPointer([], 100, 'audio:1')).toBe('audio:1');
+    expect(trackIdAtPointer([], 100, asTrackId('audio:1'))).toBe('audio:1');
   });
 
   it('preserves the selection spacing when a negative move reaches Tick zero', () => {
     expect(
       buildClipMovesFromDelta(
         [
-          { id: 'clip:1', startTick: 40, trackId: 'audio:1' },
-          { id: 'clip:2', startTick: 120, trackId: 'audio:2' },
+          { id: asClipId('clip:1'), startTick: 40, trackId: asTrackId('audio:1') },
+          { id: asClipId('clip:2'), startTick: 120, trackId: asTrackId('audio:2') },
         ],
-        'audio:1',
-        'audio:2',
+        asTrackId('audio:1'),
+        asTrackId('audio:2'),
         -80,
-        ['audio:1', 'audio:2', 'audio:3'],
+        ['audio:1', 'audio:2', 'audio:3'].map(asTrackId),
       ),
     ).toEqual([
       { clipId: 'clip:1', startTick: 0, trackId: 'audio:2' },

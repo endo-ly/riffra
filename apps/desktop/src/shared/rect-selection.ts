@@ -6,12 +6,12 @@ interface ClientRect {
 }
 
 /** Returns the ids of the elements under `container` whose bounds touch `rect`. */
-export function idsInClientRect(
+export function idsInClientRect<Id extends string>(
   container: ParentNode,
   selector: string,
-  readId: (element: HTMLElement) => string | undefined,
+  readId: (element: HTMLElement) => Id | undefined,
   rect: ClientRect,
-): string[] {
+): Id[] {
   return Array.from(container.querySelectorAll<HTMLElement>(selector))
     .filter((element) => {
       const bounds = element.getBoundingClientRect();
@@ -23,5 +23,5 @@ export function idsInClientRect(
       );
     })
     .map(readId)
-    .filter((id): id is string => id !== undefined);
+    .filter((id): id is Id => id !== undefined);
 }

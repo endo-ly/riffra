@@ -7,7 +7,7 @@ import {
   type SetStateAction,
   type RefObject,
 } from 'react';
-import type { MidiClip, MidiNote, MidiNoteInput } from '@/model/generated';
+import type { ClipId, MidiClip, MidiNote, MidiNoteInput } from '@/model/generated';
 import type { usePointerGesture } from '@/shared/hooks/usePointerGesture';
 import {
   buildNoteDragPreview,
@@ -27,10 +27,10 @@ interface Options {
   setLastNoteLength: Dispatch<SetStateAction<number | null>>;
   auditionNote: (pitch: number, velocity: number, duration?: number) => void;
   selectAddedNotes: (operation: NoteEdit) => NoteEdit;
-  onInsertNotes: (clipId: string, notes: MidiNoteInput[]) => NoteEdit;
-  onUpdateNote: (clipId: string, note: MidiNote) => NoteEdit;
+  onInsertNotes: (clipId: ClipId, notes: MidiNoteInput[]) => NoteEdit;
+  onUpdateNote: (clipId: ClipId, note: MidiNote) => NoteEdit;
   onUpdateNotes: (
-    clipId: string,
+    clipId: ClipId,
     updates: { noteId: string; patch: Partial<MidiNote> }[],
   ) => NoteEdit;
 }
@@ -75,8 +75,9 @@ export function useNoteDrag({
       return;
     }
     const canonicalMatches = previews.every((preview) => {
-      const canonical = canonicalNotes.get(preview.id)!;
+      const canonical = canonicalNotes.get(preview.id);
       return (
+        canonical !== undefined &&
         canonical.note === preview.note &&
         canonical.startTick === preview.startTick &&
         canonical.durationTicks === preview.durationTicks &&
@@ -93,6 +94,8 @@ export function useNoteDrag({
     note: MidiNote,
     mode: NoteDragMode,
   ) => {
+    if (!clip) return;
+    const activeClip = clip;
     editorRef.current?.focus();
     event.stopPropagation();
     setLastNoteLength(note.durationTicks);
@@ -100,7 +103,7 @@ export function useNoteDrag({
     const originY = event.clientY;
     const copying = mode === 'move' && (event.ctrlKey || event.metaKey);
     const movingNoteIds = selectedNoteIds.has(note.id) ? selectedNoteIds : new Set([note.id]);
-    const originNotes = clip!.notes.filter((candidate) => movingNoteIds.has(candidate.id));
+    const originNotes = activeClip.notes.filter((candidate) => movingNoteIds.has(candidate.id));
     let preview = note;
     let previewNotes = Object.fromEntries(
       originNotes.map((candidate) => [candidate.id, candidate]),
@@ -154,14 +157,16 @@ export function useNoteDrag({
       moved ||= travelled(pointer);
       preview = moved ? updatePreview(pointer) : note;
       previewNotes = buildPreviewNotes(preview);
-      const changed = originNotes.some((candidate) => {
+      const edits = originNotes.flatMap((candidate) => {
         const next = previewNotes[candidate.id];
-        return (
+        return next ? [{ candidate, next }] : [];
+      });
+      const changed = edits.some(
+        ({ candidate, next }) =>
           next.startTick !== candidate.startTick ||
           next.note !== candidate.note ||
-          next.durationTicks !== candidate.durationTicks
-        );
-      });
+          next.durationTicks !== candidate.durationTicks,
+      );
       // A drag that edited notes ends without the click that would reselect them.
       suppressNoteClickRef.current = changed;
       if (!changed) {
@@ -174,9 +179,8 @@ export function useNoteDrag({
       if (copying) {
         operation = selectAddedNotes(
           onInsertNotes(
-            clip!.id,
-            originNotes.map((candidate) => {
-              const next = previewNotes[candidate.id];
+            activeClip.id,
+            edits.map(({ next }) => {
               return {
                 ...(next.lyric === undefined ? {} : { lyric: next.lyric }),
                 pitch: next.note,
@@ -190,9 +194,8 @@ export function useNoteDrag({
         );
       } else if (originNotes.length > 1) {
         operation = onUpdateNotes(
-          clip!.id,
-          originNotes.map((candidate) => {
-            const next = previewNotes[candidate.id];
+          activeClip.id,
+          edits.map(({ candidate, next }) => {
             return {
               noteId: candidate.id,
               patch:
@@ -205,7 +208,7 @@ export function useNoteDrag({
           }),
         );
       } else {
-        operation = onUpdateNote(clip!.id, preview);
+        operation = onUpdateNote(activeClip.id, preview);
       }
       setDragging((current) =>
         current?.gestureId === gestureId
@@ -228,6 +231,7 @@ function sameDragPreview(a: Record<string, MidiNote>, b: Record<string, MidiNote
     const left = a[id];
     const right = b[id];
     return (
+      left !== undefined &&
       right !== undefined &&
       left.note === right.note &&
       left.startTick === right.startTick &&

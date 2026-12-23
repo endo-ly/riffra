@@ -1,10 +1,10 @@
 import type { RuntimeProjectionStatus, Track } from '@/model/generated';
-import type { RuntimeSlice } from '@/session/slices/runtime';
+import type { HostMirrorState } from '@/session';
 import { fileName } from '@/shared/path';
 
 type ProjectionState = Pick<
-  RuntimeSlice,
-  'projection' | 'projectionFailure' | 'projectionRetrying'
+  HostMirrorState,
+  'runtimeProjection' | 'runtimeProjectionFailure' | 'projectionRetrying'
 >;
 type LoadProgress = NonNullable<RuntimeProjectionStatus['loadProgress']>;
 
@@ -45,7 +45,7 @@ const PHASE_LABELS: Record<LoadProgress['stage']['phase'], string> = {
 // source of truth: authoring-only edits advance the canonical revision without
 // requiring a new audio graph.
 function isPreparing(state: ProjectionState) {
-  const { projection } = state;
+  const { runtimeProjection: projection } = state;
   return (
     projection.loadProgress != null ||
     state.projectionRetrying ||
@@ -76,18 +76,18 @@ export function instrumentLoading(
 
 /** Names audio preparation that runs without loading devices, for the audio status. */
 export function preparationLabel(state: ProjectionState): string | null {
-  if (state.projection.loadProgress || !isPreparing(state)) return null;
+  if (state.runtimeProjection.loadProgress || !isPreparing(state)) return null;
   return state.projectionRetrying ? 'Retrying audio preparation' : 'Preparing audio';
 }
 
 /** Describes a playback condition left behind by the last audio preparation. */
 export function playbackProblem(state: ProjectionState): PlaybackProblem | null {
   if (isPreparing(state)) return null;
-  const { projection } = state;
+  const { runtimeProjection: projection } = state;
   if (projection.state === 'failed') {
     return {
       kind: 'failed',
-      message: state.projectionFailure ?? 'Audio preparation failed.',
+      message: state.runtimeProjectionFailure ?? 'Audio preparation failed.',
     };
   }
   const missingSources = projection.activeDiagnostics?.unavailableClipIds.length ?? 0;

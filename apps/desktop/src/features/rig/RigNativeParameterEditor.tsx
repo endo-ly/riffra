@@ -6,14 +6,19 @@ import type {
   InternalParamValue,
 } from '@/model/generated';
 import { errorText } from '@/shared/errors';
-import { useSession, useSessionContext } from '@/session/session-context';
-import { useSessionRead } from '@/session/hooks/useSessionRead';
-import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
+import {
+  selectSession,
+  useMirror,
+  usePreviewedValue,
+  useSessionActions,
+  useSessionApi,
+  useSessionQuery,
+} from '@/session';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
 import controls from '@/shared/ui/controls.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
-import { NativeEffectModeSelect } from '@/features/devices/NativeEffectModeSelect';
-import deviceStyles from '@/features/devices/Devices.module.css';
+import { NativeEffectModeSelect } from '@/shared/ui/devices/NativeEffectModeSelect';
+import deviceStyles from '@/shared/ui/devices/DeviceParameters.module.css';
 
 interface RigNativeParameterEditorProps {
   rigId: string;
@@ -28,7 +33,7 @@ interface RigParameterSliderProps {
 }
 
 function RigParameterSlider({ rigId, deviceId, parameter, onCommit }: RigParameterSliderProps) {
-  const sessionId = useSession((state) => state.project.boot?.canonical.session.sessionId ?? '');
+  const sessionId = useMirror((mirror) => selectSession(mirror)?.sessionId ?? '');
   const min = parameter.min ?? 0;
   const max = parameter.max ?? 1;
   const committed = typeof parameter.nativeValue === 'number' ? parameter.nativeValue : min;
@@ -61,8 +66,8 @@ function RigParameterSlider({ rigId, deviceId, parameter, onCommit }: RigParamet
 
 /** Catalog-driven parameter controls for one native effect inside a Rig. */
 export function RigNativeParameterEditor({ rigId, effect }: RigNativeParameterEditorProps) {
-  const { api } = useSessionContext();
-  const rigStore = useSession((state) => state.rig);
+  const api = useSessionApi();
+  const { rig: rigActions } = useSessionActions();
   const [error, setError] = useState<string | null>(null);
   const effectType = effect.source.type === 'internal' ? effect.source.effectType : undefined;
   const paramsKey =
@@ -77,7 +82,7 @@ export function RigNativeParameterEditor({ rigId, effect }: RigNativeParameterEd
     }),
     [api, rigId, effect.id, paramsKey],
   );
-  const { data } = useSessionRead(request);
+  const { data } = useSessionQuery(request);
   const parameters = data ?? [];
 
   const commitParams = async (
@@ -86,7 +91,7 @@ export function RigNativeParameterEditor({ rigId, effect }: RigNativeParameterEd
   ) => {
     setError(null);
     try {
-      await rigStore.setNativeEffectParams(rigId, effect.id, params, nextEffectType);
+      await rigActions.setNativeEffectParams(rigId, effect.id, params, nextEffectType);
     } catch (cause) {
       setError(errorText(cause));
     }
@@ -95,7 +100,7 @@ export function RigNativeParameterEditor({ rigId, effect }: RigNativeParameterEd
   const commitParameter = async (parameterId: string, value: number) => {
     setError(null);
     try {
-      await rigStore.setNativeEffectParams(rigId, effect.id, { [parameterId]: value });
+      await rigActions.setNativeEffectParams(rigId, effect.id, { [parameterId]: value });
       return true;
     } catch (cause) {
       setError(errorText(cause));

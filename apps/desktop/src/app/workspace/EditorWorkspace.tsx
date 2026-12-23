@@ -1,11 +1,13 @@
 import { useRef, type CSSProperties } from 'react';
-import { useSession } from '@/session/session-context';
 import {
+  isTrackInstrumentPlayable,
   selectHostReady,
   selectRuntimeReady,
-  selectTrackInstrumentPlayable,
   selectTrack,
-} from '@/session/selectors';
+  useMirror,
+  useMissingDeviceIds,
+  useView,
+} from '@/session';
 import { useLivePlay } from '@/features/live-input/hooks/useLivePlay';
 import { LiveInputToggle } from '@/features/live-input/LiveInputToggle';
 import { TimelineView } from '@/features/timeline/TimelineView';
@@ -14,16 +16,16 @@ import { useWorkspaceShortcuts } from '@/app/workspace/hooks/useWorkspaceShortcu
 import { WorkspaceLowerArea } from './WorkspaceLowerArea';
 import styles from './EditorWorkspace.module.css';
 
-export function EditorWorkspace() {
+export function EditorWorkspace({ onOpenMixdown }: { onOpenMixdown: () => void }) {
   const workspaceRef = useRef<HTMLElement>(null);
-  const focusedTrackId = useSession((state) => state.workspace.focusedTrackId);
-  const playSurfaceOpen = useSession(
-    (state) => state.workspace.lower.view === 'playSurface' && !state.workspace.lower.collapsed,
+  const focusedTrackId = useView((view) => view.workspace.focusedTrackId);
+  const playSurfaceOpen = useView(
+    ({ workspace }) => workspace.lower.view === 'playSurface' && !workspace.lower.collapsed,
   );
-  const hostReady = useSession(selectHostReady);
-  const runtimeReady = useSession(selectRuntimeReady);
-  const track = useSession((state) => selectTrack(state, focusedTrackId));
-  const playable = useSession((state) => selectTrackInstrumentPlayable(state, focusedTrackId));
+  const hostReady = useMirror(selectHostReady);
+  const runtimeReady = useMirror(selectRuntimeReady);
+  const track = useMirror((mirror) => selectTrack(mirror, focusedTrackId));
+  const playable = isTrackInstrumentPlayable(track, useMissingDeviceIds());
   const livePlay = useLivePlay({
     track,
     runtimeReady,
@@ -41,7 +43,11 @@ export function EditorWorkspace() {
       style={{ '--header-width': `${TRACK_HEADER_WIDTH}px` } as CSSProperties}
     >
       <TimelineView toolbarAccessory={<LiveInputToggle play={livePlay} />} />
-      <WorkspaceLowerArea play={livePlay} workspaceRef={workspaceRef} />
+      <WorkspaceLowerArea
+        play={livePlay}
+        workspaceRef={workspaceRef}
+        onOpenMixdown={onOpenMixdown}
+      />
     </section>
   );
 }

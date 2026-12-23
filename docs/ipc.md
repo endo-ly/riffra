@@ -91,21 +91,22 @@ UI 側の境界層では、低レベル IPC をドメイン単位の操作へ写
 
 Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で確定する。イベントゲートは現在の接続世代のイベントだけを WebView へ届け、WebView 側は表示更新だけを担う。
 
-| イベント                    | 意味                                                                                                     |
-| --------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `runtime-startup-finished`  | ランタイム初期化完了(セーフモードでは即通知)                                                             |
-| `audio-status`              | デバイス・コールバック・安全ミュート理由・MIDI・Preview・音声診断の状態                                  |
-| `audio-meters`              | Project ID・入出力ピーク・無効サンプル数・ミュート理由(Active Project と一致するフレームのみ採用)        |
-| `transport-status`          | 再生状態・位置・audio clock・現役グラフの sample rate・適用済み命令番号・録音状態・instrument faults     |
-| `runtime-projection-status` | 非同期の投影状態(`queued` / `preparing` / `active` / `failed`)、現役投影の診断、世代・音声環境リビジョン |
-| `runtime-restarted`         | サイドカー再起動(世代番号)。Rust が最新スナップショットを再投影する                                      |
-| `canonical-state-changed`   | GUI 以外の Host 操作を含む曲の中身・作業状態・シーケンス・履歴の変更                                     |
-| `recording-finalized`       | Native 処理後の録音 Asset 登録と Arrangement 確定の結果                                                  |
-| `project-state-changed`     | Project の作成・改名・Import による一覧変更                                                              |
-| `project-activated`         | Project 切替の確定(音声グラフの投影は非同期で進行)                                                       |
-| `score-sync-status-changed` | リンクされた Score YAML の同期状態、対象 Project とパス、最新診断                                        |
-| `audition-status-changed`   | 版の試聴の状態、聴いている版と範囲、準備中の書き出しジョブ                                               |
-| `rig-state-changed`         | Host 所有のリグ一覧、演奏中のリグ、最後に鳴らしたリグ                                                    |
+| イベント                    | 意味                                                                                                                             |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime-startup-finished`  | ランタイム初期化完了(セーフモードでは即通知)                                                                                     |
+| `audio-status`              | デバイス・コールバック・安全ミュート理由・MIDI・Preview・音声診断の状態                                                          |
+| `audio-meters`              | Project ID・入出力ピーク・無効サンプル数・ミュート理由(Active Project と一致するフレームのみ採用)                                |
+| `transport-status`          | 再生状態・位置・audio clock・現役グラフの sample rate・適用済み命令番号・録音状態・instrument faults                             |
+| `runtime-projection-status` | 非同期の投影状態(`queued` / `preparing` / `active` / `failed`)、現役投影の診断、世代・音声環境リビジョン                         |
+| `runtime-restarted`         | サイドカー再起動(世代番号)。Rust が最新スナップショットを再投影する                                                              |
+| `canonical-state-changed`   | GUI 以外の Host 操作を含む曲の中身・作業状態・シーケンス・履歴の変更                                                             |
+| `recording-finalized`       | Native 処理後の録音 Asset 登録と Arrangement 確定の結果                                                                          |
+| `project-state-changed`     | Project の削除・改名・Score からの再構築による一覧変更                                                                           |
+| `project-activated`         | Project 切替の確定(作成・Import による切替を含み、一覧を同梱する。音声グラフの投影は非同期で進行)                                |
+| `score-sync-status-changed` | リンクされた Score YAML の同期状態、対象 Project とパス、最新診断                                                                |
+| `audition-status-changed`   | 版の試聴の状態、聴いている版と範囲、準備中の書き出しジョブ                                                                       |
+| `rig-state-changed`         | Host 所有のリグ一覧、演奏中のリグ、最後に鳴らしたリグ                                                                            |
+| `job-status-changed`        | バックグラウンドジョブの受付・進捗・終端を通知する。`BackgroundJobStatus` はジョブの種類(`kind`)ごとに型の定まる `result` をもつ |
 
 ---
 

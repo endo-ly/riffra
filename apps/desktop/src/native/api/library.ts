@@ -1,5 +1,5 @@
 import type { AssetId, LibraryAsset, RecordingAsset } from '@/model/generated';
-import { dispatchControl, invokeHost } from '@/native/invoke';
+import type { HostBridge } from '@/native/invoke';
 
 export interface LibraryApi {
   listRecordings(query?: string): Promise<RecordingAsset[]>;
@@ -15,69 +15,74 @@ export interface LibraryApi {
   importMidiBytes(name: string, bytes: number[]): Promise<AssetId>;
 }
 
-async function listRecordings(query?: string): Promise<RecordingAsset[]> {
-  return dispatchControl({ command: 'record.list', params: { query: query ?? null } });
-}
+export function createLibraryApi(bridge: HostBridge): LibraryApi {
+  async function listRecordings(query?: string): Promise<RecordingAsset[]> {
+    return bridge.dispatchControl({ command: 'record.list', params: { query: query ?? null } });
+  }
 
-async function renameRecording(id: string, name: string): Promise<string> {
-  return dispatchControl({ command: 'record.rename', params: { id, newName: name } });
-}
+  async function renameRecording(id: string, name: string): Promise<string> {
+    return bridge.dispatchControl({ command: 'record.rename', params: { id, newName: name } });
+  }
 
-async function deleteRecording(id: string): Promise<void> {
-  await dispatchControl({ command: 'record.delete', params: { id } });
-}
+  async function deleteRecording(id: string): Promise<void> {
+    await bridge.dispatchControl({ command: 'record.delete', params: { id } });
+  }
 
-async function archiveRecording(id: string): Promise<string> {
-  return dispatchControl({ command: 'record.archive', params: { id } });
-}
+  async function archiveRecording(id: string): Promise<string> {
+    return bridge.dispatchControl({ command: 'record.archive', params: { id } });
+  }
 
-async function promoteRecording(id: string): Promise<string> {
-  return dispatchControl({ command: 'record.promote', params: { id } });
-}
+  async function promoteRecording(id: string): Promise<string> {
+    return bridge.dispatchControl({ command: 'record.promote', params: { id } });
+  }
 
-async function tagRecording(
-  id: string,
-  tag: string | null,
-  note: string | null,
-): Promise<LibraryAsset> {
-  return dispatchControl({ command: 'record.tag', params: { id, tag, note } });
-}
+  async function tagRecording(
+    id: string,
+    tag: string | null,
+    note: string | null,
+  ): Promise<LibraryAsset> {
+    return bridge.dispatchControl({ command: 'record.tag', params: { id, tag, note } });
+  }
 
-async function detectDuplicateRecordings(): Promise<string[][]> {
-  return dispatchControl({ command: 'record.duplicates', params: {} });
-}
+  async function detectDuplicateRecordings(): Promise<string[][]> {
+    return bridge.dispatchControl({ command: 'record.duplicates', params: {} });
+  }
 
-async function searchLibrary(query: string): Promise<LibraryAsset[]> {
-  if (!query.trim()) return [];
-  return dispatchControl({ command: 'asset.search', params: { query } });
-}
+  async function searchLibrary(query: string): Promise<LibraryAsset[]> {
+    if (!query.trim()) return [];
+    return bridge.dispatchControl({ command: 'asset.search', params: { query } });
+  }
 
-async function updateLibraryAsset(
-  id: string,
-  tag: string | null,
-  note: string | null,
-): Promise<LibraryAsset> {
-  return dispatchControl({ command: 'asset.update', params: { id, tag, note } });
-}
+  async function updateLibraryAsset(
+    id: string,
+    tag: string | null,
+    note: string | null,
+  ): Promise<LibraryAsset> {
+    return bridge.dispatchControl({ command: 'asset.update', params: { id, tag, note } });
+  }
 
-async function importMidiFile(path: string, name?: string): Promise<AssetId> {
-  return dispatchControl({ command: 'asset.import-midi', params: { path, name: name ?? null } });
-}
+  async function importMidiFile(path: string, name?: string): Promise<AssetId> {
+    return bridge.dispatchControl({
+      command: 'asset.import-midi',
+      params: { path, name: name ?? null },
+    });
+  }
 
-async function importMidiBytes(name: string, bytes: number[]): Promise<AssetId> {
-  return invokeHost<AssetId>('import_midi_bytes', { name, bytes });
-}
+  async function importMidiBytes(name: string, bytes: number[]): Promise<AssetId> {
+    return bridge.invokeHost<AssetId>('import_midi_bytes', { name, bytes });
+  }
 
-export const libraryApi: LibraryApi = {
-  listRecordings,
-  renameRecording,
-  deleteRecording,
-  archiveRecording,
-  promoteRecording,
-  tagRecording,
-  detectDuplicateRecordings,
-  searchLibrary,
-  updateLibraryAsset,
-  importMidiFile,
-  importMidiBytes,
-};
+  return {
+    listRecordings,
+    renameRecording,
+    deleteRecording,
+    archiveRecording,
+    promoteRecording,
+    tagRecording,
+    detectDuplicateRecordings,
+    searchLibrary,
+    updateLibraryAsset,
+    importMidiFile,
+    importMidiBytes,
+  };
+}

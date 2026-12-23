@@ -2,7 +2,7 @@ import type { RenderHistoryEntry } from '@/model/generated';
 import { chooseRenderDirectory, saveRenderWav } from '@/native/dialog';
 import { errorText } from '@/shared/errors';
 import { notify } from '@/shared/notify';
-import { useSessionContext } from '@/session/session-context';
+import { useSessionApi } from '@/session';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import controls from '@/shared/ui/controls.module.css';
 import { Icon } from '@/shared/ui/Icon';
@@ -53,7 +53,7 @@ function deleteRenderMessage(render: RenderHistoryEntry) {
 }
 
 export function RenderHistoryPanel({ refreshToken }: Props) {
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const [renders, setRenders] = useState<RenderHistoryEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [expandedRenderId, setExpandedRenderId] = useState<string | null>(null);

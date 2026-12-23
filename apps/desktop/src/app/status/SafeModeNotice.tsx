@@ -1,8 +1,8 @@
-import { useSession } from '@/session/session-context';
+import { selectBoot, useMirror } from '@/session';
 import { Notice } from '@/shared/ui/message/Notice';
 
 export function SafeModeNotice() {
-  const safeMode = useSession((state) => state.project.boot?.safeMode ?? false);
+  const safeMode = useMirror((mirror) => selectBoot(mirror)?.safeMode ?? false);
   if (!safeMode) return null;
   return (
     <Notice

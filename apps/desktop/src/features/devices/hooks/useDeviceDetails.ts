@@ -1,14 +1,14 @@
-import { useSessionCommand } from '@/session/hooks/useSessionCommand';
-import { useSessionRead } from '@/session/hooks/useSessionRead';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  DeviceId,
   ArrangementMutationResult,
   DeviceInspection,
   EffectOwner,
   DeviceParameterInfo,
   PluginPresetInfo,
 } from '@/model/generated';
-import { useSession, useSessionContext } from '@/session/session-context';
+import { useMirror, useSessionApi, useSessionCommand, useSessionQuery } from '@/session';
+import { useStableEffectOwner } from './useStableEffectOwner';
 
 interface DeviceDetails {
   inspection: DeviceInspection;
@@ -19,20 +19,15 @@ interface DeviceDetails {
 
 export function useDeviceDetails(
   requestedOwner: EffectOwner,
-  deviceId: string,
+  deviceId: DeviceId,
   pluginPath: string,
   parameterValues: number[],
   stateHash: string | undefined,
 ) {
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const sessionCommit = useSessionCommand(JSON.stringify([requestedOwner, deviceId, pluginPath]));
-  const scope = useSession((state) => state.scope);
-  const ownerKind = requestedOwner.kind;
-  const ownerId = 'id' in requestedOwner ? requestedOwner.id : null;
-  const owner = useMemo<EffectOwner>(
-    () => (ownerKind === 'master' ? { kind: 'master' } : { kind: ownerKind, id: ownerId! }),
-    [ownerKind, ownerId],
-  );
+  const projectScope = useMirror((mirror) => mirror.projectScope);
+  const owner = useStableEffectOwner(requestedOwner);
   const targetGeneration = useRef(0);
   const parameterRevision = parameterValues.join(',');
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +41,7 @@ export function useDeviceDetails(
     return () => {
       targetGeneration.current += 1;
     };
-  }, [api, owner, deviceId, pluginPath, scope]);
+  }, [api, owner, deviceId, pluginPath, projectScope]);
 
   const key = JSON.stringify([owner, deviceId, pluginPath]);
   const metadataRequest = useMemo(
@@ -63,15 +58,16 @@ export function useDeviceDetails(
     }),
     [api, owner, deviceId, key, stateHash, refresh],
   );
-  const metadata = useSessionRead(metadataRequest, { keepPrevious: true });
+  const metadata = useSessionQuery(metadataRequest, { keepPrevious: true });
+  const metadataData = metadata.data;
   const valuesRequest = useMemo(
     () =>
-      metadata.data
+      metadataData
         ? {
             key: `device-values:${key}`,
-            inputs: [metadata.data, parameterRevision, stateHash, refresh],
+            inputs: [metadataData, parameterRevision, stateHash, refresh],
             load: async () => {
-              const capabilities = metadata.data!.inspection.capabilities;
+              const capabilities = metadataData.inspection.capabilities;
               const [parameters, currentPreset] = await Promise.all([
                 capabilities.parameters ? api.listDeviceParameters(owner, deviceId) : [],
                 capabilities.presets ? api.getPluginPreset(owner, deviceId) : null,
@@ -80,9 +76,9 @@ export function useDeviceDetails(
             },
           }
         : null,
-    [api, owner, deviceId, key, metadata.data, parameterRevision, stateHash, refresh],
+    [api, owner, deviceId, key, metadataData, parameterRevision, stateHash, refresh],
   );
-  const values = useSessionRead(valuesRequest, { keepPrevious: true, enabled: !metadata.loading });
+  const values = useSessionQuery(valuesRequest, { keepPrevious: true, enabled: !metadata.loading });
   const details: DeviceDetails | null =
     metadata.data && values.data ? { ...metadata.data, ...values.data } : null;
   const loading = metadata.loading || values.loading;

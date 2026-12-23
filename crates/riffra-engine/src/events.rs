@@ -3,8 +3,8 @@ use crate::model::{
     RuntimeStartupFinished, TransportStatus,
 };
 use riffra_api::output::{
-    AudioStatus, AuditionStatus, ProjectActivationResult, ProjectState, RigState,
-    RuntimeProjectionStatus, ScoreSyncStatus,
+    AudioStatus, AuditionStatus, BackgroundJobStatus, ProjectActivationResult, ProjectState,
+    RigState, RuntimeProjectionStatus, ScoreSyncStatus,
 };
 use riffra_core::CanonicalState;
 
@@ -41,6 +41,8 @@ pub enum HostEvent {
     PluginStateSaved(PluginStateChanged),
     /// The Host-owned rig list or its playing rig changed.
     RigStateChanged(RigState),
+    /// A background job was queued, progressed, completed, failed, or cancelled.
+    JobStatusChanged(Box<BackgroundJobStatus>),
 }
 
 /// Boundary for turning Host events into a shell-specific event system.

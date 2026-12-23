@@ -1,11 +1,16 @@
 import { useCallback } from 'react';
-import type { ArrangementMutationResult } from '@/model/generated';
+import type { TrackId, ArrangementMutationResult } from '@/model/generated';
 import type { NativeApi } from '@/native/native-api';
 import { HostConnectionChangedError } from '@/native/invoke';
 import { resolvePlacementTarget, type BrowserPlacement } from '@/model/placement';
 import { notify } from '@/shared/notify';
-import type { SessionCommit } from '@/session/commit';
-import { useSessionContext, useSessionStore } from '@/session/session-context';
+import {
+  selectSession,
+  useSessionActions,
+  useSessionApi,
+  useSessionSnapshot,
+  type SessionCommit,
+} from '@/session';
 
 type PlacementApi = Pick<
   NativeApi,
@@ -64,7 +69,7 @@ async function placeBrowserItem(
 function loadOnTrack(
   api: PlacementApi,
   placement: BrowserPlacement,
-  trackId: string | undefined,
+  trackId: TrackId | undefined,
   startTick: number | undefined,
 ): Promise<ArrangementMutationResult> {
   switch (placement.kind) {
@@ -86,7 +91,7 @@ function loadOnTrack(
   }
 }
 
-function requireTrack(trackId: string | undefined): string {
+function requireTrack(trackId: TrackId | undefined): TrackId {
   if (!trackId) throw new Error('instrument and effect placements require a Track');
   return trackId;
 }
@@ -96,8 +101,9 @@ function requireTrack(trackId: string | undefined): string {
  * Timeline, or at the playhead for the Browser's apply action.
  */
 export function usePlaceBrowserItem(commit: SessionCommit) {
-  const { api } = useSessionContext();
-  const store = useSessionStore();
+  const api = useSessionApi();
+  const snapshot = useSessionSnapshot();
+  const { playhead } = useSessionActions().transport;
   const place = useCallback(
     (placement: BrowserPlacement, target: ResolvedPlacementTarget, startTick: number) =>
       placeBrowserItem(api, commit, placement, target, startTick),
@@ -105,11 +111,11 @@ export function usePlaceBrowserItem(commit: SessionCommit) {
   );
   const placeAtPlayhead = useCallback(
     async (placement: BrowserPlacement) => {
-      const state = store.getState();
-      const selection = state.workspace.selection;
+      const { mirror, view } = snapshot();
+      const { selection } = view.workspace;
       const track =
         selection.kind === 'track'
-          ? (state.project.boot?.canonical.session.arrangement.tracks.find(
+          ? (selectSession(mirror)?.arrangement.tracks.find(
               (item) => item.id === selection.trackId,
             ) ?? null)
           : null;
@@ -119,13 +125,13 @@ export function usePlaceBrowserItem(commit: SessionCommit) {
         return;
       }
       try {
-        await place(placement, target, state.transport.playhead.current);
+        await place(placement, target, playhead.current);
       } catch (error) {
         if (!(error instanceof HostConnectionChangedError))
           notify.error('Item could not be placed', { cause: error });
       }
     },
-    [place, store],
+    [place, playhead, snapshot],
   );
   return { place, placeAtPlayhead };
 }

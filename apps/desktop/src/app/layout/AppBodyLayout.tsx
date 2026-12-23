@@ -1,10 +1,9 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { useSession } from '@/session/session-context';
+import { selectWorkspaceWaiting, useMirror, useSessionActions, useView } from '@/session';
 import shellStyles from '@/app/AppShell.module.css';
 import { ResizeHandle } from '@/shared/ui/ResizeHandle';
 import styles from './AppBodyLayout.module.css';
-import { selectWorkspaceWaiting } from '@/session/selectors';
 
 const LEFT_COLUMN_WIDTH = { default: 280, min: 220, max: 380, collapse: 48 } as const;
 const INSPECTOR_WIDTH = 280;
@@ -31,10 +30,10 @@ export function AppBodyLayout({
 }) {
   const [savedWidth, setSavedWidth] = useState(LEFT_COLUMN_WIDTH.default as number);
   const [resizing, setResizing] = useState(false);
-  const browserOpen = useSession((state) => state.workspace.browserOpen);
-  const setBrowserOpen = useSession((state) => state.workspace.setBrowserOpen);
-  const inspectorOpen = useSession((state) => state.workspace.inspectorOpen);
-  const waiting = useSession(selectWorkspaceWaiting);
+  const browserOpen = useView((view) => view.workspace.browserOpen);
+  const { setBrowserOpen } = useSessionActions().workspace;
+  const inspectorOpen = useView((view) => view.workspace.inspectorOpen);
+  const waiting = useMirror(selectWorkspaceWaiting);
 
   const width = browserOpen ? savedWidth : 0;
   const inspectorWidth = inspectorOpen ? INSPECTOR_WIDTH : 0;

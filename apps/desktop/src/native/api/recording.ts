@@ -1,26 +1,31 @@
-import type { AudioStatus, RecordingStopResult } from '@/model/generated';
-import { dispatchControl } from '@/native/invoke';
+import type { AudioStatus, RecordingSessionId, RecordingStopResult } from '@/model/generated';
+import type { HostBridge } from '@/native/invoke';
 
 export interface RecordingApi {
   startArrangeRecording(): Promise<AudioStatus>;
-  recordAnotherTake(recordingSessionId: string): Promise<AudioStatus>;
+  recordAnotherTake(recordingSessionId: RecordingSessionId): Promise<AudioStatus>;
   stopArrangeRecording(): Promise<RecordingStopResult>;
 }
 
-async function startArrangeRecording(): Promise<AudioStatus> {
-  return dispatchControl({ command: 'record.start', params: { recordingSessionId: null } });
-}
+export function createRecordingApi(bridge: HostBridge): RecordingApi {
+  async function startArrangeRecording(): Promise<AudioStatus> {
+    return bridge.dispatchControl({
+      command: 'record.start',
+      params: { recordingSessionId: null },
+    });
+  }
 
-function recordAnotherTake(recordingSessionId: string): Promise<AudioStatus> {
-  return dispatchControl({ command: 'record.start', params: { recordingSessionId } });
-}
+  function recordAnotherTake(recordingSessionId: RecordingSessionId): Promise<AudioStatus> {
+    return bridge.dispatchControl({ command: 'record.start', params: { recordingSessionId } });
+  }
 
-async function stopArrangeRecording(): Promise<RecordingStopResult> {
-  return dispatchControl({ command: 'record.stop', params: {} });
-}
+  async function stopArrangeRecording(): Promise<RecordingStopResult> {
+    return bridge.dispatchControl({ command: 'record.stop', params: {} });
+  }
 
-export const recordingApi: RecordingApi = {
-  startArrangeRecording,
-  recordAnotherTake,
-  stopArrangeRecording,
-};
+  return {
+    startArrangeRecording,
+    recordAnotherTake,
+    stopArrangeRecording,
+  };
+}

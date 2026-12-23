@@ -1,6 +1,10 @@
-import { selectHostReady } from '@/session/selectors';
-import { useSession } from '@/session/session-context';
-import type { ShowcaseFrame } from '@/session/slices/workspace';
+import {
+  selectHostReady,
+  useMirror,
+  useSessionActions,
+  useView,
+  type ShowcaseFrame,
+} from '@/session';
 import controls from '@/shared/ui/controls.module.css';
 import { Icon } from '@/shared/ui/Icon';
 import { useVisualExport } from './hooks/useVisualExport';
@@ -12,12 +16,12 @@ const FRAMES: readonly { frame: ShowcaseFrame; label: string; title: string }[] 
 ];
 
 /** The top bar's Showcase controls (styled by the bar through `className`): the screen frame, clean display, and the video export. */
-export function ShowcaseControls({ className }: { className: string }) {
-  const showcaseFrame = useSession((state) => state.workspace.showcaseFrame);
-  const setShowcaseFrame = useSession((state) => state.workspace.setShowcaseFrame);
-  const setShowcaseClean = useSession((state) => state.workspace.setShowcaseClean);
-  const exportBlocked = useSession(
-    (state) => !selectHostReady(state) || state.project.switching || state.jobs.active !== null,
+export function ShowcaseControls({ className }: { className: string | undefined }) {
+  const showcaseFrame = useView((view) => view.workspace.showcaseFrame);
+  const { setShowcaseFrame, setShowcaseClean } = useSessionActions().workspace;
+  const exportBlocked = useMirror(
+    (mirror) =>
+      !selectHostReady(mirror) || mirror.projectSwitching || mirror.foregroundJobId !== null,
   );
   const exportForVideo = useVisualExport();
 

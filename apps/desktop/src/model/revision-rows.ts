@@ -64,76 +64,64 @@ export function buildRevisionRows(
   expandedRuns: Iterable<string> = [],
 ): RevisionRow[] {
   const { entries, head, scoreBase } = list;
-  if (entries.length === 0) return [];
-
   const expanded = expandedRuns instanceof Set ? expandedRuns : new Set(expandedRuns);
-  const runs: { start: number; end: number }[] = [];
+  const runs: { start: number; earliest: RevisionMeta; revisions: RevisionMeta[] }[] = [];
 
-  for (let index = 0; index < entries.length; index++) {
-    const previousRun = runs[runs.length - 1];
-    if (previousRun && entries[previousRun.start].origin === entries[index].origin) {
-      previousRun.end = index;
+  entries.forEach((entry, index) => {
+    const previousRun = runs.at(-1);
+    if (previousRun && previousRun.earliest.origin === entry.origin) {
+      previousRun.revisions.unshift(entry);
     } else {
-      runs.push({ start: index, end: index });
+      runs.push({ start: index, earliest: entry, revisions: [entry] });
     }
-  }
+  });
 
   const rows: RevisionRow[] = [];
-  for (let runIndex = runs.length - 1; runIndex >= 0; runIndex--) {
-    const { start, end } = runs[runIndex];
-    const runCount = end - start + 1;
-    const runKey = runCount > 1 ? `run:${entries[start].number}` : null;
+  for (const { start, earliest, revisions } of runs.reverse()) {
+    const runCount = revisions.length;
+    const runKey = runCount > 1 ? `run:${earliest.number}` : null;
     const isExpanded = runKey !== null && expanded.has(runKey);
 
-    if (runKey !== null && !isExpanded) {
-      const revisions = entries.slice(start, end + 1).reverse();
-      const latest = revisions[0];
-      const earliest = revisions[revisions.length - 1];
-      const fromNumber = start > 0 ? entries[start - 1].number : null;
-      const isCurrent = revisions.some((entry) => entry.number === head);
-      const isScoreBase =
-        scoreBase !== null && revisions.some((entry) => entry.number === scoreBase.number);
-      rows.push({
-        id: runKey,
-        kind: 'group',
-        origin: latest.origin,
-        runKey,
-        runCount,
-        isRunStart: true,
-        expanded: false,
-        revision: latest,
-        earliestRevision: earliest,
-        revisions,
-        isCurrent,
-        isScoreBase,
-        restoreRevision: isCurrent ? null : latest.number,
-        diff: {
-          from: fromNumber,
-          to: latest.number,
-          fromNumber,
-        },
-      });
-      continue;
-    }
-
-    for (let index = end; index >= start; index--) {
-      const entry = entries[index];
-      const fromNumber = index > 0 ? entries[index - 1].number : null;
+    revisions.forEach((entry, offset) => {
+      if (runKey !== null && !isExpanded) {
+        if (offset > 0) return;
+        const fromNumber = entries[start - 1]?.number ?? null;
+        const isCurrent = revisions.some((revision) => revision.number === head);
+        rows.push({
+          id: runKey,
+          kind: 'group',
+          origin: entry.origin,
+          runKey,
+          runCount,
+          isRunStart: true,
+          expanded: false,
+          revision: entry,
+          earliestRevision: earliest,
+          revisions,
+          isCurrent,
+          isScoreBase:
+            scoreBase !== null &&
+            revisions.some((revision) => revision.number === scoreBase.number),
+          restoreRevision: isCurrent ? null : entry.number,
+          diff: { from: fromNumber, to: entry.number, fromNumber },
+        });
+        return;
+      }
+      const fromNumber = entries[start + runCount - 2 - offset]?.number ?? null;
       const isCurrent = entry.number === head;
-      const isScoreBase = scoreBase !== null && entry.number === scoreBase.number;
       rows.push({
         id: `rev:${entry.number}`,
         kind: 'single',
         origin: entry.origin,
         runKey,
         runCount,
-        isRunStart: runCount > 1 && index === end,
+        isRunStart: runCount > 1 && offset === 0,
         expanded: runCount > 1,
         revision: entry,
         earliestRevision: entry,
         revisions: [entry],
         isCurrent,
-        isScoreBase,
+        isScoreBase: scoreBase !== null && entry.number === scoreBase.number,
         restoreRevision: isCurrent ? null : entry.number,
         diff: {
           from: fromNumber !== null ? 'previous' : null,
@@ -141,7 +129,7 @@ export function buildRevisionRows(
           fromNumber,
         },
       });
-    }
+    });
   }
 
   return rows;
@@ -160,4 +148,17 @@ export function buildHistoryRows(
     diff: { from: 'scoreBase', to: list.head, fromNumber: list.scoreBase.number },
   });
   return rows;
+}
+
+/** The rows of a History list and the selected one among them. */
+export function resolveHistorySelection(
+  list: HistoryList | null,
+  {
+    expandedRuns,
+    unreflected,
+    selectedRowId,
+  }: HistoryRowsOptions & { selectedRowId: string | null },
+): { rows: HistoryRow[]; selectedRow: HistoryRow | null } {
+  const rows = list ? buildHistoryRows(list, { expandedRuns, unreflected }) : [];
+  return { rows, selectedRow: rows.find((row) => row.id === selectedRowId) ?? null };
 }

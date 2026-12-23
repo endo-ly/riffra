@@ -1,10 +1,10 @@
-import type { EffectOwner } from './generated';
+import type { ClipId, EffectOwner, TrackId } from './generated';
 
 /** The selection state owned by the editor workspace. */
 export type EditorSelection =
   | { kind: 'none' }
-  | { kind: 'track'; trackId: string }
-  | { kind: 'clips'; clipIds: string[] }
+  | { kind: 'track'; trackId: TrackId }
+  | { kind: 'clips'; clipIds: ClipId[] }
   | { kind: 'bus'; busId: string }
   | { kind: 'master' };
 

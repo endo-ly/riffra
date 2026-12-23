@@ -1,8 +1,8 @@
-import { useSession } from '@/session/session-context';
+import { selectBoot, useMirror } from '@/session';
 import { Notice } from '@/shared/ui/message/Notice';
 
 export function RecoveryNotice() {
-  const recovered = useSession((state) => state.project.boot?.recovered);
+  const recovered = useMirror((mirror) => selectBoot(mirror)?.recovered);
   if (!recovered) return null;
   return (
     <Notice

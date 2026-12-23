@@ -8,6 +8,7 @@ import type {
 } from '@/model/generated';
 import type { BrowserPlacement } from '@/model/placement';
 import { matchesInstrumentQuery } from '@/model/instrument-search';
+import { asAssetId } from '@/model/ids';
 
 export type BrowserItem =
   | { kind: 'instrument'; key: string; instrument: InstrumentLibraryItem }
@@ -306,7 +307,7 @@ export function browserItemPlacement(item: BrowserItem): BrowserPlacement | null
       if (item.asset.kind !== 'audio' && item.asset.kind !== 'midi') return null;
       return {
         kind: item.asset.kind === 'audio' ? 'audioAsset' : 'midiAsset',
-        assetId: item.asset.id as AssetId,
+        assetId: asAssetId(item.asset.id),
         name: item.asset.name,
       };
   }

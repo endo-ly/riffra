@@ -1,7 +1,7 @@
 import type { EditorCommit } from './useTimelineEditor';
 import { useCallback, useEffect, useState, type MutableRefObject, type PointerEvent } from 'react';
 import type { CreativeSession, Marker, WorkState } from '@/model/generated';
-import { useSessionContext, useSessionStore } from '@/session/session-context';
+import { useSessionActions, useSessionApi } from '@/session';
 import { tickToMusicalPosition } from '@/model/time-format';
 import { isEditableTypingTarget } from '@/shared/input';
 import { usePointerGesture } from '@/shared/hooks/usePointerGesture';
@@ -43,8 +43,8 @@ export function useTimelineRulerController({
   displayTickRef,
   selectedClipCount,
 }: TimelineRulerControllerOptions) {
-  const { api } = useSessionContext();
-  const store = useSessionStore();
+  const api = useSessionApi();
+  const { seek } = useSessionActions().transport;
   const startGesture = usePointerGesture();
   const [selectedMarkerId, setSelectedMarkerId] = useState<string | null>(null);
   const [selectedRange, setSelectedRange] = useState<RangeKind | null>(null);
@@ -179,7 +179,7 @@ export function useTimelineRulerController({
       const originTick = snapTick((event.clientX - bounds.left) / pixelsPerTick, event.altKey);
       const originX = event.clientX;
       let seeking = true;
-      void store.getState().transport.seek(originTick);
+      void seek(originTick);
       const handle = (move: globalThis.PointerEvent) => {
         const tick = snapTick((move.clientX - bounds.left) / pixelsPerTick, move.altKey);
         if (seeking && Math.abs(move.clientX - originX) > 4) {
@@ -191,7 +191,7 @@ export function useTimelineRulerController({
           return;
         }
         if (seeking) {
-          void store.getState().transport.seek(tick);
+          void seek(tick);
         } else {
           setTimeSelection((current) =>
             current
@@ -208,7 +208,7 @@ export function useTimelineRulerController({
         onCancel: () => setTimeSelection(null),
       });
     },
-    [store, pixelsPerTick, snapTick, startGesture],
+    [seek, pixelsPerTick, snapTick, startGesture],
   );
 
   const dragRangeHandle = useCallback(

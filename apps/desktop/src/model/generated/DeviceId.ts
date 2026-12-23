@@ -3,4 +3,4 @@
 /**
  * Stable identifier of an effect device or instrument device.
  */
-export type DeviceId = string;
+export type DeviceId = string & { readonly __brand: 'DeviceId' };

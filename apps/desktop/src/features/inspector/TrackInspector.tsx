@@ -5,10 +5,15 @@ import type {
   Track,
 } from '@/model/generated';
 import { formatGainDb, formatPan } from '@/model/mix';
-import { selectTrackColor, selectTrackWork } from '@/session/selectors';
-import { useSession, useSessionContext } from '@/session/session-context';
+import {
+  selectTrackColor,
+  selectTrackWork,
+  useChannelMixValue,
+  useMirror,
+  useSessionApi,
+  useSessionCommand,
+} from '@/session';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
-import { useChannelMixValue } from '@/session/hooks/useChannelMixValue';
 import { Icon } from '@/shared/ui/Icon';
 import clsx from 'clsx';
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
@@ -26,9 +31,10 @@ interface TrackInspectorProps {
 }
 
 export function TrackInspector(props: TrackInspectorProps) {
-  const { api, commit: sessionCommit } = useSessionContext();
-  const trackWork = useSession((state) => selectTrackWork(state, props.track.id));
-  const displayColor = useSession((state) => selectTrackColor(state, props.track.id));
+  const api = useSessionApi();
+  const sessionCommit = useSessionCommand();
+  const trackWork = useMirror((mirror) => selectTrackWork(mirror, props.track.id));
+  const displayColor = useMirror((mirror) => selectTrackColor(mirror, props.track.id));
   const [name, setName] = useState(props.track.name);
   const [colorOpen, setColorOpen] = useState(false);
   const [operationMessage, setOperationMessage] = useState<string | null>(null);

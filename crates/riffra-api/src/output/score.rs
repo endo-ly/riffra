@@ -380,9 +380,7 @@ pub enum ScoreSyncState {
 pub struct ScoreSyncStatus {
     pub state: ScoreSyncState,
     /// Project whose Score is synchronized.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub project_id: Option<String>,
+    pub project_id: String,
     /// Absolute path of the linked Score file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

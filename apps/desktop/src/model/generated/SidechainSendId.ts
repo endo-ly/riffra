@@ -3,4 +3,4 @@
 /**
  * Stable identifier of a Sidechain Send.
  */
-export type SidechainSendId = string;
+export type SidechainSendId = string & { readonly __brand: 'SidechainSendId' };

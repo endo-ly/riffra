@@ -1,16 +1,22 @@
 import { useEffect, useState } from 'react';
 import type { MetronomeSound, ProjectTimebase, SessionSettingsPatch } from '@/model/generated';
 import clsx from 'clsx';
-import { useShallow } from 'zustand/react/shallow';
 import { formatClock, formatMusicalPosition, tickToMusicalPosition } from '@/model/time-format';
 import { TransportIcon } from './TransportIcon';
-import { useSession, useSessionContext } from '@/session/session-context';
+import {
+  useActiveSession,
+  useMirror,
+  useSessionActions,
+  useSessionApi,
+  useSessionCommand,
+} from '@/session';
 import { ContextMenu } from '@/shared/ui/ContextMenu';
 import {
   countInBadge,
   describeCountIn,
   nextCountInBeats,
 } from '@/features/transport/model/count-in';
+import { initialTempo, initialTimeSignature, ticksPerBar } from '@/model/timebase';
 import styles from './TransportControls.module.css';
 
 const TIME_SIGNATURES = ['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '9/8', '12/8'];
@@ -21,7 +27,7 @@ const METRONOME_SOUNDS: { sound: MetronomeSound; label: string }[] = [
 
 /** The playhead clock, which is the only part of the transport that reads the ticking position. */
 function PlayheadPosition({ timebase }: { timebase: ProjectTimebase }) {
-  const positionTick = useSession((state) => state.transport.displayTick);
+  const positionTick = useMirror((mirror) => mirror.transportDisplayTick);
   return (
     <>
       <strong>{formatMusicalPosition(positionTick, timebase)}</strong>
@@ -31,37 +37,27 @@ function PlayheadPosition({ timebase }: { timebase: ProjectTimebase }) {
 }
 
 export function TransportControls() {
-  const { api, commit } = useSessionContext();
-  const session = useSession((state) => state.project.boot!.canonical.session);
-  const work = useSession((state) => state.project.boot!.canonical.work);
-  const transportStatus = useSession((state) => state.transport.status);
-  const transportActions = useSession(
-    useShallow((state) => ({
-      play: state.transport.play,
-      pause: state.transport.pause,
-      stop: state.transport.stop,
-      goToStart: state.transport.goToStart,
-    })),
+  const api = useSessionApi();
+  const commit = useSessionCommand();
+  const { canonical, session } = useActiveSession();
+  const { work } = canonical;
+  const transportStatus = useMirror((mirror) => mirror.transportStatus);
+  const { transport, recording } = useSessionActions();
+  const { play: onPlay, pause: onPause, stop: onStop, goToStart: onGoToStart } = transport;
+  const recordingCommandPending = useMirror(
+    (mirror) => mirror.recordingCommandPending || mirror.recordingStopPending,
   );
-  const recording = useSession(
-    useShallow((state) => ({
-      toggle: state.recording.toggle,
-      commandPending: state.recording.commandPending,
-      stopPending: state.recording.stopPending,
-    })),
+  const recordingActive = useMirror(
+    (mirror) => mirror.audioStatus.recording.active || mirror.audioStatus.recording.processing,
   );
-  const recordingActive = useSession(
-    (state) => state.audio.status.recording.active || state.audio.status.recording.processing,
-  );
-  const recordingCommandPending = recording.commandPending || recording.stopPending;
   const onToggleRecording = recording.toggle;
   const transportPlaying = transportStatus?.state === 'playing';
   const transportStarting = transportStatus?.state === 'starting';
   const transportPaused = transportStatus?.state === 'paused';
-  const { play: onPlay, pause: onPause, stop: onStop, goToStart: onGoToStart } = transportActions;
-  const initialBpm = session.arrangement.timebase.tempoChanges[0].bpm;
-  const initialNumerator = session.arrangement.timebase.timeSignatureChanges[0].numerator;
-  const initialDenominator = session.arrangement.timebase.timeSignatureChanges[0].denominator;
+  const { timebase } = session.arrangement;
+  const initialBpm = initialTempo(timebase).bpm;
+  const initialNumerator = initialTimeSignature(timebase).numerator;
+  const initialDenominator = initialTimeSignature(timebase).denominator;
   const [tempoDraft, setTempoDraft] = useState(String(initialBpm));
   const [signatureDraft, setSignatureDraft] = useState(`${initialNumerator}/${initialDenominator}`);
   const [metronomeMenu, setMetronomeMenu] = useState<{ x: number; y: number } | null>(null);
@@ -75,7 +71,7 @@ export function TransportControls() {
 
   const commitTimebase = (nextSignature = signatureDraft) => {
     const bpm = Number(tempoDraft);
-    const [numerator, denominator] = nextSignature.split('/').map(Number);
+    const [numerator = NaN, denominator = NaN] = nextSignature.split('/').map(Number);
     if (
       !Number.isFinite(bpm) ||
       bpm <= 0 ||
@@ -84,18 +80,12 @@ export function TransportControls() {
       !Number.isInteger(denominator) ||
       denominator <= 0
     ) {
-      setTempoDraft(String(session.arrangement.timebase.tempoChanges[0].bpm));
-      setSignatureDraft(
-        `${session.arrangement.timebase.timeSignatureChanges[0].numerator}/${session.arrangement.timebase.timeSignatureChanges[0].denominator}`,
-      );
+      setTempoDraft(String(initialBpm));
+      setSignatureDraft(`${initialNumerator}/${initialDenominator}`);
       return;
     }
-    const current = session.arrangement.timebase;
-    if (
-      bpm === current.tempoChanges[0].bpm &&
-      numerator === current.timeSignatureChanges[0].numerator &&
-      denominator === current.timeSignatureChanges[0].denominator
-    )
+    const current = timebase;
+    if (bpm === initialBpm && numerator === initialNumerator && denominator === initialDenominator)
       return;
     void commit(
       api.updateArrangementTimebase({
@@ -108,10 +98,8 @@ export function TransportControls() {
       }),
     ).then((result) => {
       if (result) return;
-      setTempoDraft(String(current.tempoChanges[0].bpm));
-      setSignatureDraft(
-        `${current.timeSignatureChanges[0].numerator}/${current.timeSignatureChanges[0].denominator}`,
-      );
+      setTempoDraft(String(initialBpm));
+      setSignatureDraft(`${initialNumerator}/${initialDenominator}`);
     });
   };
 
@@ -211,18 +199,12 @@ export function TransportControls() {
           title={work.loopRange.enabled ? 'Disable loop' : 'Enable loop'}
           onClick={() => {
             const range = work.loopRange;
-            const timebase = session.arrangement.timebase;
-            const barTicks =
-              (session.arrangement.timebase.ppq *
-                4 *
-                session.arrangement.timebase.timeSignatureChanges[0].numerator) /
-              session.arrangement.timebase.timeSignatureChanges[0].denominator;
             void commit(
               api.updateTimelineLoopRange(
                 !range.enabled,
                 tickToMusicalPosition(range.startTick, timebase),
                 tickToMusicalPosition(
-                  range.endTick > range.startTick ? range.endTick : barTicks * 4,
+                  range.endTick > range.startTick ? range.endTick : ticksPerBar(timebase) * 4,
                   timebase,
                 ),
               ),

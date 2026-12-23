@@ -1,5 +1,5 @@
-import { useCallback, useSyncExternalStore } from 'react';
-import type { AudioMeterFrame, EffectOwner } from '@/model/generated';
+import { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
+import type { AudioMeterFrame, TrackId } from '@/model/generated';
 
 export interface AudioMeters extends AudioMeterFrame {
   available: boolean;
@@ -27,15 +27,6 @@ const initialMeters: AudioMeters = {
   trackMeters: [],
   busMeters: [],
 };
-
-let currentMeters = initialMeters;
-let trackMeters = new Map<string, ChannelAudioMeter>();
-let busMeters = new Map<string, ChannelAudioMeter>();
-let masterMeter: ChannelAudioMeter | null = null;
-const listeners = new Set<() => void>();
-const safetyListeners = new Set<() => void>();
-let currentFeedbackSuspected = initialMeters.feedbackSuspected;
-let meterNotificationTimer: ReturnType<typeof setTimeout> | null = null;
 
 function sameChannelLevels(left: ChannelAudioMeter, right: ChannelAudioMeter): boolean {
   return (
@@ -82,96 +73,140 @@ function sameMeters(left: AudioMeters, right: AudioMeters): boolean {
   return false;
 }
 
-function publishAudioMeterSnapshot(next: AudioMeters): void {
-  if (sameMeters(currentMeters, next)) return;
-  const feedbackChanged = currentFeedbackSuspected !== next.feedbackSuspected;
-  trackMeters = new Map(
-    next.trackMeters.map((meter) => [
-      meter.trackId,
-      retainChannel(trackMeters.get(meter.trackId), meter),
-    ]),
-  );
-  busMeters = new Map(
-    next.busMeters.map((meter) => [meter.busId, retainChannel(busMeters.get(meter.busId), meter)]),
-  );
-  masterMeter = next.available
-    ? retainChannel(masterMeter, {
-        peakLeft: next.outputPeakLeft,
-        peakRight: next.outputPeakRight,
-      })
-    : null;
-  currentMeters = next;
-  currentFeedbackSuspected = next.feedbackSuspected;
-  if (feedbackChanged) {
-    for (const listener of safetyListeners) listener();
+/**
+ * The latest meter frame of one Host session. Meters change far too often to
+ * travel through React state, so components subscribe here.
+ */
+export class AudioMetersStore {
+  private current = initialMeters;
+  private tracks = new Map<string, ChannelAudioMeter>();
+  private buses = new Map<string, ChannelAudioMeter>();
+  private master: ChannelAudioMeter | null = null;
+  private readonly listeners = new Set<() => void>();
+  private readonly safetyListeners = new Set<() => void>();
+  private notification: ReturnType<typeof setTimeout> | null = null;
+
+  /** Publishes a native meter frame of the active Project and marks the source as available. */
+  publish(frame: AudioMeterFrame, projectId: string | null): void {
+    if (projectId === null || frame.projectId !== projectId) return;
+    this.apply({ ...frame, available: true });
   }
-  if (meterNotificationTimer == null) {
-    meterNotificationTimer = setTimeout(() => {
-      meterNotificationTimer = null;
-      for (const listener of listeners) listener();
+
+  /** Updates only the low-frequency summary carried by semantic AudioStatus events. */
+  publishSummary(
+    summary: Pick<AudioMeters, 'inputPeak' | 'outputPeak' | 'invalidSamples' | 'feedbackSuspected'>,
+  ): void {
+    this.apply({ ...this.current, ...summary });
+  }
+
+  /** Clears host-owned meter state when the active Host connection changes. */
+  reset(): void {
+    this.apply(initialMeters);
+  }
+
+  /** Hides the last frame while the audio runtime cannot produce new meter data. */
+  markUnavailable(): void {
+    this.apply(initialMeters);
+  }
+
+  /** Cancels a pending notification when the owning session unmounts. */
+  dispose(): void {
+    if (this.notification !== null) clearTimeout(this.notification);
+    this.notification = null;
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  /** Notifies only feedback transitions, which ordinary frames do not produce. */
+  readonly subscribeSafety = (listener: () => void): (() => void) => {
+    this.safetyListeners.add(listener);
+    return () => this.safetyListeners.delete(listener);
+  };
+
+  readonly meters = (): AudioMeters => this.current;
+
+  readonly feedbackSuspected = (): boolean => this.current.feedbackSuspected;
+
+  trackMeter(trackId: TrackId): ChannelAudioMeter | null {
+    return this.current.available ? (this.tracks.get(trackId) ?? null) : null;
+  }
+
+  busMeter(busId: string): ChannelAudioMeter | null {
+    return this.current.available ? (this.buses.get(busId) ?? null) : null;
+  }
+
+  masterMeter(): ChannelAudioMeter | null {
+    return this.current.available ? this.master : null;
+  }
+
+  private apply(next: AudioMeters): void {
+    if (sameMeters(this.current, next)) return;
+    const feedbackChanged = this.current.feedbackSuspected !== next.feedbackSuspected;
+    this.tracks = new Map(
+      next.trackMeters.map((meter) => [
+        meter.trackId,
+        retainChannel(this.tracks.get(meter.trackId), meter),
+      ]),
+    );
+    this.buses = new Map(
+      next.busMeters.map((meter) => [
+        meter.busId,
+        retainChannel(this.buses.get(meter.busId), meter),
+      ]),
+    );
+    this.master = next.available
+      ? retainChannel(this.master, {
+          peakLeft: next.outputPeakLeft,
+          peakRight: next.outputPeakRight,
+        })
+      : null;
+    this.current = next;
+    if (feedbackChanged) for (const listener of this.safetyListeners) listener();
+    this.notification ??= setTimeout(() => {
+      this.notification = null;
+      for (const listener of this.listeners) listener();
     }, 50);
   }
 }
 
-/** Publishes a native meter frame and marks the source as available. */
-export function publishAudioMeters(next: AudioMeterFrame, projectId: string | null): void {
-  if (projectId === null || next.projectId !== projectId) return;
-  publishAudioMeterSnapshot({ ...next, available: true });
-}
+export const AudioMetersContext = createContext<AudioMetersStore | null>(null);
 
-/** Updates only the low-frequency summary carried by semantic AudioStatus events. */
-export function publishAudioMeterSummary(
-  next: Pick<AudioMeters, 'inputPeak' | 'outputPeak' | 'invalidSamples' | 'feedbackSuspected'>,
-): void {
-  publishAudioMeterSnapshot({ ...currentMeters, ...next });
-}
-
-/** Clears host-owned meter state when the active Host connection changes. */
-export function resetAudioMeters(): void {
-  publishAudioMeterSnapshot(initialMeters);
-}
-
-/** Hides the last frame while the audio runtime cannot produce new meter data. */
-export function markAudioMetersUnavailable(): void {
-  publishAudioMeterSnapshot(initialMeters);
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-function getSnapshot(): AudioMeters {
-  return currentMeters;
+function useAudioMetersStore(): AudioMetersStore {
+  const store = useContext(AudioMetersContext);
+  if (!store) throw new Error('SessionProvider is required');
+  return store;
 }
 
 /** React hook for the small set of components that actually draw live meters. */
 export function useAudioMeters(): AudioMeters {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const { subscribe, meters } = useAudioMetersStore();
+  return useSyncExternalStore(subscribe, meters, meters);
 }
 
 /** Subscribes to one channel; changes to other channels retain its snapshot. */
-export function useAudioChannelMeter(owner: EffectOwner): ChannelAudioMeter | null {
-  const kind = owner.kind;
-  const id = 'id' in owner ? owner.id : null;
-  const getChannel = useCallback(() => {
-    if (!currentMeters.available) return null;
-    if (kind === 'master') return masterMeter;
-    return (kind === 'track' ? trackMeters : busMeters).get(id!) ?? null;
-  }, [kind, id]);
-  return useSyncExternalStore(subscribe, getChannel, getChannel);
+export function useTrackMeter(trackId: TrackId): ChannelAudioMeter | null {
+  const store = useAudioMetersStore();
+  const snapshot = useCallback(() => store.trackMeter(trackId), [store, trackId]);
+  return useSyncExternalStore(store.subscribe, snapshot, snapshot);
 }
 
-function subscribeSafety(listener: () => void): () => void {
-  safetyListeners.add(listener);
-  return () => safetyListeners.delete(listener);
+export function useBusMeter(busId: string): ChannelAudioMeter | null {
+  const store = useAudioMetersStore();
+  const snapshot = useCallback(() => store.busMeter(busId), [store, busId]);
+  return useSyncExternalStore(store.subscribe, snapshot, snapshot);
 }
 
-function getFeedbackSuspected(): boolean {
-  return currentFeedbackSuspected;
+export function useMasterMeter(): ChannelAudioMeter | null {
+  const store = useAudioMetersStore();
+  const snapshot = useCallback(() => store.masterMeter(), [store]);
+  return useSyncExternalStore(store.subscribe, snapshot, snapshot);
 }
 
 /** Subscribes only to feedback transitions; ordinary meter frames do not rerender App. */
 export function useAudioFeedbackSuspected(): boolean {
-  return useSyncExternalStore(subscribeSafety, getFeedbackSuspected, getFeedbackSuspected);
+  const { subscribeSafety, feedbackSuspected } = useAudioMetersStore();
+  return useSyncExternalStore(subscribeSafety, feedbackSuspected, feedbackSuspected);
 }

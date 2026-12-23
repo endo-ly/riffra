@@ -1,13 +1,13 @@
 import { ProjectBoundRegion } from '@/app/layout/ProjectBoundRegion';
 import type { ReactNode } from 'react';
-import type { CreativeSession, WorkState } from '@/model/generated';
+import type { CreativeSession, TrackId, WorkState } from '@/model/generated';
 import { defaultSession } from '@/native/preview/fixtures';
-import { useSessionRuntime } from '@/session/hooks/useSessionRuntime';
+import { useSessionRuntime } from '@/session/runtime';
 import { EditorWorkspace } from '@/app/workspace/EditorWorkspace';
 import { WorkspaceWait } from '@/app/status/WorkspaceWait';
 import { PlaybackNotice } from '@/app/status/PlaybackNotice';
 import { ToastStack } from '@/shared/ui/message/ToastStack';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId, asClipId, asTrackId } from '@/model/ids';
 import type { FakeNativeApi } from './fake-native-api';
 import { renderWithSession } from './session-provider';
 
@@ -19,7 +19,7 @@ function RuntimeBinding() {
 interface WorkspaceRenderOptions {
   session?: CreativeSession;
   work?: WorkState;
-  focusedTrackId?: string | null;
+  focusedTrackId?: TrackId | null;
 }
 
 /** Renders the Arrange workspace under a session store wired to the fake Host. */
@@ -31,7 +31,7 @@ export function renderWorkspace(api: FakeNativeApi, options: WorkspaceRenderOpti
         <WorkspaceWait />
         <PlaybackNotice />
         <ProjectBoundRegion>
-          <EditorWorkspace />
+          <EditorWorkspace onOpenMixdown={() => undefined} />
         </ProjectBoundRegion>
         <ToastStack />
       </>
@@ -51,9 +51,9 @@ export function renderWorkspace(api: FakeNativeApi, options: WorkspaceRenderOpti
 export function offGridAudioMoveSession(): CreativeSession {
   const session = defaultSession();
   for (const [id, name] of [
-    ['track:source', 'Source'],
-    ['track:target', 'Target'],
-  ]) {
+    [asTrackId('track:source'), 'Source'],
+    [asTrackId('track:target'), 'Target'],
+  ] as const) {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower',
@@ -66,10 +66,10 @@ export function offGridAudioMoveSession(): CreativeSession {
     });
   }
   session.arrangement.audioClips.push({
-    id: 'clip:off-grid',
+    id: asClipId('clip:off-grid'),
     name: 'Off-grid clip',
-    trackId: 'track:source',
-    assetId: toAssetId('asset:audio'),
+    trackId: asTrackId('track:source'),
+    assetId: asAssetId('asset:audio'),
     startTick: 1_100,
     sourceRange: { start: 0, end: 48_000 },
     sourceSampleRate: 48_000,

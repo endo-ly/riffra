@@ -11,7 +11,7 @@ import {
   PITCH_LOW,
 } from '@/features/midi-editor/model/pitch-grid';
 import type { MidiGhostNote } from '@/features/midi-editor/model/ghost-notes';
-import type { MidiClipBeforeNote } from '@/features/history/hooks/useChangeHighlight';
+import type { MidiClipBeforeNote } from '@/session';
 import type { useNoteDrag } from '@/features/midi-editor/hooks/useNoteDrag';
 import styles from './NoteLane.module.css';
 import sharedStyles from './MidiEditorPanel.module.css';

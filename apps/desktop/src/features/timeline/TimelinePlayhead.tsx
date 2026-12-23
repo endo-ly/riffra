@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { selectStoppedPlayheadTick } from '@/session/selectors';
-import { useSession } from '@/session/session-context';
+import { selectStoppedPlayheadTick, useMirror, useSessionActions } from '@/session';
 import { TRACK_HEADER_WIDTH } from '@/features/timeline/model/timeline-layout';
 import styles from './TimelineView.module.css';
 
 export function TimelinePlayhead({ pixelsPerTick }: { pixelsPerTick: number }) {
-  const positionRef = useSession((state) => state.transport.playhead);
-  const positionTick = useSession(selectStoppedPlayheadTick);
-  const playing = useSession((state) => state.transport.status?.state === 'playing');
+  const positionRef = useSessionActions().transport.playhead;
+  const positionTick = useMirror(selectStoppedPlayheadTick);
+  const playing = useMirror((mirror) => mirror.transportStatus?.state === 'playing');
   const elementRef = useRef<HTMLDivElement>(null);
 
   const updatePosition = useCallback(() => {

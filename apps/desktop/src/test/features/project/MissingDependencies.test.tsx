@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MissingDependency } from '@/model/generated';
 import { MissingDependenciesDialog } from '@/features/project/MissingDependencies';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId } from '@/model/ids';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';
+import { createTestSession, renderWithSession } from '@/test/support/session-provider';
 
 afterEach(cleanup);
 
@@ -16,7 +16,7 @@ const missing: MissingDependency[] = [
   {
     kind: 'file',
     id: 'clip:gone',
-    assetId: toAssetId('asset:gone'),
+    assetId: asAssetId('asset:gone'),
     name: 'Lost Take',
     path: 'C:\\gone\\take.wav',
     usedBy: ['timeline:clip:gone'],
@@ -32,9 +32,9 @@ const missing: MissingDependency[] = [
 
 async function renderDialog() {
   const api = createFakeNativeApi({ missingDependencies: missing });
-  const store = createTestSessionStore(api);
-  await store.getState().missing.reload();
-  renderWithSession(<MissingDependenciesDialog onClose={vi.fn()} />, { api, store });
+  const testSession = createTestSession(api);
+  renderWithSession(<MissingDependenciesDialog onClose={vi.fn()} />, { api, session: testSession });
+  await act(async () => undefined);
   return { api };
 }
 
@@ -87,7 +87,7 @@ describe('MissingDependencies (PRJ-004)', () => {
     await renderDialog();
     const user = userEvent.setup();
     const ignoreButtons = screen.getAllByRole('button', { name: /Ignore/i });
-    await user.click(ignoreButtons[0]);
+    await user.click(ignoreButtons[0]!);
     await waitFor(() => expect(screen.queryByText('Lost Take')).not.toBeInTheDocument());
   });
 });

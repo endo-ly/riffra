@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { PluginEntry } from '@/model/generated';
-import { useSession } from '@/session/session-context';
+import { useSessionActions } from '@/session';
 import controls from '@/shared/ui/controls.module.css';
 import styles from './Devices.module.css';
 
@@ -9,8 +9,7 @@ function formatWarmUp(seconds: number | null): string {
 }
 
 export function HostingOptionsEditor({ plugin }: { plugin: PluginEntry }) {
-  const setPluginOwnScore = useSession((state) => state.catalog.setPluginOwnScore);
-  const setPluginRealtimeWarmUp = useSession((state) => state.catalog.setPluginRealtimeWarmUp);
+  const { setPluginOwnScore, setPluginRealtimeWarmUp } = useSessionActions().catalog;
   const offRef = useRef<HTMLButtonElement>(null);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Track } from '@/model/generated';
-import { useSessionContext } from '@/session/session-context';
+import type { TrackId, Track } from '@/model/generated';
+import { useSessionApi } from '@/session';
 import { HostConnectionChangedError, logNativeError } from '@/native/invoke';
 import { errorText } from '@/shared/errors';
 import {
@@ -68,7 +68,7 @@ export function useLivePlay({
   playable,
   surfaceOpen,
 }: UseLivePlayOptions) {
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const [computerKeyboard, setComputerKeyboard] = useState(false);
   const [settingsByTrack, setSettingsByTrack] = useState<Record<string, LivePlaySettings>>({});
   const [message, setMessage] = useState<string | null>(null);
@@ -126,7 +126,7 @@ export function useLivePlay({
     });
 
   const sendMidi = useCallback(
-    async (trackId: string, bytes: number[]) => {
+    async (trackId: TrackId, bytes: number[]) => {
       try {
         await api.sendMidiToTrack(trackId, bytes);
       } catch (error) {

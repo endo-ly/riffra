@@ -69,7 +69,7 @@ pub(crate) fn score_sync_of(
     let Some(source) = canonical.session.score_source.as_ref() else {
         return riffra_api::output::ScoreSyncStatus {
             state: riffra_api::output::ScoreSyncState::Unlinked,
-            project_id: Some(canonical.project_id.clone()),
+            project_id: canonical.project_id.clone(),
             ..riffra_api::output::ScoreSyncStatus::default()
         };
     };
@@ -81,7 +81,7 @@ pub(crate) fn score_sync_of(
         } else {
             riffra_api::output::ScoreSyncState::Synced
         },
-        project_id: Some(canonical.project_id.clone()),
+        project_id: canonical.project_id.clone(),
         path: source.path.clone(),
         sequence: Some(canonical.sequence),
         updated_at_ms: Some(canonical.session.updated_at_ms),
@@ -242,11 +242,11 @@ mod tests {
                     crate::test_support::empty_built_in_catalog().clone(),
                 ),
                 showcase_resources_root: data_root.to_path_buf(),
+                jobs: JobRegistry::new(Arc::clone(&events)),
                 events,
                 event_hub,
                 render_worker: render::RenderWorker::new(binaries.engine.clone()),
                 binaries,
-                jobs: JobRegistry::default(),
                 audio_preferences: Mutex::new(AudioPreferences::default()),
                 startup_gate: Mutex::new(()),
                 lifecycle: super::super::lifecycle::HostLifecycle::new(),

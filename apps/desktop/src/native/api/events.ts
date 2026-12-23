@@ -23,12 +23,15 @@ export interface NativeEventApi {
   onRecordingFinalized(callback: (event: RecordingFinalized) => void): () => void;
   /** Subscribes to the Host-owned rig list and its playing rig. */
   onRigStateChanged(callback: (state: RigState) => void): () => void;
+  /** Subscribes to every queued, progressing and finished background job. */
+  onJobStatusChanged(callback: (status: BackgroundJobStatus) => void): () => void;
 }
 
 import type {
   AudioMeterFrame,
   AudioStatus,
   AuditionStatus,
+  BackgroundJobStatus,
   ClientCanonicalState,
   ProjectActivationResult,
   ProjectState,
@@ -80,4 +83,5 @@ export const eventApi: NativeEventApi = {
   onRecordingFinalized: (callback) =>
     subscribe<RecordingFinalized>('recording-finalized', callback),
   onRigStateChanged: (callback) => subscribe<RigState>('rig-state-changed', callback),
+  onJobStatusChanged: (callback) => subscribe<BackgroundJobStatus>('job-status-changed', callback),
 };

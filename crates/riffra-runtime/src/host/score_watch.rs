@@ -556,7 +556,7 @@ fn status_of(
     verdict: &Verdict,
     current: &ScoreSyncStatus,
 ) -> ScoreSyncStatus {
-    let project_id = Some(canonical.project_id.clone());
+    let project_id = canonical.project_id.clone();
     let Some(link) = link else {
         return ScoreSyncStatus {
             project_id,
@@ -604,7 +604,7 @@ fn failed_status(
 ) -> ScoreSyncStatus {
     ScoreSyncStatus {
         state: ScoreSyncState::Failed,
-        project_id: Some(project_id.into()),
+        project_id: project_id.into(),
         path: Some(path.into()),
         diagnostics,
         ..ScoreSyncStatus::default()
@@ -1038,7 +1038,7 @@ mod tests {
                 .canonical_state();
         let current = ScoreSyncStatus {
             state: ScoreSyncState::Synced,
-            project_id: Some("project".into()),
+            project_id: "project".into(),
             path: Some("score.yaml".into()),
             sequence: Some(7),
             updated_at_ms: Some(1),

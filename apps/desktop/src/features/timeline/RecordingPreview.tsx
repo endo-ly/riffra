@@ -1,5 +1,5 @@
 import type { Track, TransportStatus } from '@/model/generated';
-import { useSession } from '@/session/session-context';
+import { useMirror } from '@/session';
 import { TRACK_HEADER_WIDTH } from '@/features/timeline/model/timeline-layout';
 import styles from './TimelineView.module.css';
 
@@ -10,7 +10,7 @@ interface RecordingPreviewProps {
 
 /** The take the transport is writing, drawn over the lanes while it records. */
 export function RecordingPreview({ pixelsPerTick, tracks }: RecordingPreviewProps) {
-  const status = useSession((state) => state.transport.status);
+  const status = useMirror((mirror) => mirror.transportStatus);
   if (!status || status.recordingPhase === 'idle') return null;
   return <RecordingExtent status={status} pixelsPerTick={pixelsPerTick} tracks={tracks} />;
 }
@@ -21,7 +21,7 @@ function RecordingExtent({
   pixelsPerTick,
   tracks,
 }: RecordingPreviewProps & { status: TransportStatus }) {
-  const displayTick = useSession((state) => state.transport.displayTick);
+  const displayTick = useMirror((mirror) => mirror.transportDisplayTick);
   const armedNames = status.armedTrackIds
     .map((trackId) => tracks.find((track) => track.id === trackId)?.name ?? trackId)
     .join(' · ');

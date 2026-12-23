@@ -1,13 +1,12 @@
-import { createTestSessionStore, TestSessionProvider } from '@/test/support/session-provider';
-import { createSessionStore } from '@/session/store';
+import { createTestSession, TestSessionProvider } from '@/test/support/session-provider';
 import { bindSessionRuntime } from '@/session/runtime';
 import type { ReactElement, ReactNode } from 'react';
 // @vitest-environment jsdom
 
 import type { EditorSelection } from '@/model/editor-selection';
-import type { CreativeSession } from '@/model/generated';
+import type { ArrangementMutationResult, CreativeSession } from '@/model/generated';
 import { canonicalState, defaultSession } from '@/native/preview/fixtures';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId, asTrackId, asTakeId, asRecordingSessionId, asClipId } from '@/model/ids';
 import {
   createFakeNativeApi,
   type FakeNativeApi,
@@ -26,12 +25,12 @@ afterEach(cleanup);
 
 function recordingSession(): CreativeSession {
   const session = defaultSession();
-  const rawId = toAssetId('asset:018f85b9-5fe1-7ef2-91d8-e6b4e665d41a');
-  const processedId = toAssetId('asset:018f85b9-5fe1-7ef2-91d8-e6b4e665d41b');
+  const rawId = asAssetId('asset:018f85b9-5fe1-7ef2-91d8-e6b4e665d41a');
+  const processedId = asAssetId('asset:018f85b9-5fe1-7ef2-91d8-e6b4e665d41b');
   session.arrangement.tracks.push({
     externalAudioSourceTrackIds: [],
     panLaw: 'equalPower' as const,
-    id: 'track:audio',
+    id: asTrackId('track:audio'),
     name: 'Audio',
     kind: 'audio',
     gainDb: 0,
@@ -39,10 +38,10 @@ function recordingSession(): CreativeSession {
     effects: [],
   });
   session.arrangement.takes.push({
-    id: 'take:1',
-    sessionId: 'recording:1',
+    id: asTakeId('take:1'),
+    sessionId: asRecordingSessionId('recording:1'),
     passId: 'pass:1',
-    trackId: 'track:audio',
+    trackId: asTrackId('track:audio'),
     startTick: 0,
     durationTicks: 960,
     sourceStartSample: 0,
@@ -64,9 +63,9 @@ function recordingSession(): CreativeSession {
   });
   for (const id of ['clip:a', 'clip:b']) {
     session.arrangement.audioClips.push({
-      id,
+      id: asClipId(id),
       name: id,
-      trackId: 'track:audio',
+      trackId: asTrackId('track:audio'),
       assetId: rawId,
       startTick: 0,
       sourceRange: { start: 0, end: 1_000 },
@@ -78,20 +77,20 @@ function recordingSession(): CreativeSession {
       fadeOut: { frames: 0, sampleRate: 48_000 },
       loopEnabled: false,
       muted: false,
-      recordingTakeId: 'take:1',
+      recordingTakeId: asTakeId('take:1'),
       fadeShape: 'equalPower',
       takeVariant: 'raw',
     });
   }
   session.arrangement.recordingSessions.push({
-    id: 'recording:1',
+    id: asRecordingSessionId('recording:1'),
     startTick: 0,
     passIds: ['pass:1'],
     trackSlots: [
       {
-        trackId: 'track:audio',
-        activeTakeId: 'take:1',
-        timelineClipId: 'clip:a',
+        trackId: asTrackId('track:audio'),
+        activeTakeId: asTakeId('take:1'),
+        timelineClipId: asClipId('clip:a'),
       },
     ],
   });
@@ -99,10 +98,10 @@ function recordingSession(): CreativeSession {
 }
 
 function renderWithSession(api: FakeNativeApi, element: ReactElement) {
-  const store = createTestSessionStore(api);
+  const testSession = createTestSession(api);
   return render(element, {
     wrapper: ({ children }: { children: ReactNode }) => (
-      <TestSessionProvider api={api} store={store}>
+      <TestSessionProvider api={api} session={testSession}>
         {children}
       </TestSessionProvider>
     ),
@@ -115,7 +114,7 @@ describe('Arrange Inspectors', () => {
     const track = {
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:instrument',
+      id: asTrackId('track:instrument'),
       name: 'Keys',
       kind: 'instrument' as const,
       gainDb: 0,
@@ -148,9 +147,9 @@ describe('Arrange Inspectors', () => {
     const session = recordingSession();
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'midi:1',
+      id: asClipId('midi:1'),
       name: 'Phrase',
-      trackId: 'track:instrument',
+      trackId: asTrackId('track:instrument'),
       startTick: 0,
       durationTicks: 3_840,
       notes: [],
@@ -163,12 +162,12 @@ describe('Arrange Inspectors', () => {
     api.updateAudioClip = vi.fn().mockResolvedValue(api.mutationResult(session));
     const clipProps = {
       session,
-      selectedClipIds: ['midi:1'] as string[],
+      selectedClipIds: [asClipId('midi:1')],
       setSelectedClipIds: () => undefined,
     };
     const audioView = renderWithSession(
       api,
-      <AudioClipInspector {...clipProps} selectedClipIds={['clip:a']} />,
+      <AudioClipInspector {...clipProps} selectedClipIds={[asClipId('clip:a')]} />,
     );
     const start = screen.getByLabelText('Start');
 
@@ -205,9 +204,9 @@ describe('Arrange Inspectors', () => {
     const session = defaultSession();
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'midi:1',
+      id: asClipId('midi:1'),
       name: 'Phrase',
-      trackId: 'track:instrument',
+      trackId: asTrackId('track:instrument'),
       startTick: 0,
       durationTicks: 3_840,
       notes: [],
@@ -223,7 +222,7 @@ describe('Arrange Inspectors', () => {
       api,
       <MidiClipInspector
         session={session}
-        selectedClipIds={['midi:1']}
+        selectedClipIds={[asClipId('midi:1')]}
         setSelectedClipIds={setSelectedClipIds}
       />,
     );
@@ -260,7 +259,7 @@ describe('Arrange Inspectors', () => {
       api,
       <AudioClipInspector
         session={session}
-        selectedClipIds={['clip:a']}
+        selectedClipIds={[asClipId('clip:a')]}
         setSelectedClipIds={() => undefined}
       />,
     );
@@ -296,10 +295,100 @@ describe('Arrange Inspectors', () => {
     expect(screen.getByRole('button', { name: 'Edit clip gain' })).toHaveTextContent('+0.0 dB');
   });
 
+  it('follows external Audio Clip updates in untouched fields', async () => {
+    // Arrange
+    const session = recordingSession();
+    const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });
+    const updated = structuredClone(session);
+    updated.arrangement.audioClips[0]!.name = 'Renamed elsewhere';
+    updated.arrangement.audioClips[0]!.fadeIn = { frames: 480, sampleRate: 48_000 };
+    updated.arrangement.audioClips[0]!.fadeOut = { frames: 960, sampleRate: 48_000 };
+    api.updateAudioClip = vi.fn().mockResolvedValue(api.mutationResult(updated));
+    const props = {
+      selectedClipIds: [asClipId('clip:a')],
+      setSelectedClipIds: () => undefined,
+    };
+    const view = renderWithSession(api, <AudioClipInspector session={session} {...props} />);
+
+    // Act: replace the canonical Clip while the same Clip stays selected
+    view.rerender(
+      <TestSessionProvider api={api} session={createTestSession(api)}>
+        <AudioClipInspector session={updated} {...props} />
+      </TestSessionProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText('Clip name')).toHaveValue('Renamed elsewhere'),
+    );
+    const fades = screen.getAllByRole('spinbutton');
+    expect(fades.map((input) => (input as HTMLInputElement).value)).toEqual(['10', '20']);
+
+    // Act / Assert: editing uses the updated canonical value as the commit baseline
+    fireEvent.change(screen.getByLabelText('Clip name'), { target: { value: 'Edited' } });
+    fireEvent.blur(screen.getByLabelText('Clip name'));
+    await waitFor(() =>
+      expect(api.updateAudioClip).toHaveBeenCalledWith('clip:a', { name: 'Edited' }),
+    );
+  });
+
+  it('does not stop native audition when no take preview is active', () => {
+    // Arrange
+    const session = recordingSession();
+    const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });
+    const view = renderWithSession(
+      api,
+      <TakeInspector
+        session={session}
+        selection={{ kind: 'track', trackId: asTrackId('track:audio') }}
+        recordingActive
+        recordingCommandPending={false}
+        onRecordAnotherTake={() => undefined}
+      />,
+    );
+
+    // Act
+    view.unmount();
+
+    // Assert
+    expect(api.calls).not.toContain('stopTakeComparison');
+    expect(api.calls).not.toContain('stopPreview');
+  });
+
+  it('keeps a typed Audio Clip name while its commit is pending and when it fails', async () => {
+    // Arrange
+    const session = recordingSession();
+    const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });
+    let rejectUpdate: (error: Error) => void = () => undefined;
+    api.updateAudioClip = vi.fn(
+      () =>
+        new Promise<ArrangementMutationResult>((_resolve, reject) => {
+          rejectUpdate = reject;
+        }),
+    );
+    renderWithSession(
+      api,
+      <AudioClipInspector
+        session={session}
+        selectedClipIds={[asClipId('clip:a')]}
+        setSelectedClipIds={() => undefined}
+      />,
+    );
+    const name = screen.getByLabelText('Clip name');
+
+    // Act: blur while the update IPC is still pending
+    fireEvent.change(name, { target: { value: 'Pending name' } });
+    fireEvent.blur(name);
+
+    // Assert: the typed value stays visible until the Host answers
+    expect(name).toHaveValue('Pending name');
+    await act(async () => rejectUpdate(new Error('Update failed')));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Update failed');
+    expect(name).toHaveValue('Pending name');
+  });
+
   it('changes Raw/Processed source only on the selected Clip', async () => {
     const initial = recordingSession();
     const canonical = structuredClone(initial);
-    canonical.arrangement.audioClips[0].takeVariant = 'processed';
+    canonical.arrangement.audioClips[0]!.takeVariant = 'processed';
     const api = createFakeNativeApi({
       bootstrapState: { canonical: canonicalState(initial) },
       responses: {
@@ -308,17 +397,17 @@ describe('Arrange Inspectors', () => {
     });
     function Harness() {
       const [session, setSession] = useState(initial);
-      const [store] = useState(() =>
-        createTestSessionStore(api, {
+      const [testSession] = useState(() =>
+        createTestSession(api, {
           applyCanonical: (canonical) => setSession(canonical.session),
         }),
       );
       return (
         <>
-          <TestSessionProvider api={api} store={store}>
+          <TestSessionProvider api={api} session={testSession}>
             <AudioClipInspector
               session={session}
-              selectedClipIds={['clip:a']}
+              selectedClipIds={[asClipId('clip:a')]}
               setSelectedClipIds={() => undefined}
             />
           </TestSessionProvider>
@@ -347,13 +436,11 @@ describe('Arrange Inspectors', () => {
       return api.audio;
     });
     api.setResponse('switchTakeComparisonVariant', () => api.audio);
-    const selection: EditorSelection = { kind: 'clips', clipIds: ['clip:a'] };
-    const store = createSessionStore(api);
-    store.getState().host.adoptConnection(api.hostConnectionState);
-    store.getState().project.acceptBootstrap(api.bootstrapState);
-    const stop = bindSessionRuntime(store, api);
+    const selection: EditorSelection = { kind: 'clips', clipIds: [asClipId('clip:a')] };
+    const testSession = createTestSession(api);
+    const stop = bindSessionRuntime(testSession);
     render(
-      <TestSessionProvider api={api} store={store}>
+      <TestSessionProvider api={api} session={testSession}>
         <TakeInspector
           session={session}
           selection={selection}
@@ -392,22 +479,22 @@ describe('Arrange Inspectors', () => {
 
   it('switches between recording groups and records another take', async () => {
     const session = recordingSession();
-    const firstTake = session.arrangement.takes[0];
+    const firstTake = session.arrangement.takes[0]!;
     session.arrangement.takes.push({
       ...firstTake,
-      id: 'take:2',
-      sessionId: 'recording:2',
+      id: asTakeId('take:2'),
+      sessionId: asRecordingSessionId('recording:2'),
       passId: 'pass:2',
     });
     session.arrangement.recordingSessions.push({
-      id: 'recording:2',
+      id: asRecordingSessionId('recording:2'),
       startTick: 960,
       passIds: ['pass:2'],
       trackSlots: [
         {
-          trackId: 'track:audio',
-          activeTakeId: 'take:2',
-          timelineClipId: 'clip:b',
+          trackId: asTrackId('track:audio'),
+          activeTakeId: asTakeId('take:2'),
+          timelineClipId: asClipId('clip:b'),
         },
       ],
     });
@@ -417,7 +504,7 @@ describe('Arrange Inspectors', () => {
       api,
       <TakeInspector
         session={session}
-        selection={{ kind: 'track', trackId: 'track:audio' }}
+        selection={{ kind: 'track', trackId: asTrackId('track:audio') }}
         recordingActive={false}
         recordingCommandPending={false}
         onRecordAnotherTake={onRecordAnotherTake}
@@ -439,11 +526,11 @@ describe('Arrange Inspectors', () => {
     const session = defaultSession();
     const midiTakeId = 'take:midi';
     const midiSessionId = 'recording:midi';
-    const midiAssetId = toAssetId('asset:018f85b9-5fe1-7ef2-91d8-e6b4e665d41c');
+    const midiAssetId = asAssetId('asset:018f85b9-5fe1-7ef2-91d8-e6b4e665d41c');
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:midi-take',
+      id: asTrackId('track:midi-take'),
       name: 'MIDI Take',
       kind: 'instrument',
       gainDb: 0,
@@ -451,10 +538,10 @@ describe('Arrange Inspectors', () => {
       effects: [],
     });
     session.arrangement.takes.push({
-      id: midiTakeId,
-      sessionId: midiSessionId,
+      id: asTakeId(midiTakeId),
+      sessionId: asRecordingSessionId(midiSessionId),
       passId: 'pass:midi',
-      trackId: 'track:midi-take',
+      trackId: asTrackId('track:midi-take'),
       startTick: 0,
       durationTicks: 960,
       sourceStartSample: 0,
@@ -463,26 +550,26 @@ describe('Arrange Inspectors', () => {
     });
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'clip:midi-take',
+      id: asClipId('clip:midi-take'),
       name: 'MIDI Take',
-      trackId: 'track:midi-take',
+      trackId: asTrackId('track:midi-take'),
       startTick: 0,
       durationTicks: 960,
       notes: [],
       events: [],
       muted: false,
       loopEnabled: false,
-      recordingTakeId: midiTakeId,
+      recordingTakeId: asTakeId(midiTakeId),
     });
     session.arrangement.recordingSessions.push({
-      id: midiSessionId,
+      id: asRecordingSessionId(midiSessionId),
       startTick: 0,
       passIds: ['pass:midi'],
       trackSlots: [
         {
-          trackId: 'track:midi-take',
-          activeTakeId: 'take:other',
-          timelineClipId: 'clip:midi-take',
+          trackId: asTrackId('track:midi-take'),
+          activeTakeId: asTakeId('take:other'),
+          timelineClipId: asClipId('clip:midi-take'),
         },
       ],
     });
@@ -492,7 +579,7 @@ describe('Arrange Inspectors', () => {
       api,
       <TakeInspector
         session={session}
-        selection={{ kind: 'clips', clipIds: ['clip:midi-take'] }}
+        selection={{ kind: 'clips', clipIds: [asClipId('clip:midi-take')] }}
         recordingActive={false}
         recordingCommandPending={false}
         onRecordAnotherTake={() => undefined}

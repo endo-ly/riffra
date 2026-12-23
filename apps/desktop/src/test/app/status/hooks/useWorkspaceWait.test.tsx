@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { useWorkspaceWait } from '@/app/status/hooks/useWorkspaceWait';
 import type { ProjectActivationResult, RuntimeProjectionStatus } from '@/model/generated';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, TestSessionProvider } from '@/test/support/session-provider';
+import { createTestSession, TestSessionProvider } from '@/test/support/session-provider';
 
 function restoring(api: ReturnType<typeof createFakeNativeApi>): RuntimeProjectionStatus {
   return {
@@ -34,9 +34,9 @@ describe('useWorkspaceWait', () => {
     // Arrange: the Project's graph is projected after its switch is committed.
     const api = createFakeNativeApi();
     api.setResponse('openProject', new Promise<ProjectActivationResult>(() => undefined));
-    const store = createTestSessionStore(api);
+    const testSession = createTestSession(api);
     const wrapper = ({ children }: { children: ReactNode }) => (
-      <TestSessionProvider api={api} store={store}>
+      <TestSessionProvider api={api} session={testSession}>
         {children}
       </TestSessionProvider>
     );
@@ -44,8 +44,11 @@ describe('useWorkspaceWait', () => {
 
     // Act
     act(() => {
-      void store.getState().project.open('project:next');
-      store.getState().runtime.acceptProjection(restoring(api));
+      void testSession.actions.project.open('project:next');
+      testSession.store.dispatchHostEvent({
+        type: 'runtimeProjectionChanged',
+        status: restoring(api),
+      });
     });
 
     // Assert

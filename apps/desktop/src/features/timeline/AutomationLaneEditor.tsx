@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
+  DeviceId,
   AutomationInterpolation,
   AutomationPoint,
   AutomationTarget,
@@ -7,7 +8,7 @@ import type {
   DeviceParameterInfo,
   EffectOwner,
 } from '@/model/generated';
-import { useSession, useSessionContext } from '@/session/session-context';
+import { selectCanonical, useMirror, useSessionActions, useSessionApi } from '@/session';
 import { errorText } from '@/shared/errors';
 import {
   automationDevices,
@@ -40,17 +41,19 @@ interface Props {
 }
 
 export function AutomationLaneEditor(props: Props) {
-  const { api } = useSessionContext();
-  const pluginStateHashes = useSession((state) => state.project.boot?.canonical.pluginStateHashes);
-  const displayTick = useSession((state) => state.transport.displayTick);
-  const playhead = useSession((state) => state.transport.playhead);
+  const api = useSessionApi();
+  const pluginStateHashes = useMirror((mirror) => selectCanonical(mirror)?.pluginStateHashes);
+  const displayTick = useMirror((mirror) => mirror.transportDisplayTick);
+  const { playhead } = useSessionActions().transport;
   const ownerCandidate = automationOwner(props.session.arrangement, props.target);
-  const ownerKind = ownerCandidate?.kind ?? null;
-  const ownerId = ownerCandidate && 'id' in ownerCandidate ? ownerCandidate.id : null;
+  const trackId = ownerCandidate?.kind === 'track' ? ownerCandidate.id : null;
+  const busId = ownerCandidate?.kind === 'bus' ? ownerCandidate.id : null;
+  const master = ownerCandidate?.kind === 'master';
   const owner = useMemo<EffectOwner | null>(() => {
-    if (ownerKind === 'master') return { kind: 'master' };
-    return ownerKind && ownerId !== null ? { kind: ownerKind, id: ownerId } : null;
-  }, [ownerKind, ownerId]);
+    if (trackId !== null) return { kind: 'track', id: trackId };
+    if (busId !== null) return { kind: 'bus', id: busId };
+    return master ? { kind: 'master' } : null;
+  }, [trackId, busId, master]);
   const devices = useMemo(
     () => (owner ? automationDevices(props.session, owner) : []),
     [props.session, owner],
@@ -86,7 +89,7 @@ export function AutomationLaneEditor(props: Props) {
     setParameters({});
     setError(null);
     if (!owner) return;
-    const deviceIds = (JSON.parse(parameterKey) as [string, ...unknown[]][]).map(([id]) => id);
+    const deviceIds = (JSON.parse(parameterKey) as [DeviceId, ...unknown[]][]).map(([id]) => id);
     void Promise.allSettled(
       deviceIds.map(async (id) => [id, await api.listDeviceParameters(owner, id)] as const),
     ).then((results) => {

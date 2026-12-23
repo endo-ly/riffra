@@ -3,4 +3,4 @@
 /**
  * Stable identifier of a Recording Take.
  */
-export type TakeId = string;
+export type TakeId = string & { readonly __brand: 'TakeId' };

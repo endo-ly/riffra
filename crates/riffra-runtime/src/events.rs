@@ -51,6 +51,7 @@ pub(crate) fn host_event_to_client_frame(
         HostEvent::PluginStateObserved(_) => return Ok(None),
         HostEvent::PluginStateSaved(value) => ("plugin-state-saved", plugin_state_payload(value)?),
         HostEvent::RigStateChanged(value) => ("rig-state-changed", serde_json::to_value(value)?),
+        HostEvent::JobStatusChanged(value) => ("job-status-changed", serde_json::to_value(value)?),
     };
     Ok(Some(HostEventFrame::new(event, payload)))
 }
@@ -99,7 +100,8 @@ fn plugin_persistence_event(event: &HostEvent) -> Option<PluginPersistenceEvent>
         | HostEvent::TransportStatus(_)
         | HostEvent::RecordingFinalized(_)
         | HostEvent::PluginStateSaved(_)
-        | HostEvent::RigStateChanged(_) => None,
+        | HostEvent::RigStateChanged(_)
+        | HostEvent::JobStatusChanged(_) => None,
     }
 }
 
@@ -109,13 +111,26 @@ fn is_telemetry_frame(event: &str) -> bool {
     matches!(event, "audio-meters" | "transport-status")
 }
 
+/// The pending slot a newer frame may overwrite: telemetry keeps one per event,
+/// and running job progress keeps one per job. Every other frame is kept.
+fn coalescing_key(frame: &HostEventFrame) -> Option<(&str, Option<&Value>)> {
+    if is_telemetry_frame(&frame.event) {
+        Some((&frame.event, None))
+    } else if frame.event == "job-status-changed" && frame.payload["state"] == "running" {
+        Some((&frame.event, Some(&frame.payload["id"])))
+    } else {
+        None
+    }
+}
+
 /// Shared pending-event queue of one local event subscriber.
 ///
 /// Critical Host events are queued in order. Telemetry frames coalesce into a
 /// latest-wins slot inside the queue, so a meter flood can never evict or
-/// starve critical events. If a subscriber falls behind on critical events,
-/// the queue closes so the client can reconnect and bootstrap a complete
-/// snapshot instead of silently continuing after a lost event.
+/// starve critical events. Running progress of one job coalesces the same way,
+/// while its other states stay critical. If a subscriber falls behind on
+/// critical events, the queue closes so the client can reconnect and bootstrap
+/// a complete snapshot instead of silently continuing after a lost event.
 #[derive(Clone)]
 struct EventQueue {
     state: Arc<EventQueueState>,
@@ -153,11 +168,11 @@ impl EventQueue {
         if pending.closed {
             return false;
         }
-        if telemetry
+        if let Some(key) = coalescing_key(&frame)
             && let Some(queued) = pending
                 .frames
                 .iter_mut()
-                .find(|queued| queued.event == frame.event)
+                .find(|queued| coalescing_key(queued) == Some(key))
         {
             *queued = frame;
             return true;
@@ -399,6 +414,7 @@ impl PluginPersistenceSubscription {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use riffra_api::output::{BackgroundJobStatus, JobState};
     use riffra_core::{CreativeSession, DeviceId, EffectDevice, Vst3Plugin};
     use riffra_engine::{
         NoopHostEventSink, PluginObservationTarget, RecordingPhase, RuntimePluginState,
@@ -682,6 +698,53 @@ pub(crate) mod tests {
         assert_eq!(frames[0].event, "transport-status");
         assert_eq!(frames[0].payload["timelineTick"], 10_000);
         assert_eq!(frames[1].event, "runtime-restarted");
+    }
+
+    fn scan_job(id: &str, state: JobState, progress: f32) -> HostEvent {
+        HostEvent::JobStatusChanged(Box::new(BackgroundJobStatus::Scan {
+            id: id.into(),
+            state,
+            progress: Some(progress),
+            message: "scanning".into(),
+            result: None,
+        }))
+    }
+
+    #[test]
+    fn running_job_progress_coalesces_per_job_and_keeps_every_other_state() {
+        let hub = HostEventHub::new(Arc::new(NoopHostEventSink));
+        let subscription = hub.subscribe().unwrap();
+
+        hub.emit(scan_job("job:a", JobState::Queued, 0.0));
+        for step in 0..(HOST_EVENT_QUEUE_CAPACITY * 2) {
+            hub.emit(scan_job("job:a", JobState::Running, step as f32));
+        }
+        hub.emit(scan_job("job:b", JobState::Running, 1.0));
+        hub.emit(scan_job("job:a", JobState::Completed, 1000.0));
+        hub.emit(scan_job("job:b", JobState::Running, 2.0));
+        hub.emit(scan_job("job:b", JobState::Failed, 3.0));
+
+        let mut received = Vec::new();
+        while let Ok(frame) = try_recv(&subscription) {
+            received.push((
+                frame.payload["id"].as_str().unwrap().to_owned(),
+                frame.payload["state"].as_str().unwrap().to_owned(),
+                frame.payload["progress"].as_f64().unwrap(),
+            ));
+        }
+        let expected = [
+            ("job:a", "queued", 0.0),
+            (
+                "job:a",
+                "running",
+                (HOST_EVENT_QUEUE_CAPACITY * 2 - 1) as f64,
+            ),
+            ("job:b", "running", 2.0),
+            ("job:a", "completed", 1000.0),
+            ("job:b", "failed", 3.0),
+        ]
+        .map(|(id, state, progress)| (id.to_owned(), state.to_owned(), progress));
+        assert_eq!(received, expected);
     }
 
     #[test]

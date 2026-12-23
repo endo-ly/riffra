@@ -88,8 +88,9 @@ export function AutomationLaneView(props: AutomationLaneViewProps) {
   const valueFromY = (clientY: number, top: number) => {
     if (max === min) return min;
     const amount = Math.min(1, Math.max(0, 1 - (clientY - top) / HEIGHT));
-    if (props.option.discrete && (props.option.steps ?? 0) >= 2) {
-      const steps = props.option.steps! - 1;
+    const optionSteps = props.option.steps;
+    if (props.option.discrete && optionSteps !== undefined && optionSteps >= 2) {
+      const steps = optionSteps - 1;
       const snapped = Math.round(amount * steps) / steps;
       return min + snapped * (max - min);
     }
@@ -130,9 +131,10 @@ export function AutomationLaneView(props: AutomationLaneViewProps) {
       const ordered = [...preview].sort((left, right) => left.tick - right.tick);
       const index = ordered.findIndex((point) => point.id === pointId);
       if (index < 0) return;
-      const previousTick = index > 0 ? ordered[index - 1].tick + 1 : 0;
-      const nextTick =
-        index + 1 < ordered.length ? ordered[index + 1].tick - 1 : Number.MAX_SAFE_INTEGER;
+      const previous = ordered[index - 1];
+      const previousTick = previous ? previous.tick + 1 : 0;
+      const next = ordered[index + 1];
+      const nextTick = next ? next.tick - 1 : Number.MAX_SAFE_INTEGER;
       const tick = Math.min(
         nextTick,
         Math.max(
@@ -173,6 +175,8 @@ export function AutomationLaneView(props: AutomationLaneViewProps) {
     );
   };
 
+  const [firstPoint] = points;
+  const lastPoint = points.at(-1);
   return (
     <div className={styles.automationRow}>
       <aside className={styles.automationHeader}>
@@ -247,19 +251,19 @@ export function AutomationLaneView(props: AutomationLaneViewProps) {
         <svg width={props.timelineWidth} height={HEIGHT} aria-hidden="true">
           <polyline
             points={
-              points.length
+              firstPoint && lastPoint
                 ? [
-                    `0,${yForValue(points[0].value)}`,
+                    `0,${yForValue(firstPoint.value)}`,
                     ...points.flatMap((point, index) => {
                       const x = point.tick * props.pixelsPerTick;
                       const current = `${x},${yForValue(point.value)}`;
+                      const nextPoint = points[index + 1];
+                      const previousPoint = points[index - 1];
                       if (typeof interpolation === 'object' && index > 0) {
                         const start = ticksToSeconds(point.tick, props.timebase);
                         const end = Math.min(
                           start + interpolation.linearAmplitude.durationSeconds,
-                          points[index + 1]
-                            ? ticksToSeconds(points[index + 1].tick, props.timebase)
-                            : Infinity,
+                          nextPoint ? ticksToSeconds(nextPoint.tick, props.timebase) : Infinity,
                         );
                         return Array.from({ length: 9 }, (_, step) => {
                           const tick = secondsToTicks(
@@ -276,11 +280,11 @@ export function AutomationLaneView(props: AutomationLaneViewProps) {
                           return `${tick * props.pixelsPerTick},${yForValue(value)}`;
                         });
                       }
-                      return interpolation === 'step' && index > 0
-                        ? [`${x},${yForValue(points[index - 1].value)}`, current]
+                      return interpolation === 'step' && previousPoint
+                        ? [`${x},${yForValue(previousPoint.value)}`, current]
                         : [current];
                     }),
-                    `${props.timelineWidth},${yForValue(points.at(-1)!.value)}`,
+                    `${props.timelineWidth},${yForValue(lastPoint.value)}`,
                   ].join(' ')
                 : ''
             }

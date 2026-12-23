@@ -1,0 +1,71 @@
+.modeSelect {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.detailsHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.detailsHeader > strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-strong);
+  font-size: var(--font-size-emphasis);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parameters {
+  display: grid;
+  gap: var(--space-0-5);
+}
+
+.parameter {
+  min-height: 30px;
+  display: grid;
+  grid-template-columns: minmax(96px, 180px) minmax(120px, 1fr) minmax(88px, 160px) 52px;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.parameter:hover {
+  background: var(--color-bg-surface);
+}
+
+.parameter > label {
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parameter[data-automated='true'] > label {
+  color: var(--color-accent);
+}
+
+.parameterValue {
+  min-width: 0;
+  display: grid;
+  justify-items: end;
+}
+
+.parameterValue output {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--color-text-primary);
+  font: var(--font-size-small) var(--font-family-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parameterValue output + output {
+  color: var(--color-accent);
+  font-size: var(--font-size-micro);
+}

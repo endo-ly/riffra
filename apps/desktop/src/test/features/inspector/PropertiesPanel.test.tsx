@@ -3,9 +3,9 @@
 import type { AudioClip, MidiClip } from '@/model/generated';
 import type { EditorSelection } from '@/model/editor-selection';
 import { canonicalState, defaultSession } from '@/native/preview/fixtures';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId, asTrackId, asClipId } from '@/model/ids';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';
+import { createTestSession, renderWithSession } from '@/test/support/session-provider';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -18,7 +18,7 @@ function renderPanel(selection: EditorSelection, initialSession = defaultSession
   session.arrangement.tracks.push({
     externalAudioSourceTrackIds: [],
     panLaw: 'equalPower' as const,
-    id: 'track:audio',
+    id: asTrackId('track:audio'),
     name: 'Audio',
     kind: 'audio',
     gainDb: 0,
@@ -26,17 +26,17 @@ function renderPanel(selection: EditorSelection, initialSession = defaultSession
     effects: [],
   });
   const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });
-  const store = createTestSessionStore(api, { session });
-  store.getState().workspace.setSelection(selection);
-  renderWithSession(<PropertiesPanel />, { api, store });
+  const testSession = createTestSession(api, { session });
+  testSession.actions.workspace.setSelection(selection);
+  renderWithSession(<PropertiesPanel />, { api, session: testSession });
 }
 
 function audioClip(id: string, name: string, startTick: number): AudioClip {
   return {
-    id,
+    id: asClipId(id),
     name,
-    trackId: 'track:audio',
-    assetId: toAssetId('asset:018f85b9-5fe1-7ef2-91d8-e6b4e665d41a'),
+    trackId: asTrackId('track:audio'),
+    assetId: asAssetId('asset:018f85b9-5fe1-7ef2-91d8-e6b4e665d41a'),
     startTick,
     sourceRange: { start: 0, end: 1_000 },
     sourceSampleRate: 48_000,
@@ -55,9 +55,9 @@ function audioClip(id: string, name: string, startTick: number): AudioClip {
 function midiClip(): MidiClip {
   return {
     instrumentControlEvents: [],
-    id: 'clip:midi',
+    id: asClipId('clip:midi'),
     name: 'MIDI Clip',
-    trackId: 'track:instrument',
+    trackId: asTrackId('track:instrument'),
     startTick: 0,
     durationTicks: 960,
     notes: [],
@@ -73,7 +73,10 @@ describe('PropertiesPanel', () => {
     session.arrangement.audioClips.push(audioClip('clip:audio', 'Audio Clip', 0));
     session.arrangement.midiClips.push(midiClip());
 
-    renderPanel({ kind: 'clips', clipIds: ['clip:audio', 'clip:midi'] }, session);
+    renderPanel(
+      { kind: 'clips', clipIds: [asClipId('clip:audio'), asClipId('clip:midi')] },
+      session,
+    );
 
     expect(screen.getByRole('button', { name: 'Duplicate' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
@@ -90,7 +93,13 @@ describe('PropertiesPanel', () => {
     );
     session.arrangement.midiClips.push(midiClip());
 
-    renderPanel({ kind: 'clips', clipIds: ['clip:audio-a', 'clip:audio-b', 'clip:midi'] }, session);
+    renderPanel(
+      {
+        kind: 'clips',
+        clipIds: [asClipId('clip:audio-a'), asClipId('clip:audio-b'), asClipId('clip:midi')],
+      },
+      session,
+    );
 
     expect(screen.queryByRole('button', { name: 'Crossfade' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Duplicate' })).toBeInTheDocument();

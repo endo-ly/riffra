@@ -1,6 +1,11 @@
 import { Activity, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { useShallow } from 'zustand/react/shallow';
-import { useSession } from '@/session/session-context';
+import {
+  useActiveSession,
+  useSessionActions,
+  useView,
+  type LowerPanelView,
+  type WorkspaceLowerView,
+} from '@/session';
 import { selectionOwner } from '@/model/editor-selection';
 import type { useLivePlay } from '@/features/live-input/hooks/useLivePlay';
 import { PlaySurface } from '@/features/live-input/PlaySurface';
@@ -12,7 +17,6 @@ import { Icon } from '@/shared/ui/Icon';
 import { ToolbarButton } from '@/shared/ui/Toolbar';
 import { ResizeHandle } from '@/shared/ui/ResizeHandle';
 import styles from './WorkspaceLowerArea.module.css';
-import type { LowerPanelView, WorkspaceLowerView } from '@/session/slices/workspace';
 
 const COLLAPSED_HEIGHT = 36;
 const MINIMUM_HEIGHT = 180;
@@ -134,14 +138,17 @@ function LowerAreaLayout({
 export function WorkspaceLowerArea({
   play,
   workspaceRef,
+  onOpenMixdown,
 }: {
   play: ReturnType<typeof useLivePlay>;
   workspaceRef: RefObject<HTMLElement | null>;
+  onOpenMixdown: () => void;
 }) {
+  const lower = useView((view) => view.workspace.lower);
+  const selection = useView((view) => view.workspace.selection);
+  const focusedTrackId = useView((view) => view.workspace.focusedTrackId);
+  const hasUnreadRevisions = useView((view) => view.historyUi.hasUnreadRevisions);
   const {
-    lower,
-    selection,
-    focusedTrackId,
     setSelection,
     focusTrack,
     toggleLowerView,
@@ -150,23 +157,8 @@ export function WorkspaceLowerArea({
     setLowerMaximized,
     setLowerHeight,
     closeLower,
-  } = useSession(
-    useShallow((state) => ({
-      lower: state.workspace.lower,
-      selection: state.workspace.selection,
-      focusedTrackId: state.workspace.focusedTrackId,
-      setSelection: state.workspace.setSelection,
-      focusTrack: state.workspace.focusTrack,
-      toggleLowerView: state.workspace.toggleLowerView,
-      openMidiEditor: state.workspace.openMidiEditor,
-      setLowerCollapsed: state.workspace.setLowerCollapsed,
-      setLowerMaximized: state.workspace.setLowerMaximized,
-      setLowerHeight: state.workspace.setLowerHeight,
-      closeLower: state.workspace.closeLower,
-    })),
-  );
-  const arrangement = useSession((state) => state.project.boot!.canonical.session.arrangement);
-  const hasUnreadRevisions = useSession((state) => state.history.hasUnreadRevisions);
+  } = useSessionActions().workspace;
+  const arrangement = useActiveSession((active) => active.session.arrangement);
 
   const selectTab = (nextView: LowerPanelView) => {
     if (lower.view === nextView && !lower.collapsed) {
@@ -251,7 +243,7 @@ export function WorkspaceLowerArea({
         {lower.view === 'playSurface' && <PlaySurface play={play} />}
         {lower.view === 'midiEditor' && <MidiEditorPanel />}
         {lower.view === 'devices' && <DevicesPanel />}
-        {lower.view === 'mixer' && <MixerPanel />}
+        {lower.view === 'mixer' && <MixerPanel onOpenMixdown={onOpenMixdown} />}
         {lower.view === 'history' && <HistoryPanel />}
       </>
     </LowerAreaLayout>

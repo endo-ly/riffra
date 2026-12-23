@@ -1,11 +1,15 @@
 import clsx from 'clsx';
-import { useShallow } from 'zustand/react/shallow';
 import type { AudioStatus } from '@/model/generated';
-import { useSession } from '@/session/session-context';
-import { selectHostReady } from '@/session/selectors';
-import type { WorkspaceViewMode } from '@/session/slices/workspace';
+import {
+  selectHostReady,
+  useActiveSession,
+  useAudioFeedbackSuspected,
+  useMirror,
+  useSessionActions,
+  useView,
+  type WorkspaceViewMode,
+} from '@/session';
 import { isEmergencyMuteActive, isEngineTransitionMuteActive } from '@/model/audio-status';
-import { useAudioFeedbackSuspected } from '@/session/audio-meters';
 
 import { AudioMonitor } from '@/features/audio/AudioMonitor';
 import { TransportControls } from '@/features/transport/TransportControls';
@@ -33,38 +37,32 @@ const VIEW_MODES: readonly {
 ];
 
 export function GlobalControlBar(ui: GlobalControlBarProps) {
-  const project = useSession((state) => state.project);
-  const hostConnected = useSession(selectHostReady);
-  const audio = useSession((state) => state.audio.status);
-  const audioActions = useSession(
-    useShallow((state) => ({
-      toggleMute: state.audio.toggleMute,
-      resetFeedback: state.audio.resetFeedback,
-      recover: state.audio.recover,
-    })),
-  );
-  const viewMode = useSession((state) => state.workspace.viewMode);
-  const setViewMode = useSession((state) => state.workspace.setViewMode);
+  const hostConnected = useMirror(selectHostReady);
+  const projectSwitching = useMirror((mirror) => mirror.projectSwitching);
+  const audio = useMirror((mirror) => mirror.audioStatus);
+  const historyState = useActiveSession((active) => active.canonical.history);
+  const actions = useSessionActions();
+  const viewMode = useView((view) => view.workspace.viewMode);
   const liveFeedbackSuspected = useAudioFeedbackSuspected();
-  const preparation = useSession((state) => preparationLabel(state.runtime));
-  const startupFinished = useSession((state) => state.runtime.startupFinished);
-  const preparing = useSession((state) => state.runtime.projection.state === 'preparing');
+  const preparation = useMirror(preparationLabel);
+  const startupFinished = useMirror((mirror) => mirror.runtimeStartupFinished);
+  const preparing = useMirror((mirror) => mirror.runtimeProjection.state === 'preparing');
   const engineTransitionStuck =
     startupFinished && !preparing && audio.state === 'muted' && isEngineTransitionMuteActive(audio);
   const props = {
     ...ui,
     audio,
-    historyState: project.boot!.canonical.history,
+    historyState,
     hostConnected,
-    projectSwitching: project.switching,
+    projectSwitching,
     viewMode,
-    onSetViewMode: setViewMode,
+    onSetViewMode: actions.workspace.setViewMode,
     isMuted: isEmergencyMuteActive(audio),
-    onUndo: project.undo,
-    onRedo: project.redo,
-    onToggleMute: audioActions.toggleMute,
-    onResetFeedback: audioActions.resetFeedback,
-    onRecover: audioActions.recover,
+    onUndo: actions.project.undo,
+    onRedo: actions.project.redo,
+    onToggleMute: actions.audio.toggleMute,
+    onResetFeedback: actions.audio.resetFeedback,
+    onRecover: actions.audio.recover,
   };
   const audioStateLabel = getAudioStateLabel(props.audio.state);
   const audioDetail = props.audio.feedbackSuspected

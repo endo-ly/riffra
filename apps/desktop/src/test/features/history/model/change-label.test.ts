@@ -1,3 +1,4 @@
+import { asTrackId, asDeviceId } from '@/model/ids';
 import { describe, expect, it } from 'vitest';
 import {
   formatBarRange,
@@ -41,7 +42,7 @@ describe('change-label', () => {
     const session = defaultSession();
     session.arrangement.tracks = [
       {
-        id: 'track:bass',
+        id: asTrackId('track:bass'),
         name: 'Bass',
         kind: 'instrument',
         gainDb: -4,
@@ -49,7 +50,7 @@ describe('change-label', () => {
         panLaw: 'equalPower',
         externalAudioSourceTrackIds: [],
         instrument: {
-          id: 'inst:bass',
+          id: asDeviceId('inst:bass'),
           name: 'Sub Bass',
           bypassed: false,
           midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },
@@ -61,7 +62,7 @@ describe('change-label', () => {
         },
         effects: [
           {
-            id: 'fx:reverb',
+            id: asDeviceId('fx:reverb'),
             name: 'Reverb',
             bypassed: true,
             source: {
@@ -77,7 +78,7 @@ describe('change-label', () => {
     const range = { startTick: 0, endTick: 4 * BAR_TICKS };
     const changes: LocatedChange[] = [
       {
-        subject: { kind: 'track', trackId: 'track:bass', name: 'Bass' },
+        subject: { kind: 'track', trackId: asTrackId('track:bass'), name: 'Bass' },
         kind: 'modified',
         fields: [{ field: 'gainDb', before: -6, after: -4 }],
         range,
@@ -100,8 +101,8 @@ describe('change-label', () => {
       {
         subject: {
           kind: 'device',
-          owner: { kind: 'track', trackId: 'track:bass' },
-          deviceId: 'inst:bass',
+          owner: { kind: 'track', trackId: asTrackId('track:bass') },
+          deviceId: asDeviceId('inst:bass'),
           name: 'Sub Bass',
         },
         kind: 'modified',
@@ -111,8 +112,8 @@ describe('change-label', () => {
       {
         subject: {
           kind: 'device',
-          owner: { kind: 'track', trackId: 'track:bass' },
-          deviceId: 'fx:reverb',
+          owner: { kind: 'track', trackId: asTrackId('track:bass') },
+          deviceId: asDeviceId('fx:reverb'),
           name: 'Reverb',
         },
         kind: 'modified',
@@ -122,7 +123,7 @@ describe('change-label', () => {
     ];
     const groups: ChangeGroup[] = [
       {
-        trackId: 'track:bass',
+        trackId: asTrackId('track:bass'),
         range,
         changes: [],
         notesAdded: 1,
@@ -130,7 +131,7 @@ describe('change-label', () => {
         notesModified: 2,
       },
       {
-        trackId: 'track:bass',
+        trackId: asTrackId('track:bass'),
         range,
         changes: [0],
         notesAdded: 0,
@@ -139,14 +140,14 @@ describe('change-label', () => {
       },
       {
         trackId: null,
-        range: changes[1].range,
+        range: changes[1]!.range,
         changes: [1],
         notesAdded: 0,
         notesRemoved: 0,
         notesModified: 0,
       },
       {
-        trackId: 'track:bass',
+        trackId: asTrackId('track:bass'),
         range,
         changes: [2],
         notesAdded: 0,
@@ -154,7 +155,7 @@ describe('change-label', () => {
         notesModified: 0,
       },
       {
-        trackId: 'track:bass',
+        trackId: asTrackId('track:bass'),
         range,
         changes: [3],
         notesAdded: 0,
@@ -165,13 +166,13 @@ describe('change-label', () => {
     const diff = makeDiff(changes, groups);
 
     // Act & Assert
-    expect(formatGroupSubject(groups[0], diff, session)).toBe('Bass');
-    expect(formatGroupSummary(groups[0], diff, session)).toBe('1 added, 2 changed');
-    expect(formatGroupSummary(groups[1], diff, session)).toBe('Gain −6 → −4 dB');
-    expect(formatGroupSubject(groups[2], diff, session)).toBe('Tempo');
-    expect(formatGroupSummary(groups[2], diff, session)).toBe('120 → 124 BPM');
-    expect(formatGroupSummary(groups[3], diff, session)).toBe('Instrument replaced');
-    expect(formatGroupSummary(groups[4], diff, session)).toBe('Reverb bypassed');
+    expect(formatGroupSubject(groups[0]!, diff, session)).toBe('Bass');
+    expect(formatGroupSummary(groups[0]!, diff, session)).toBe('1 added, 2 changed');
+    expect(formatGroupSummary(groups[1]!, diff, session)).toBe('Gain −6 → −4 dB');
+    expect(formatGroupSubject(groups[2]!, diff, session)).toBe('Tempo');
+    expect(formatGroupSummary(groups[2]!, diff, session)).toBe('120 → 124 BPM');
+    expect(formatGroupSummary(groups[3]!, diff, session)).toBe('Instrument replaced');
+    expect(formatGroupSummary(groups[4]!, diff, session)).toBe('Reverb bypassed');
   });
 
   it('labels a native effect parameter edit by its device', () => {
@@ -179,14 +180,19 @@ describe('change-label', () => {
     const session = defaultSession();
     session.arrangement.mixer.masterEffects = [
       {
-        id: 'fx:eq',
+        id: asDeviceId('fx:eq'),
         name: 'EQ',
         bypassed: false,
         source: { type: 'internal', effectType: { kind: 'eq' }, params: {} },
       },
     ];
     const change: LocatedChange = {
-      subject: { kind: 'device', owner: { kind: 'master' }, deviceId: 'fx:eq', name: 'EQ' },
+      subject: {
+        kind: 'device',
+        owner: { kind: 'master' },
+        deviceId: asDeviceId('fx:eq'),
+        name: 'EQ',
+      },
       kind: 'modified',
       fields: [
         {
@@ -210,7 +216,7 @@ describe('change-label', () => {
     const diff = makeDiff([change], groups);
 
     // Act & Assert
-    expect(formatGroupSubject(groups[0], diff, session)).toBe('Master');
-    expect(formatGroupSummary(groups[0], diff, session)).toBe('EQ parameters changed');
+    expect(formatGroupSubject(groups[0]!, diff, session)).toBe('Master');
+    expect(formatGroupSummary(groups[0]!, diff, session)).toBe('EQ parameters changed');
   });
 });

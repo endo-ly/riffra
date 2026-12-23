@@ -3,4 +3,4 @@
 /**
  * Stable identifier of an Audio Clip or MIDI Clip.
  */
-export type ClipId = string;
+export type ClipId = string & { readonly __brand: 'ClipId' };

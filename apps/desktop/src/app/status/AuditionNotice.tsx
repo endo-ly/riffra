@@ -1,10 +1,10 @@
-import { useSession } from '@/session/session-context';
+import { useMirror, useSessionActions } from '@/session';
 import { Notice } from '@/shared/ui/message/Notice';
 
 /** The revision the Host plays instead of the head, and the way back to it. */
 export function AuditionNotice() {
-  const audition = useSession((state) => state.history.audition);
-  const stopAudition = useSession((state) => state.history.stopAudition);
+  const audition = useMirror((mirror) => mirror.audition);
+  const { stopAudition } = useSessionActions().history;
   if (
     (audition.state !== 'live' && audition.state !== 'rendered') ||
     audition.revision === undefined

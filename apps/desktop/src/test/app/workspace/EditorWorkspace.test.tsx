@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import type { CreativeSession } from '@/model/generated';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canonicalState, defaultSession } from '@/native/preview/fixtures';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId, asClipId, asTrackId, asDeviceId } from '@/model/ids';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 import { renderWorkspace } from '@/test/support/workspace';
 
@@ -17,7 +17,7 @@ describe('EditorWorkspace', () => {
     const track = {
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:instrument-empty',
+      id: asTrackId('track:instrument-empty'),
       name: 'Instrument Empty',
       kind: 'instrument' as const,
       gainDb: 0,
@@ -35,9 +35,9 @@ describe('EditorWorkspace', () => {
         midiClips: [
           {
             instrumentControlEvents: [],
-            id: 'clip:created-empty',
+            id: asClipId('clip:created-empty'),
             name: 'MIDI Clip',
-            trackId: track.id,
+            trackId: asTrackId(track.id),
             startTick: 480,
             durationTicks: 1_920,
             notes: [],
@@ -81,7 +81,7 @@ describe('EditorWorkspace', () => {
     const track = {
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:instrument-selection',
+      id: asTrackId('track:instrument-selection'),
       name: 'Instrument Selection',
       kind: 'instrument' as const,
       gainDb: 0,
@@ -99,9 +99,9 @@ describe('EditorWorkspace', () => {
         midiClips: [
           {
             instrumentControlEvents: [],
-            id: 'clip:selection-created',
+            id: asClipId('clip:selection-created'),
             name: 'Selection Clip',
-            trackId: track.id,
+            trackId: asTrackId(track.id),
             startTick: 960,
             durationTicks: 960,
             notes: [],
@@ -150,7 +150,7 @@ describe('EditorWorkspace', () => {
       {
         externalAudioSourceTrackIds: [],
         panLaw: 'equalPower' as const,
-        id: 'track:audio-selection',
+        id: asTrackId('track:audio-selection'),
         name: 'Audio Selection',
         kind: 'audio',
         gainDb: 0,
@@ -160,7 +160,7 @@ describe('EditorWorkspace', () => {
       {
         externalAudioSourceTrackIds: [],
         panLaw: 'equalPower' as const,
-        id: 'track:midi-selection',
+        id: asTrackId('track:midi-selection'),
         name: 'MIDI Selection',
         kind: 'instrument',
         gainDb: 0,
@@ -169,10 +169,10 @@ describe('EditorWorkspace', () => {
       },
     );
     session.arrangement.audioClips.push({
-      id: 'clip:audio-selection',
+      id: asClipId('clip:audio-selection'),
       name: 'Audio Selection Clip',
-      trackId: 'track:audio-selection',
-      assetId: toAssetId('asset:audio-selection'),
+      trackId: asTrackId('track:audio-selection'),
+      assetId: asAssetId('asset:audio-selection'),
       startTick: 0,
       sourceRange: { start: 0, end: 48_000 },
       sourceSampleRate: 48_000,
@@ -189,9 +189,9 @@ describe('EditorWorkspace', () => {
     session.arrangement.midiClips.push(
       {
         instrumentControlEvents: [],
-        id: 'clip:midi-selection-a',
+        id: asClipId('clip:midi-selection-a'),
         name: 'MIDI Selection A',
-        trackId: 'track:midi-selection',
+        trackId: asTrackId('track:midi-selection'),
         startTick: 0,
         durationTicks: 1_920,
         notes: [],
@@ -201,9 +201,9 @@ describe('EditorWorkspace', () => {
       },
       {
         instrumentControlEvents: [],
-        id: 'clip:midi-selection-b',
+        id: asClipId('clip:midi-selection-b'),
         name: 'MIDI Selection B',
-        trackId: 'track:midi-selection',
+        trackId: asTrackId('track:midi-selection'),
         startTick: 2_400,
         durationTicks: 1_920,
         notes: [],
@@ -247,7 +247,7 @@ describe('EditorWorkspace', () => {
       session.arrangement.tracks.push({
         externalAudioSourceTrackIds: [],
         panLaw: 'equalPower' as const,
-        id: 'track:instrument-delete',
+        id: asTrackId('track:instrument-delete'),
         name: 'Instrument Delete',
         kind: 'instrument',
         gainDb: 0,
@@ -256,9 +256,9 @@ describe('EditorWorkspace', () => {
       });
       session.arrangement.midiClips.push({
         instrumentControlEvents: [],
-        id: 'clip:midi-delete',
+        id: asClipId('clip:midi-delete'),
         name: 'MIDI Delete',
-        trackId: 'track:instrument-delete',
+        trackId: asTrackId('track:instrument-delete'),
         startTick: 0,
         durationTicks: 1_920,
         notes: [],
@@ -273,7 +273,7 @@ describe('EditorWorkspace', () => {
       );
       afterDelete.arrangement.midiClips = [];
       api.removeTrack = vi.fn().mockResolvedValue(api.mutationResult(afterDelete));
-      const { store } = renderWorkspace(api, { session });
+      const { session: testSession } = renderWorkspace(api, { session });
 
       // Act
       fireEvent.click(screen.getByRole('button', { name: 'Open Instrument Delete effects' }));
@@ -291,7 +291,10 @@ describe('EditorWorkspace', () => {
         act(() => {
           const next = structuredClone(session);
           next.sessionId = 'replacement-session';
-          store.getState().project.acceptCanonical(api.mutationResult(next).canonical);
+          testSession.store.dispatchHostEvent({
+            type: 'canonicalChanged',
+            canonical: api.mutationResult(next).canonical,
+          });
         });
         expect(screen.queryByRole('button', { name: 'Delete Track' })).not.toBeInTheDocument();
         expect(api.removeTrack).not.toHaveBeenCalled();
@@ -313,14 +316,14 @@ describe('EditorWorkspace', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:guitar',
+      id: asTrackId('track:guitar'),
       name: 'Guitar',
       kind: 'audio',
       gainDb: 0,
       pan: 0,
       effects: [
         {
-          id: 'device:amp',
+          id: asDeviceId('device:amp'),
           name: 'Amplitube',
           bypassed: false,
           source: {
@@ -331,7 +334,7 @@ describe('EditorWorkspace', () => {
           },
         },
         {
-          id: 'device:disabled',
+          id: asDeviceId('device:disabled'),
           name: 'Disabled Effect',
           bypassed: false,
           source: {
@@ -367,7 +370,7 @@ describe('EditorWorkspace', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:navigation',
+      id: asTrackId('track:navigation'),
       name: 'Navigation Track',
       kind: 'instrument',
       gainDb: 0,
@@ -376,9 +379,9 @@ describe('EditorWorkspace', () => {
     });
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'clip:navigation',
+      id: asClipId('clip:navigation'),
       name: 'Navigation Clip',
-      trackId: 'track:navigation',
+      trackId: asTrackId('track:navigation'),
       startTick: 1_920,
       durationTicks: 1_920,
       notes: [],
@@ -437,7 +440,7 @@ describe('EditorWorkspace', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:focused',
+      id: asTrackId('track:focused'),
       name: 'Focused Instrument',
       kind: 'instrument',
       gainDb: 0,
@@ -447,7 +450,7 @@ describe('EditorWorkspace', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:mixer',
+      id: asTrackId('track:mixer'),
       name: 'Mix Track',
       kind: 'audio',
       gainDb: 0,
@@ -455,7 +458,7 @@ describe('EditorWorkspace', () => {
       effects: [],
     });
     const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });
-    renderWorkspace(api, { session, focusedTrackId: 'track:focused' });
+    renderWorkspace(api, { session, focusedTrackId: asTrackId('track:focused') });
 
     const lowerArea = screen.getByRole('region', { name: 'Arrange lower area' });
     const mixerTab = within(lowerArea).getByRole('tab', { name: 'Mixer' });

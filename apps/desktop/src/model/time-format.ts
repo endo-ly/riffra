@@ -1,6 +1,7 @@
 import type { MusicalPosition, ProjectTimebase } from './generated';
 import {
   barBeatToTick,
+  initialTimeSignature,
   tickToBarBeat,
   ticksPerBar,
   ticksPerBeat,
@@ -30,10 +31,10 @@ export function formatMusicalLength(ticks: number, timebase: ProjectTimebase) {
 }
 
 /** Splits `a[.b[.c]]` into whole numbers, or null when the text is not in that form. */
-function parseMusicalFields(text: string): number[] | null {
+function parseMusicalFields(text: string): [number, number?, number?] | null {
   const parts = text.trim().split('.');
   if (parts.length > 3 || parts.some((part) => !/^\d+$/.test(part))) return null;
-  return parts.map(Number);
+  return parts.map(Number) as [number, number?, number?];
 }
 
 /** Parses a one-based `bar.beat.tick` position; omitted fields start the bar or beat. */
@@ -50,7 +51,7 @@ export function parseMusicalLength(text: string, timebase: ProjectTimebase): num
   if (!fields) return null;
   const [bars, beats = 0, ticks = 0] = fields;
   const beatTicks = ticksPerBeat(timebase);
-  if (beats >= timebase.timeSignatureChanges[0].numerator || ticks >= beatTicks) return null;
+  if (beats >= initialTimeSignature(timebase).numerator || ticks >= beatTicks) return null;
   const total = bars * ticksPerBar(timebase) + beats * beatTicks + ticks;
   return total > 0 ? total : null;
 }

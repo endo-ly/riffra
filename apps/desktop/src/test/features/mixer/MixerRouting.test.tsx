@@ -1,3 +1,4 @@
+import { asTrackId, asDeviceId, asSidechainSendId } from '@/model/ids';
 import { TestSessionProvider } from '@/test/support/session-provider';
 // @vitest-environment jsdom
 import type { AutomationTarget, Track } from '@/model/generated';
@@ -13,14 +14,14 @@ afterEach(cleanup);
 const track: Track = {
   externalAudioSourceTrackIds: [],
   panLaw: 'equalPower' as const,
-  id: 'track:1',
+  id: asTrackId('track:1'),
   name: 'Keys',
   kind: 'audio',
   gainDb: 0,
   pan: 0,
   effects: [
     {
-      id: 'effect:1',
+      id: asDeviceId('effect:1'),
       name: 'Compressor',
       bypassed: false,
       source: {
@@ -38,9 +39,9 @@ function sidechainSession() {
   session.arrangement.tracks = [structuredClone(track)];
   session.arrangement.mixer.sidechainSends = [
     {
-      id: 'sidechain:1',
+      id: asSidechainSendId('sidechain:1'),
       sourceTrackId: track.id,
-      targetDeviceId: 'effect:1',
+      targetDeviceId: asDeviceId('effect:1'),
       levelDb: -6,
       position: 'postFader',
       enabled: true,

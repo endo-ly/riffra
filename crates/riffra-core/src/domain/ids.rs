@@ -22,8 +22,10 @@ fn validate_id(kind: &str, value: &str) -> Result<(), DomainError> {
     Ok(())
 }
 
+// ts-rs 12 accepts only a string literal in `#[ts(type = ...)]`, so each ID
+// supplies its full TypeScript brand expression.
 macro_rules! define_id {
-    ($(#[$meta:meta])* $name:ident, $kind:literal) => {
+    ($(#[$meta:meta])* $name:ident, $kind:literal, $ts_type:literal) => {
         $(#[$meta])*
         #[derive(
             Clone,
@@ -39,7 +41,7 @@ macro_rules! define_id {
             schemars::JsonSchema,
         )]
         #[serde(try_from = "String")]
-        #[ts(type = "string")]
+        #[ts(type = $ts_type)]
         pub struct $name(String);
 
         impl $name {
@@ -98,42 +100,42 @@ macro_rules! define_id {
 
 define_id! {
     /// Stable identifier of a timeline Track.
-    TrackId, "track"
+    TrackId, "track", "string & { readonly __brand: 'TrackId' }"
 }
 
 define_id! {
     /// Stable identifier of an Audio Clip or MIDI Clip.
-    ClipId, "clip"
+    ClipId, "clip", "string & { readonly __brand: 'ClipId' }"
 }
 
 define_id! {
     /// Stable identifier of an effect device or instrument device.
-    DeviceId, "device"
+    DeviceId, "device", "string & { readonly __brand: 'DeviceId' }"
 }
 
 define_id! {
     /// Stable identifier of a parallel Send.
-    SendId, "send"
+    SendId, "send", "string & { readonly __brand: 'SendId' }"
 }
 
 define_id! {
     /// Stable identifier of a Sidechain Send.
-    SidechainSendId, "sidechain send"
+    SidechainSendId, "sidechain send", "string & { readonly __brand: 'SidechainSendId' }"
 }
 
 define_id! {
     /// Stable identifier of a Recording Take.
-    TakeId, "take"
+    TakeId, "take", "string & { readonly __brand: 'TakeId' }"
 }
 
 define_id! {
     /// Stable identifier of a Recording Session.
-    RecordingSessionId, "recording session"
+    RecordingSessionId, "recording session", "string & { readonly __brand: 'RecordingSessionId' }"
 }
 
 define_id! {
     /// Stable identifier of an Automation Lane.
-    AutomationLaneId, "automation lane"
+    AutomationLaneId, "automation lane", "string & { readonly __brand: 'AutomationLaneId' }"
 }
 
 #[cfg(test)]

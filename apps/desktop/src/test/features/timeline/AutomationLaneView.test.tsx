@@ -1,3 +1,4 @@
+import { asAutomationLaneId, asDeviceId } from '@/model/ids';
 // @vitest-environment jsdom
 import { defaultSession } from '@/native/preview/fixtures';
 import '@testing-library/jest-dom/vitest';
@@ -46,7 +47,7 @@ it('previews point drags, cancels transient values, and commits one canonical la
   let previewScope = 'project:host';
   function Harness() {
     const [lane, setLane] = useState<AutomationLane>({
-      id: 'lane',
+      id: asAutomationLaneId('lane'),
       target: option.target,
       interpolation: 'linear',
       points: [
@@ -177,7 +178,7 @@ it('coalesces pending drag previews and sends the final clear after an in-flight
       option={option}
       options={[option]}
       lane={{
-        id: 'lane',
+        id: asAutomationLaneId('lane'),
         target: option.target,
         interpolation: 'linear',
         points: [{ id: 'point', tick: 0, value: -12 }],
@@ -207,7 +208,7 @@ it('coalesces pending drag previews and sends the final clear after an in-flight
   expect(previewed).toHaveBeenCalledTimes(1);
   releaseFirstPreview();
   await waitFor(() => expect(previewed).toHaveBeenCalledTimes(2));
-  expect(previewed.mock.calls[1][0]).toBe(Math.round(((-90 * 55) / 128) * 10) / 10);
+  expect(previewed.mock.calls[1]![0]).toBe(Math.round(((-90 * 55) / 128) * 10) / 10);
 
   // Act: PointerUp replaces any pending value with the final preview clear.
   fireEvent.pointerMove(window, { clientX: 8, clientY: 65 });
@@ -219,14 +220,14 @@ it('coalesces pending drag previews and sends the final clear after an in-flight
   expect(committed).toHaveBeenCalledTimes(1);
   releaseLatestPreview();
   await waitFor(() => expect(previewed).toHaveBeenCalledTimes(3));
-  expect(previewed.mock.calls[2][0]).toBeNull();
+  expect(previewed.mock.calls[2]![0]).toBeNull();
 });
 
 it('limits VST3 display formatting to the latest playhead value at four requests per second', async () => {
   // Arrange
   vi.useFakeTimers();
   const option: AutomationOption = {
-    target: { kind: 'deviceParameter', deviceId: 'effect:1', parameterId: 'cutoff' },
+    target: { kind: 'deviceParameter', deviceId: asDeviceId('effect:1'), parameterId: 'cutoff' },
     name: 'Cutoff',
     staticValue: 0,
     min: 0,
@@ -240,7 +241,7 @@ it('limits VST3 display formatting to the latest playhead value at four requests
       option={option}
       options={[option]}
       lane={{
-        id: 'lane',
+        id: asAutomationLaneId('lane'),
         target: option.target,
         interpolation: 'linear',
         points: [

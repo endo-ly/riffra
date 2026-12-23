@@ -3,4 +3,4 @@
 /**
  * Stable identifier of an Automation Lane.
  */
-export type AutomationLaneId = string;
+export type AutomationLaneId = string & { readonly __brand: 'AutomationLaneId' };

@@ -1,3 +1,5 @@
+import { selectBoot } from '@/session/mirror/selectors';
+import { asTrackId } from '@/model/ids';
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -9,7 +11,7 @@ import type { useLivePlay } from '@/features/live-input/hooks/useLivePlay';
 import type { HistoryDiff, HistoryList, RevisionMeta } from '@/model/generated';
 import { canonicalState, defaultHistory, defaultSession } from '@/native/preview/fixtures';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';
+import { createTestSession, renderWithSession } from '@/test/support/session-provider';
 
 afterEach(cleanup);
 
@@ -26,7 +28,9 @@ function Harness() {
     releaseNote: vi.fn(),
     releaseAll: vi.fn(),
   } as unknown as ReturnType<typeof useLivePlay>;
-  return <WorkspaceLowerArea play={play} workspaceRef={workspaceRef} />;
+  return (
+    <WorkspaceLowerArea play={play} workspaceRef={workspaceRef} onOpenMixdown={() => undefined} />
+  );
 }
 
 describe('HistoryPanel and WorkspaceLowerArea tab', () => {
@@ -35,7 +39,7 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     const session = defaultSession();
     session.arrangement.tracks = [
       {
-        id: 'track:bass',
+        id: asTrackId('track:bass'),
         name: 'Bass',
         kind: 'instrument',
         gainDb: 0,
@@ -47,16 +51,16 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     ];
     const agent5 = rev(5, 'agent');
     const entries = [rev(1, 'scoreFile'), rev(2, 'person'), rev(3, 'agent'), rev(4, 'agent')];
-    const list: HistoryList = { entries: [...entries, agent5], head: 5, scoreBase: entries[0] };
+    const list: HistoryList = { entries: [...entries, agent5], head: 5, scoreBase: entries[0]! };
     const diffRange = { startTick: 8 * 3840, endTick: 12 * 3840 };
     const groupDiff: HistoryDiff = {
-      from: entries[1],
+      from: entries[1]!,
       to: agent5,
       ppq: 960,
       changes: [],
       groups: [
         {
-          trackId: 'track:bass',
+          trackId: asTrackId('track:bass'),
           range: diffRange,
           changes: [],
           notesAdded: 0,
@@ -66,12 +70,12 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
       ],
     };
     const singleDiff: HistoryDiff = {
-      from: entries[0],
-      to: entries[1],
+      from: entries[0]!,
+      to: entries[1]!,
       ppq: 960,
       changes: [
         {
-          subject: { kind: 'track', trackId: 'track:bass', name: 'Bass' },
+          subject: { kind: 'track', trackId: asTrackId('track:bass'), name: 'Bass' },
           kind: 'modified',
           fields: [{ field: 'gainDb', before: -6, after: -4 }],
           range: { startTick: 0, endTick: 4 * 3840 },
@@ -79,7 +83,7 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
       ],
       groups: [
         {
-          trackId: 'track:bass',
+          trackId: asTrackId('track:bass'),
           range: { startTick: 0, endTick: 4 * 3840 },
           changes: [0],
           notesAdded: 0,
@@ -102,19 +106,22 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     api.setResponse('diffHistory', (params: { from: unknown; to: number }) =>
       params.to === 5 ? groupDiff : singleDiff,
     );
-    const store = createTestSessionStore(api, {
+    const testSession = createTestSession(api, {
       session,
       history: defaultHistory({ head: entries[3], scoreBase: entries[0] }),
     });
 
     // Simulate an agent revision arriving while History tab is closed
-    store.getState().project.acceptCanonical({
-      ...store.getState().project.boot!.canonical,
-      sequence: 1,
-      history: defaultHistory({ head: agent5, scoreBase: entries[0] }),
+    testSession.store.dispatchHostEvent({
+      type: 'canonicalChanged',
+      canonical: {
+        ...selectBoot(testSession.store.getState().mirror)!.canonical,
+        sequence: 1,
+        history: defaultHistory({ head: agent5, scoreBase: entries[0] }),
+      },
     });
 
-    renderWithSession(<Harness />, { api, store });
+    renderWithSession(<Harness />, { api, session: testSession });
 
     // Assert: History tab is last and shows unread dot before opening
     const tabs = screen.getAllByRole('tab');
@@ -157,10 +164,10 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     // Arrange
     const session = defaultSession();
     const entries = [rev(1, 'person'), rev(2, 'scoreFile'), rev(3, 'agent'), rev(4, 'person')];
-    const list: HistoryList = { entries, head: 4, scoreBase: entries[1] };
+    const list: HistoryList = { entries, head: 4, scoreBase: entries[1]! };
     const unreflectedDiff: HistoryDiff = {
-      from: entries[1],
-      to: entries[3],
+      from: entries[1]!,
+      to: entries[3]!,
       ppq: 960,
       changes: [],
       groups: [
@@ -177,15 +184,15 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     const diffHistory = vi.fn(async (params: { from: unknown }): Promise<HistoryDiff> =>
       params.from === 'scoreBase'
         ? unreflectedDiff
-        : { ...unreflectedDiff, from: entries[2], groups: [] },
+        : { ...unreflectedDiff, from: entries[2]!, groups: [] },
     );
     const history = defaultHistory({ head: entries[3], scoreBase: entries[1], unreflected: true });
     const api = createFakeNativeApi();
     api.setResponse('listHistory', list);
     api.setResponse('diffHistory', diffHistory);
-    const store = createTestSessionStore(api, { session, history });
+    const testSession = createTestSession(api, { session, history });
 
-    renderWithSession(<HistoryPanel />, { api, store });
+    renderWithSession(<HistoryPanel />, { api, session: testSession });
     await waitFor(() => expect(screen.getByText('Current')).toBeInTheDocument());
 
     // Assert: the row stands at the top of the list
@@ -195,7 +202,7 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     expect(listItems[0]).toHaveTextContent('Not in score.yaml');
 
     // Act: select the row
-    fireEvent.click(within(listItems[0]).getByRole('button', { name: 'Not in score.yaml' }));
+    fireEvent.click(within(listItems[0]!).getByRole('button', { name: 'Not in score.yaml' }));
 
     // Assert: the changes from the score base to the head are shown and can be heard
     await waitFor(() => expect(screen.getByText('2 added')).toBeInTheDocument());
@@ -206,16 +213,21 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     const rebuilt = rev(5, 'scoreFile');
     api.setResponse('listHistory', { entries: [...entries, rebuilt], head: 5, scoreBase: rebuilt });
     act(() => {
-      const canonical = store.getState().project.boot!.canonical;
-      store.getState().project.acceptCanonical({
-        ...canonical,
-        sequence: canonical.sequence + 1,
-        history: defaultHistory({ head: rebuilt, scoreBase: rebuilt }),
+      const canonical = selectBoot(testSession.store.getState().mirror)!.canonical;
+      testSession.store.dispatchHostEvent({
+        type: 'canonicalChanged',
+        canonical: {
+          ...canonical,
+          sequence: canonical.sequence + 1,
+          history: defaultHistory({ head: rebuilt, scoreBase: rebuilt }),
+        },
       });
     });
 
     // Assert: the selection follows the new head row instead of the old head
-    await waitFor(() => expect(store.getState().history.selectedRowId).toBe('rev:5'));
+    await waitFor(() =>
+      expect(testSession.store.getState().view.historyUi.selectedRowId).toBe('rev:5'),
+    );
     expect(screen.queryByText('Not in score.yaml')).not.toBeInTheDocument();
   });
 
@@ -225,8 +237,8 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     const entries = [rev(1, 'person'), rev(2, 'agent')];
     const list: HistoryList = { entries, head: 2, scoreBase: null };
     const diff: HistoryDiff = {
-      from: entries[0],
-      to: entries[1],
+      from: entries[0]!,
+      to: entries[1]!,
       ppq: 480,
       changes: [],
       groups: [
@@ -249,22 +261,33 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     const loopSpy = vi.spyOn(api, 'updateTimelineLoopRange');
     const seekSpy = vi.spyOn(api, 'seekTimeline');
     const playSpy = vi.spyOn(api, 'playTimeline');
-    const startSpy = vi.spyOn(api, 'startAudition').mockResolvedValue({
-      state: 'preparing',
-      revision: 1,
-      range,
-      jobId: 'job:audition',
+    const startSpy = vi.spyOn(api, 'startAudition').mockImplementation(async () => {
+      const status = {
+        state: 'preparing',
+        revision: 1,
+        range,
+        jobId: 'job:audition',
+      } as const;
+      api.emitAuditionStatus(status);
+      return status;
     });
-    const stopSpy = vi.spyOn(api, 'stopAudition').mockResolvedValue({ state: 'idle' });
+    const stopSpy = vi.spyOn(api, 'stopAudition').mockImplementation(async () => {
+      api.emitAuditionStatus({ state: 'idle' });
+      return { state: 'idle' };
+    });
     api.setResponse('listHistory', list);
     api.setResponse('diffHistory', diff);
-    const store = createTestSessionStore(api, {
+    const testSession = createTestSession(api, {
       session,
       history: defaultHistory({ head: entries[1] }),
     });
-    store.getState().workspace.toggleLowerView('history');
+    testSession.actions.workspace.toggleLowerView('history');
 
-    renderWithSession(<Harness />, { api, store });
+    api.onAuditionStatusChanged((status) =>
+      testSession.store.dispatchHostEvent({ type: 'auditionChanged', status }),
+    );
+
+    renderWithSession(<Harness />, { api, session: testSession });
     await waitFor(() => expect(screen.getByText('Bars 5–6')).toBeInTheDocument());
 
     // Act: Compare sets the loop range and plays the current version
@@ -305,8 +328,8 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     const entries = [rev(1, 'person'), rev(2, 'agent')];
     const list: HistoryList = { entries, head: 2, scoreBase: null };
     const diff: HistoryDiff = {
-      from: entries[0],
-      to: entries[1],
+      from: entries[0]!,
+      to: entries[1]!,
       ppq: 480,
       changes: [],
       groups: [
@@ -330,20 +353,20 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     const playSpy = vi.spyOn(api, 'playTimeline');
     api.setResponse('listHistory', list);
     api.setResponse('diffHistory', diff);
-    const store = createTestSessionStore(api, {
+    const testSession = createTestSession(api, {
       session,
       history: defaultHistory({ head: entries[1] }),
     });
-    store.getState().workspace.toggleLowerView('history');
+    testSession.actions.workspace.toggleLowerView('history');
 
-    renderWithSession(<Harness />, { api, store });
+    renderWithSession(<Harness />, { api, session: testSession });
     await waitFor(() => expect(screen.getByText('Bars 5–6')).toBeInTheDocument());
 
     // Act: select the group first, then click Listen
     const groupButton = screen.getByRole('button', { name: /Bars 5–6/ });
     fireEvent.click(groupButton);
     expect(groupButton).toHaveAttribute('aria-pressed', 'true');
-    expect(store.getState().history.selectedGroupIndex).toBe(0);
+    expect(testSession.store.getState().view.historyUi.selectedGroupIndex).toBe(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'Listen' }));
 
@@ -356,7 +379,7 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
       'seekTimeline',
       'playTimeline',
     ]);
-    expect(store.getState().history.selectedGroupIndex).toBe(0);
+    expect(testSession.store.getState().view.historyUi.selectedGroupIndex).toBe(0);
     expect(groupButton).toHaveAttribute('aria-pressed', 'true');
   });
 });

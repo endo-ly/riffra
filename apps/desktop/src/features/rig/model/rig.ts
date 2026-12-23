@@ -1,4 +1,4 @@
-import type { Rig, Track, WorkState } from '@/model/generated';
+import type { DeviceId, Rig, Track, WorkState } from '@/model/generated';
 
 /** Label of one physical input channel, e.g. `In 1`. */
 export function inputLabel(index: number): string {
@@ -37,8 +37,8 @@ export function monitoringTrack(
 }
 
 /** The rig's effect ids with one effect moved by a signed offset. */
-export function movedEffectIds(rig: Rig, index: number, offset: number): string[] {
+export function movedEffectIds(rig: Rig, index: number, offset: number): DeviceId[] {
   const ids = rig.effects.map((effect) => effect.id);
-  [ids[index], ids[index + offset]] = [ids[index + offset], ids[index]];
+  ids.splice(index + offset, 0, ...ids.splice(index, 1));
   return ids;
 }

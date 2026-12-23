@@ -134,12 +134,13 @@ export function formatGroupSubject(
   if (group.trackId !== null) {
     return trackName(group.trackId, diff, session);
   }
-  const primary = diff.changes[group.changes[0]];
+  const [primaryIndex] = group.changes;
+  const primary = primaryIndex === undefined ? undefined : diff.changes[primaryIndex];
   if (!primary) return 'Project';
   const { subject } = primary;
   switch (subject.kind) {
     case 'project':
-      return primary.fields.length === 1 && primary.fields[0].field === 'masterDb'
+      return primary.fields.length === 1 && primary.fields[0]?.field === 'masterDb'
         ? 'Master'
         : 'Project';
     case 'timebase': {
@@ -196,8 +197,8 @@ function summarizeTimelineMap<T extends { tick: number }>(
         next.find((item) => item.tick === tick),
       ),
   );
-  if (changedTicks.length === 1) {
-    const tick = changedTicks[0];
+  const [tick] = changedTicks;
+  if (tick !== undefined && changedTicks.length === 1) {
     const activeAt = (items: T[]) => {
       let active: T | undefined;
       for (const item of items) {
@@ -274,13 +275,14 @@ function formatDeviceChange(change: LocatedChange, session: CreativeSession): st
   if (fields.some((field) => field.field === 'kind' || field.field === 'identifier')) {
     return isInstrument ? 'Instrument replaced' : `${deviceLabel} replaced`;
   }
-  if (fields.length === 1 && fields[0].field === 'bypassed') {
-    return fields[0].after === true ? `${deviceLabel} bypassed` : `${deviceLabel} enabled`;
+  const only = fields.length === 1 ? fields[0] : undefined;
+  if (only?.field === 'bypassed') {
+    return only.after === true ? `${deviceLabel} bypassed` : `${deviceLabel} enabled`;
   }
-  if (fields.length === 1 && ['parameterValues', 'parameters'].includes(fields[0].field)) {
+  if (only && ['parameterValues', 'parameters'].includes(only.field)) {
     return `${deviceLabel} parameters changed`;
   }
-  if (fields.length === 1 && fields[0].field === 'state') {
+  if (only?.field === 'state') {
     return `${deviceLabel} state changed`;
   }
   return `${deviceLabel} updated`;
@@ -323,12 +325,13 @@ export function formatGroupSummary(
   const changes = group.changes
     .map((index) => diff.changes[index])
     .filter((change): change is LocatedChange => change !== undefined);
-  if (changes.length === 0) return 'Changed';
-  if (changes.length === 1) return formatSingleChange(changes[0], session);
+  const [first] = changes;
+  if (!first) return 'Changed';
+  if (changes.length === 1) return formatSingleChange(first, session);
 
   const eventCount = changes.filter((change) => change.subject.kind === 'midiEvent').length;
   if (eventCount === changes.length) {
     return `${eventCount} MIDI events changed`;
   }
-  return formatSingleChange(changes[0], session);
+  return formatSingleChange(first, session);
 }

@@ -9,7 +9,7 @@ import { defaultHistory } from '@/native/preview/fixtures';
 import { UNREFLECTED_ROW_ID } from '@/model/revision-rows';
 import { ScoreSyncNotice } from '@/features/project/ScoreSyncNotice';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';
+import { createTestSession, renderWithSession } from '@/test/support/session-provider';
 
 afterEach(cleanup);
 
@@ -30,19 +30,19 @@ function renderNotice(state: ScoreSyncState, origin: Origin) {
     diagnostics: [],
   }));
   api.setResponse('restoreScore', () => ({ path: scorePath, revision: 2 }));
-  const store = createTestSessionStore(api, {
+  const testSession = createTestSession(api, {
     history: defaultHistory({
       head: { number: 2, createdAtMs: 0, origin, action: 'project.rebuild-score' },
     }),
   });
-  renderWithSession(<ScoreSyncNotice />, { api, store });
-  return { api, store };
+  renderWithSession(<ScoreSyncNotice />, { api, session: testSession });
+  return { api, session: testSession };
 }
 
 describe('ScoreSyncNotice', () => {
   it('reports unreflected changes and shows them in the History tab', async () => {
     // Arrange
-    const { api, store } = renderNotice('unreflected', 'scoreFile');
+    const { api, session: testSession } = renderNotice('unreflected', 'scoreFile');
     const restore = vi.spyOn(api, 'restoreScore');
     const user = userEvent.setup();
 
@@ -58,8 +58,8 @@ describe('ScoreSyncNotice', () => {
 
     // Assert
     await waitFor(() => expect(restore).toHaveBeenCalledOnce());
-    expect(store.getState().workspace.lower.view).toBe('history');
-    expect(store.getState().history.selectedRowId).toBe(UNREFLECTED_ROW_ID);
+    expect(testSession.store.getState().view.workspace.lower.view).toBe('history');
+    expect(testSession.store.getState().view.historyUi.selectedRowId).toBe(UNREFLECTED_ROW_ID);
   });
 
   it('discards changes not in score.yaml only after the rebuild is confirmed', async () => {
@@ -89,7 +89,7 @@ describe('ScoreSyncNotice', () => {
 
   it('asks for the History tab on a held file and offers no Restore score.yaml', async () => {
     // Arrange
-    const { store } = renderNotice('held', 'scoreFile');
+    const { session: testSession } = renderNotice('held', 'scoreFile');
     const user = userEvent.setup();
 
     // Assert
@@ -103,7 +103,7 @@ describe('ScoreSyncNotice', () => {
     await user.click(screen.getByRole('button', { name: 'Show changes' }));
 
     // Assert
-    expect(store.getState().workspace.lower.view).toBe('history');
+    expect(testSession.store.getState().view.workspace.lower.view).toBe('history');
   });
 
   it('offers no Restore score.yaml while the Project head is not from the Score', () => {

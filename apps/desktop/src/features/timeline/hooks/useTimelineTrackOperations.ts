@@ -1,8 +1,14 @@
-import { useSessionCommand } from '@/session/hooks/useSessionCommand';
 import { useMemo, useState } from 'react';
-import type { TrackKind } from '@/model/generated';
+import type { TrackId, TrackKind } from '@/model/generated';
 import { ticksPerBar } from '@/model/timebase';
-import { useSession, useSessionContext, useSessionStore } from '@/session/session-context';
+import {
+  useActiveSession,
+  useSessionActions,
+  useSessionApi,
+  useSessionCommand,
+  useSessionSnapshot,
+  useView,
+} from '@/session';
 import { HostConnectionChangedError } from '@/native/invoke';
 import { notify } from '@/shared/notify';
 import { reorderTargetIndex } from '@/features/timeline/model/timeline-layout';
@@ -24,14 +30,15 @@ interface TrackOperationOptions {
 
 /** Track creation, deletion and reordering for the timeline. */
 export function useTimelineTrackOperations(options: TrackOperationOptions) {
-  const { api } = useSessionContext();
-  const store = useSessionStore();
+  const api = useSessionApi();
+  const snapshot = useSessionSnapshot();
   const commit = useSessionCommand();
-  const arrangement = useSession((state) => state.project.boot!.canonical.session.arrangement);
-  const focusedTrackId = useSession((state) => state.workspace.focusedTrackId);
-  const openMidiEditor = useSession((state) => state.workspace.openMidiEditor);
+  const { session, readModel } = useActiveSession();
+  const { arrangement } = session;
+  const focusedTrackId = useView((view) => view.workspace.focusedTrackId);
+  const { openMidiEditor } = useSessionActions().workspace;
   const [confirmRequest, setConfirmRequest] = useState<WorkspaceConfirmRequest | null>(null);
-  const clipsByTrack = useSession((state) => state.readModel!.clipsByTrack);
+  const { clipsByTrack } = readModel;
   const clipCounts = useMemo(
     () =>
       new Map([...clipsByTrack].map(([id, clips]) => [id, clips.audio.length + clips.midi.length])),
@@ -47,7 +54,7 @@ export function useTimelineTrackOperations(options: TrackOperationOptions) {
       ),
     );
 
-  const createEmptyMidiClip = async (trackId: string, rawTick: number) => {
+  const createEmptyMidiClip = async (trackId: TrackId, rawTick: number) => {
     const track = arrangement.tracks.find((item) => item.id === trackId);
     if (!track || track.kind !== 'instrument') return;
     const startTick = options.timeSelection
@@ -67,8 +74,8 @@ export function useTimelineTrackOperations(options: TrackOperationOptions) {
     openMidiEditor(created.id);
   };
 
-  const performDeleteTrack = async (trackId: string) => {
-    const origin = store.getState().scope;
+  const performDeleteTrack = async (trackId: TrackId) => {
+    const origin = snapshot().mirror.projectScope;
     const deletedTrack = arrangement.tracks.find((track) => track.id === trackId);
     if (
       focusedTrackId === trackId &&
@@ -82,11 +89,11 @@ export function useTimelineTrackOperations(options: TrackOperationOptions) {
         notify.error('MIDI panic failed', { cause: error });
       }
     }
-    if (store.getState().scope !== origin) return;
+    if (snapshot().mirror.projectScope !== origin) return;
     await commit(api.removeTrack(trackId));
   };
 
-  const deleteTrack = (trackId: string, name: string, clipCount: number) => {
+  const deleteTrack = (trackId: TrackId, name: string, clipCount: number) => {
     const clipDetail = clipCount
       ? ` This also removes ${clipCount} Clip${clipCount === 1 ? '' : 's'} from the Timeline.`
       : '';
@@ -102,7 +109,7 @@ export function useTimelineTrackOperations(options: TrackOperationOptions) {
     });
   };
 
-  const reorderTrack = (sourceTrackId: string, targetIndex: number, insertAfter: boolean) => {
+  const reorderTrack = (sourceTrackId: TrackId, targetIndex: number, insertAfter: boolean) => {
     const sourceIndex = arrangement.tracks.findIndex((track) => track.id === sourceTrackId);
     if (sourceIndex < 0 || sourceIndex === targetIndex) return;
     void commit(

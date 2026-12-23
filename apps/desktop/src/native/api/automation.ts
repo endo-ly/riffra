@@ -4,7 +4,7 @@ import type {
   AutomationPoint,
   AutomationTarget,
 } from '@/model/generated';
-import { dispatchControl } from '@/native/invoke';
+import type { HostBridge } from '@/native/invoke';
 
 export interface AutomationApi {
   setAutomation(
@@ -19,26 +19,31 @@ export interface AutomationApi {
   ): Promise<void>;
 }
 
-async function setAutomation(
-  target: AutomationTarget,
-  interpolation: AutomationInterpolation,
-  points: AutomationPoint[],
-): Promise<ArrangementMutationResult> {
-  return dispatchControl({ command: 'automation.set', params: { target, interpolation, points } });
-}
+export function createAutomationApi(bridge: HostBridge): AutomationApi {
+  async function setAutomation(
+    target: AutomationTarget,
+    interpolation: AutomationInterpolation,
+    points: AutomationPoint[],
+  ): Promise<ArrangementMutationResult> {
+    return bridge.dispatchControl({
+      command: 'automation.set',
+      params: { target, interpolation, points },
+    });
+  }
 
-async function previewAutomationValue(
-  target: AutomationTarget,
-  value: number | null,
-  previewToken: number,
-): Promise<void> {
-  await dispatchControl({
-    command: 'automation.preview',
-    params: { target, value, previewToken },
-  });
-}
+  async function previewAutomationValue(
+    target: AutomationTarget,
+    value: number | null,
+    previewToken: number,
+  ): Promise<void> {
+    await bridge.dispatchControl({
+      command: 'automation.preview',
+      params: { target, value, previewToken },
+    });
+  }
 
-export const automationApi: AutomationApi = {
-  setAutomation,
-  previewAutomationValue,
-};
+  return {
+    setAutomation,
+    previewAutomationValue,
+  };
+}

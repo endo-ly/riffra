@@ -1,13 +1,15 @@
 import type { EditorCommit } from './useTimelineEditor';
 import { useCallback } from 'react';
 import type {
+  TrackId,
+  ClipId,
   AudioAnalysis,
   AudioClip,
   CreativeSession,
   MidiClip,
   TrackKind,
 } from '@/model/generated';
-import { useSessionContext } from '@/session/session-context';
+import { useSessionApi } from '@/session';
 import { notify } from '@/shared/notify';
 import { framesToTicks, ticksDeltaToFrames } from '@/model/timebase';
 import { usePointerGesture } from '@/shared/hooks/usePointerGesture';
@@ -26,11 +28,12 @@ import {
   restoreClipElementStyle,
   restoreFadeHandleStyle,
 } from './clipMoveGesture';
+import { asClipId } from '@/model/ids';
 
 interface ClipInteractionOptions {
   session: CreativeSession;
-  selectedClipIds: string[];
-  setSelectedClipIds: (ids: string[]) => void;
+  selectedClipIds: ClipId[];
+  setSelectedClipIds: (ids: ClipId[]) => void;
   tool: TimelineTool;
   pixelsPerTick: number;
   analyses: Record<string, AudioAnalysis | null>;
@@ -54,11 +57,11 @@ export function useClipInteractions(options: ClipInteractionOptions) {
     onSplitToolUsed,
   } = options;
   const { arrangement } = session;
-  const { api: commands } = useSessionContext();
+  const commands = useSessionApi();
   const { timebase } = arrangement;
   const startGesture = usePointerGesture();
   const trackAcceptsKind = useCallback(
-    (trackId: string, kind: TrackKind) =>
+    (trackId: TrackId, kind: TrackKind) =>
       arrangement.tracks.some((track) => track.id === trackId && track.kind === kind),
     [arrangement.tracks],
   );
@@ -72,7 +75,7 @@ export function useClipInteractions(options: ClipInteractionOptions) {
       }
       const next = await commit(commands.splitAudioClip(clip.id, target));
       if (next) {
-        setSelectedClipIds(next.createdEntityIds.audioClips ?? []);
+        setSelectedClipIds((next.createdEntityIds.audioClips ?? []).map(asClipId));
       }
     },
     [commands, commit, setSelectedClipIds, snapTick, timebase],

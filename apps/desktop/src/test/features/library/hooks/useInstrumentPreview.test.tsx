@@ -3,34 +3,37 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { createElement, useEffect, type ReactNode } from 'react';
-import { TestSessionProvider } from '@/test/support/session-provider';
-import { useSessionStore } from '@/session/session-context';
-import { useStore } from 'zustand';
-import { createSessionStore } from '@/session/store';
-import { bindSessionRuntime } from '@/session/runtime';
+import { createTestSession, TestSessionProvider } from '@/test/support/session-provider';
+import { useSessionActions, useSessionQuery, useSessionRuntime } from '@/session';
 import type { AudioStatus } from '@/model/generated';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 import { notify } from '@/shared/notify';
 import { useInstrumentPreview } from '@/features/library/hooks/useInstrumentPreview';
 
 function useLibraryHarness(api: FakeNativeApi, hostGeneration = 1, safeMode = false) {
-  const store = useSessionStore();
-  useEffect(() => bindSessionRuntime(store, api), [store, api]);
+  useSessionRuntime();
+  const { host } = useSessionActions();
   useEffect(() => {
+    if (hostGeneration === 1) return;
     api.bootstrapState.safeMode = safeMode;
-    store
-      .getState()
-      .host.adoptConnection({ ...api.hostConnectionState, generation: hostGeneration });
-  }, [store, api, hostGeneration, safeMode]);
-  const catalog = useStore(store, (state) => state.catalog);
+    host.acceptEvent({
+      state: {
+        ...api.hostConnectionState,
+        generation: api.hostConnectionState.generation + hostGeneration - 1,
+      },
+      bootstrap: api.bootstrapState,
+    });
+  }, [host, api, hostGeneration, safeMode]);
+  const items = useSessionQuery('catalogInstruments').data?.items;
   const preview = useInstrumentPreview();
-  return { ...catalog.instruments, ...preview };
+  return { items: items ?? [], loading: !items, ...preview };
 }
 
-function wrapperFor(api: FakeNativeApi) {
-  const store = createSessionStore(api);
+function wrapperFor(api: FakeNativeApi, safeMode = false) {
+  api.bootstrapState.safeMode = safeMode;
+  const session = createTestSession(api);
   return ({ children }: { children: ReactNode }) =>
-    createElement(TestSessionProvider, { api, store, children });
+    createElement(TestSessionProvider, { api, session, children });
 }
 
 describe('useInstrumentPreview', () => {
@@ -38,12 +41,12 @@ describe('useInstrumentPreview', () => {
     const api = createFakeNativeApi();
     const { result, rerender } = renderHook(
       ({ hostGeneration, safeMode }) => useLibraryHarness(api, hostGeneration, safeMode),
-      { initialProps: { hostGeneration: 1, safeMode: true }, wrapper: wrapperFor(api) },
+      { initialProps: { hostGeneration: 1, safeMode: true }, wrapper: wrapperFor(api, true) },
     );
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     await act(async () => {
-      await result.current.preview(result.current.items[0]);
+      await result.current.preview(result.current.items[0]!);
     });
     expect(api.calls).not.toContain('previewInstrument');
 
@@ -87,9 +90,9 @@ describe('useInstrumentPreview', () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false));
     await act(async () => {
-      await result.current.preview(result.current.items[0]);
+      await result.current.preview(result.current.items[0]!);
     });
-    expect(result.current.previewingId).toBe(result.current.items[0].id);
+    expect(result.current.previewingId).toBe(result.current.items[0]!.id);
 
     act(() => {
       api.emitAudioStatus({ ...api.audio, previewing: true, instrumentPreviewing: false });
@@ -108,9 +111,9 @@ describe('useInstrumentPreview', () => {
     const second = result.current.items[1];
 
     await act(async () => {
-      await result.current.preview(first);
+      await result.current.preview(first!);
     });
-    expect(result.current.previewingId).toBe(first.id);
+    expect(result.current.previewingId).toBe(first!.id);
 
     let resolveStart!: (status: AudioStatus) => void;
     const pendingStart = new Promise<AudioStatus>((resolve) => {
@@ -120,22 +123,22 @@ describe('useInstrumentPreview', () => {
 
     let request: Promise<void> | undefined;
     act(() => {
-      request = result.current.preview(second);
+      request = result.current.preview(second!);
     });
     await waitFor(() => {
       expect(api.calls.filter((call) => call === 'previewInstrument')).toHaveLength(2);
-      expect(result.current.previewPendingId).toBe(second.id);
+      expect(result.current.previewPendingId).toBe(second!.id);
     });
 
     await act(async () => {
-      await result.current.preview(second);
+      await result.current.preview(second!);
     });
     expect(api.calls.filter((call) => call === 'previewInstrument')).toHaveLength(2);
 
     act(() => {
       api.emitAudioStatus({ ...api.audio, previewing: true, instrumentPreviewing: false });
     });
-    expect(result.current.previewingId).toBe(first.id);
+    expect(result.current.previewingId).toBe(first!.id);
 
     act(() => {
       resolveStart({ ...api.audio, previewing: true, instrumentPreviewing: true });
@@ -144,7 +147,7 @@ describe('useInstrumentPreview', () => {
       await request;
     });
 
-    expect(result.current.previewingId).toBe(second.id);
+    expect(result.current.previewingId).toBe(second!.id);
     expect(result.current.previewPendingId).toBeNull();
   });
 
@@ -157,16 +160,16 @@ describe('useInstrumentPreview', () => {
     const second = result.current.items[1];
 
     await act(async () => {
-      await result.current.preview(first);
+      await result.current.preview(first!);
     });
     api.setFailure('previewInstrument', new Error('replacement preview failed'));
     const notifyError = vi.spyOn(notify, 'error').mockImplementation(() => undefined);
 
     await act(async () => {
-      await result.current.preview(second);
+      await result.current.preview(second!);
     });
 
-    expect(result.current.previewingId).toBe(first.id);
+    expect(result.current.previewingId).toBe(first!.id);
     expect(result.current.previewPendingId).toBeNull();
     expect(notifyError).toHaveBeenCalledWith('Preview failed', {
       cause: new Error('replacement preview failed'),

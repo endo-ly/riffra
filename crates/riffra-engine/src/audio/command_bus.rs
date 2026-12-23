@@ -80,6 +80,14 @@ impl AudioSupervisor {
         wait: ResponseWait<'_>,
         shutting_down: bool,
     ) -> NativeAudioResult<SidecarResponse> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self
+            .simulated_commands
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            // Status commands read the retained supervisor status after `request`.
+            return Ok(SidecarResponse::MidiAck {});
+        }
         let request_id = self.command_bus.next_request_id();
         let line = encode_command(request_id, &command).map_err(|error| {
             NativeAudioError::protocol(format!("Audio command could not be encoded: {error}"))

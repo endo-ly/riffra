@@ -1,14 +1,24 @@
-import { useSession, useSessionContext } from '@/session/session-context';
-import { selectHostConnecting, selectHostReady, selectShowcaseClean } from '@/session/selectors';
 import clsx from 'clsx';
 import { useEffect, useState } from 'react';
+import {
+  ActiveSessionBoundary,
+  selectHostConnecting,
+  selectHostReady,
+  selectShowcaseClean,
+  useActiveSession,
+  useMirror,
+  useSessionActions,
+  useSessionCommand,
+  useSessionRuntime,
+  useView,
+} from '@/session';
 import { useAppShortcuts } from '@/app/hooks/useAppShortcuts';
-import { useSessionRuntime } from '@/session/hooks/useSessionRuntime';
 import { usePlaceBrowserItem } from '@/features/timeline/hooks/usePlaceBrowserItem';
 import { EditorWorkspace } from '@/app/workspace/EditorWorkspace';
 import { PropertiesPanel } from '@/features/inspector/PropertiesPanel';
 import { BrowserPanel } from '@/features/library/BrowserPanel';
 import { AudioSettingsDialog } from '@/features/audio/AudioSettingsDialog';
+import { MixdownDialog } from '@/features/render/MixdownDialog';
 import { ToastStack } from '@/shared/ui/message/ToastStack';
 import { BootScreen } from '@/app/layout/BootScreen';
 import { GlobalControlBar } from '@/app/layout/GlobalControlBar';
@@ -23,54 +33,83 @@ import shellStyles from './AppShell.module.css';
 
 export function AppShell() {
   useSessionRuntime();
-  const { commit } = useSessionContext();
   const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [mixdownSessionId, setMixdownSessionId] = useState<string | null>(null);
   useAppShortcuts(setCommandOpen);
-  const sessionReady = useSession((state) => Boolean(state.project.boot?.canonical.session));
-  const bootstrapError = useSession((state) => state.project.bootstrapError);
-  const bootstrapLoading = useSession((state) => state.project.bootstrapLoading);
-  const retryBootstrap = useSession((state) => state.project.bootstrap);
-  const exportProject = useSession((state) => state.project.exportPackage);
-  const importProject = useSession((state) => state.project.importPackage);
-  const hostReason = useSession((state) => state.host.connection.reason);
-  const hostConnected = useSession(selectHostReady);
-  const hostConnecting = useSession(selectHostConnecting);
-  const reconnectHost = useSession((state) => state.host.reconnect);
-  const viewMode = useSession((state) => state.workspace.viewMode);
-  const toggleViewMode = useSession((state) => state.workspace.toggleViewMode);
-  const setShowcaseClean = useSession((state) => state.workspace.setShowcaseClean);
-  const clean = useSession(selectShowcaseClean);
-  const { placeAtPlayhead } = usePlaceBrowserItem(commit);
-  const checkForUpdate = useSession((state) => state.appUpdate.checkNow);
-  const checkForUpdateOnStartup = useSession((state) => state.appUpdate.checkOnStartup);
+  const hostConnected = useMirror(selectHostReady);
+  const { checkOnStartup } = useSessionActions().appUpdate;
 
   useEffect(() => {
-    void checkForUpdateOnStartup();
-  }, [checkForUpdateOnStartup]);
+    void checkOnStartup();
+  }, [checkOnStartup]);
 
   useEffect(() => {
     if (!hostConnected) {
       setAudioSettingsOpen(false);
       setCommandOpen(false);
+      setMixdownSessionId(null);
     }
-  }, [hostConnected, setAudioSettingsOpen, setCommandOpen]);
+  }, [hostConnected]);
 
-  const sessionSelector = <ProjectHostSelector />;
-
-  if (!sessionReady)
-    return (
-      <BootScreen
-        selector={sessionSelector}
-        connected={hostConnected}
-        connecting={hostConnecting}
-        reason={hostReason}
-        error={bootstrapError}
-        loading={bootstrapLoading}
-        onRetry={retryBootstrap}
-        onReconnect={reconnectHost}
+  return (
+    <ActiveSessionBoundary fallback={<HostBootScreen />}>
+      <SessionShell
+        audioSettingsOpen={audioSettingsOpen}
+        onAudioSettingsOpenChange={setAudioSettingsOpen}
+        commandOpen={commandOpen}
+        onCommandOpenChange={setCommandOpen}
+        mixdownSessionId={mixdownSessionId}
+        onMixdownSessionIdChange={setMixdownSessionId}
       />
-    );
+    </ActiveSessionBoundary>
+  );
+}
+
+function HostBootScreen() {
+  const connected = useMirror(selectHostReady);
+  const connecting = useMirror(selectHostConnecting);
+  const reason = useMirror((mirror) => mirror.hostConnection.reason);
+  const bootstrap = useMirror((mirror) => mirror.bootstrap);
+  const { project, host } = useSessionActions();
+  return (
+    <BootScreen
+      selector={<ProjectHostSelector />}
+      connected={connected}
+      connecting={connecting}
+      reason={reason}
+      error={bootstrap.kind === 'error' ? bootstrap.message : null}
+      loading={bootstrap.kind === 'loading'}
+      onRetry={project.bootstrap}
+      onReconnect={host.reconnect}
+    />
+  );
+}
+
+interface SessionShellProps {
+  audioSettingsOpen: boolean;
+  onAudioSettingsOpenChange: (open: boolean) => void;
+  commandOpen: boolean;
+  onCommandOpenChange: (open: boolean) => void;
+  mixdownSessionId: string | null;
+  onMixdownSessionIdChange: (sessionId: string | null) => void;
+}
+
+function SessionShell({
+  audioSettingsOpen,
+  onAudioSettingsOpenChange,
+  commandOpen,
+  onCommandOpenChange,
+  mixdownSessionId,
+  onMixdownSessionIdChange,
+}: SessionShellProps) {
+  const session = useActiveSession((active) => active.session);
+  const work = useActiveSession((active) => active.canonical.work);
+  const hostConnected = useMirror(selectHostReady);
+  const viewMode = useView((view) => view.workspace.viewMode);
+  const clean = useView(selectShowcaseClean);
+  const { project, workspace, appUpdate } = useSessionActions();
+  const { placeAtPlayhead } = usePlaceBrowserItem(useSessionCommand());
 
   const commandItems = [
     {
@@ -80,7 +119,7 @@ export function AppShell() {
         viewMode === 'showcase'
           ? 'Return to the arrangement and its editors'
           : 'Watch the arrangement perform full screen',
-      run: toggleViewMode,
+      run: workspace.toggleViewMode,
     },
     ...(viewMode === 'showcase'
       ? [
@@ -88,7 +127,7 @@ export function AppShell() {
             section: 'VIEW',
             label: 'Clean display',
             description: 'Hide everything but the Showcase',
-            run: () => setShowcaseClean(true),
+            run: () => workspace.setShowcaseClean(true),
           },
         ]
       : []),
@@ -96,39 +135,39 @@ export function AppShell() {
       section: 'PROJECT',
       label: 'Import Project…',
       description: 'Import a .riffra project package',
-      run: () => void importProject(),
+      run: () => void project.importPackage(),
     },
     {
       section: 'PROJECT',
       label: 'Export Project…',
       description: 'Save a .riffra project package',
-      run: () => void exportProject(),
+      run: () => void project.exportPackage(),
     },
     {
       section: 'SETTINGS',
       label: 'Check for Updates',
       description: 'Check GitHub Releases for a newer Riffra',
-      run: () => void checkForUpdate(),
+      run: () => void appUpdate.checkNow(),
     },
     {
       section: 'SETTINGS',
       label: 'Audio Settings',
       description: 'Configure driver and Windows devices',
-      run: () => setAudioSettingsOpen(true),
+      run: () => onAudioSettingsOpenChange(true),
     },
   ];
   return (
     <main className={clsx(shellStyles.appShell, clean && shellStyles.clean)}>
       {!clean && (
         <GlobalControlBar
-          onOpenCommand={() => setCommandOpen(true)}
-          onOpenAudioSettings={() => setAudioSettingsOpen(true)}
+          onOpenCommand={() => onCommandOpenChange(true)}
+          onOpenAudioSettings={() => onAudioSettingsOpenChange(true)}
           audioSettingsOpen={audioSettingsOpen}
         />
       )}
 
       {audioSettingsOpen && hostConnected && (
-        <AudioSettingsDialog onClose={() => setAudioSettingsOpen(false)} />
+        <AudioSettingsDialog onClose={() => onAudioSettingsOpenChange(false)} />
       )}
 
       {!clean && <NoticeBar />}
@@ -150,16 +189,25 @@ export function AppShell() {
         >
           <section className={shellStyles.workspace}>
             <ProjectBoundRegion>
-              <EditorWorkspace />
+              <EditorWorkspace onOpenMixdown={() => onMixdownSessionIdChange(session.sessionId)} />
             </ProjectBoundRegion>
           </section>
         </AppBodyLayout>
       )}
 
+      {mixdownSessionId === session.sessionId && hostConnected && (
+        <MixdownDialog
+          key={session.sessionId}
+          session={session}
+          work={work}
+          onClose={() => onMixdownSessionIdChange(null)}
+        />
+      )}
+
       <WorkspaceWait />
 
       {commandOpen && hostConnected && (
-        <CommandPalette items={commandItems} onClose={() => setCommandOpen(false)} />
+        <CommandPalette items={commandItems} onClose={() => onCommandOpenChange(false)} />
       )}
 
       <ToastStack />

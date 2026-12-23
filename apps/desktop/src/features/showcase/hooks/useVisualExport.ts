@@ -1,7 +1,6 @@
 import { useCallback } from 'react';
 import { saveVisualExportFolder } from '@/native/dialog';
-import { selectSession } from '@/session/selectors';
-import { useSession, useSessionContext } from '@/session/session-context';
+import { selectSession, useMirror, useSessionActions, useSessionApi } from '@/session';
 import { joinPath } from '@/shared/path';
 import { notify } from '@/shared/notify';
 
@@ -10,9 +9,9 @@ import { notify } from '@/shared/notify';
  * renderer into a new folder, then the master audio beside them.
  */
 export function useVisualExport(): () => Promise<void> {
-  const { api } = useSessionContext();
-  const runJob = useSession((state) => state.jobs.run);
-  const projectName = useSession((state) => selectSession(state)?.projectName?.trim());
+  const api = useSessionApi();
+  const runJob = useSessionActions().jobs.run;
+  const projectName = useMirror((mirror) => selectSession(mirror)?.projectName?.trim());
   const defaultName = projectName ? `${projectName}-visual` : 'riffra-visual';
 
   return useCallback(async () => {

@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { HostConnectionState, ProjectSummary } from '@/model/generated';
-import { selectHostConnecting } from '@/session/selectors';
-import { useSession, useSessionStore } from '@/session/session-context';
+import {
+  selectHostConnecting,
+  selectProjectState,
+  useMirror,
+  useSessionActions,
+  useSessionSnapshot,
+} from '@/session';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { ContextMenu } from '@/shared/ui/ContextMenu';
 import controls from '@/shared/ui/controls.module.css';
@@ -29,24 +34,22 @@ const PROJECT_ORDERS: Record<ProjectOrder, (a: ProjectSummary, b: ProjectSummary
 };
 
 export function ProjectHostSelector() {
-  const host = useSession((state) => state.host);
-  const project = useSession((state) => state.project);
-  const store = useSessionStore();
-  const state = host.connection;
-  const reconnecting = host.reconnecting;
-  const connecting = useSession(selectHostConnecting);
-  const error = host.error;
-  const projectState = project.boot?.projectState ?? null;
-  const projectSwitching = project.switching;
-  const projectError = project.error;
-  const refresh = useCallback(async () => {
-    const current = store.getState();
-    const tasks: Promise<unknown>[] = [current.host.refresh()];
-    if (current.host.connection.mode !== 'disconnected' && !current.host.reconnecting)
-      tasks.push(current.project.refreshList());
+  const { host, project } = useSessionActions();
+  const snapshot = useSessionSnapshot();
+  const state = useMirror((mirror) => mirror.hostConnection);
+  const reconnecting = useMirror((mirror) => mirror.hostReconnecting);
+  const connecting = useMirror(selectHostConnecting);
+  const error = useMirror((mirror) => mirror.hostError);
+  const projectState = useMirror(selectProjectState);
+  const projectSwitching = useMirror((mirror) => mirror.projectSwitching);
+  const projectError = useMirror((mirror) => mirror.projectError);
+  const onRefresh = useCallback(async () => {
+    const tasks: Promise<unknown>[] = [host.refresh()];
+    const { hostConnection, hostReconnecting } = snapshot().mirror;
+    if (hostConnection.mode !== 'disconnected' && !hostReconnecting)
+      tasks.push(project.refreshList());
     await Promise.allSettled(tasks);
-  }, [store]);
-  const onRefresh = refresh;
+  }, [host, project, snapshot]);
   const onReconnect = host.reconnect;
   const onCreateProject = project.create;
   const onOpenProject = project.open;

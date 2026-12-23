@@ -1,17 +1,23 @@
 import { sidechainTargetName } from '@/model/automation';
-import { selectTrackColor } from '@/session/selectors';
 import type {
   Arrangement,
   ArrangementMutationResult,
   AutomationTarget,
+  SidechainSend,
   Track,
 } from '@/model/generated';
-import { useSession, useSessionContext } from '@/session/session-context';
+import {
+  selectTrackColor,
+  useMirror,
+  useSessionApi,
+  useSessionCommand,
+  useSidechainSendControl,
+} from '@/session';
+import { SidechainSendControls } from '@/shared/ui/audio/SidechainSendControls';
 import { notify } from '@/shared/notify';
 import controls from '@/shared/ui/controls.module.css';
 import { Dialog, DialogRow, DialogSection } from '@/shared/ui/Dialog';
 import { ReturnSendControls } from './ReturnSendControls';
-import { SidechainSendControls } from './SidechainSendControls';
 
 interface Props {
   sessionId: string;
@@ -22,8 +28,9 @@ interface Props {
 }
 
 export function MixerRouting({ sessionId, arrangement, track, onClose, onOpenAutomation }: Props) {
-  const { api, commit: sessionCommit } = useSessionContext();
-  const color = useSession((state) => selectTrackColor(state, track.id));
+  const api = useSessionApi();
+  const sessionCommit = useSessionCommand();
+  const color = useMirror((mirror) => selectTrackColor(mirror, track.id));
   const onError = (message: string) => notify.error('Routing failed', { cause: message });
   const commit = (operation: Promise<ArrangementMutationResult>) => {
     void sessionCommit(operation, { onError });
@@ -135,7 +142,7 @@ export function MixerRouting({ sessionId, arrangement, track, onClose, onOpenAut
       </DialogSection>
       <DialogSection title="Sidechain">
         {sidechainSends.map((send) => (
-          <SidechainSendControls
+          <TargetSidechain
             key={send.id}
             sessionId={sessionId}
             send={send}
@@ -154,5 +161,30 @@ export function MixerRouting({ sessionId, arrangement, track, onClose, onOpenAut
         )}
       </DialogSection>
     </Dialog>
+  );
+}
+
+function TargetSidechain({
+  sessionId,
+  send,
+  endpointName,
+  commit,
+  onError,
+  onOpenAutomation,
+}: {
+  sessionId: string;
+  send: SidechainSend;
+  endpointName: string;
+  commit: (operation: Promise<ArrangementMutationResult>) => void;
+  onError: (message: string) => void;
+  onOpenAutomation: () => void;
+}) {
+  const control = useSidechainSendControl(send, { sessionId, commit, onError });
+  return (
+    <SidechainSendControls
+      {...control}
+      endpointName={endpointName}
+      onOpenAutomation={onOpenAutomation}
+    />
   );
 }

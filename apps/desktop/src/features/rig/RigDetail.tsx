@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import type { Rig, Track } from '@/model/generated';
 import { formatGainDb, MIX_GAIN_DB } from '@/model/mix';
-import { selectWork } from '@/session/selectors';
-import { useSession } from '@/session/session-context';
+import { selectSession, selectWork, useMirror, useSessionActions } from '@/session';
 import { Icon } from '@/shared/ui/Icon';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
@@ -22,15 +21,13 @@ interface RigDetailProps {
 
 /** One rig's signal path: input, effects in order, then volume. */
 export function RigDetail({ rig, playing, onPickEffect }: RigDetailProps) {
-  const rigStore = useSession((state) => state.rig);
+  const { rig: rigActions } = useSessionActions();
   const [expandedDeviceId, setExpandedDeviceId] = useState<string | null>(null);
   // A rig outlives the Project, so it is shown while no Project is loaded too.
-  const tracks = useSession(
-    (state) => state.project.boot?.canonical.session.arrangement.tracks ?? NO_TRACKS,
-  );
-  const work = useSession(selectWork);
-  const inputs = useSession((state) => state.audio.status.inputChannels);
-  const gain = useRigGain(rig.gainDb, (gainDb) => rigStore.update(rig.id, { gainDb }));
+  const tracks = useMirror((mirror) => selectSession(mirror)?.arrangement.tracks ?? NO_TRACKS);
+  const work = useMirror(selectWork);
+  const inputs = useMirror((mirror) => mirror.audioStatus.inputChannels);
+  const gain = useRigGain(rig.gainDb, (gainDb) => rigActions.update(rig.id, { gainDb }));
   const monitoredBy = playing && work ? monitoringTrack(tracks, work, rig) : undefined;
 
   return (
@@ -50,7 +47,7 @@ export function RigDetail({ rig, playing, onPickEffect }: RigDetailProps) {
             aria-label="Rig input"
             value={rig.audioInput.channelIndex}
             onChange={(event) =>
-              void rigStore.update(rig.id, { channelIndex: Number(event.currentTarget.value) })
+              void rigActions.update(rig.id, { channelIndex: Number(event.currentTarget.value) })
             }
           >
             {inputChoices(
@@ -74,18 +71,18 @@ export function RigDetail({ rig, playing, onPickEffect }: RigDetailProps) {
                 last={index + 1 === rig.effects.length}
                 parametersOpen={parametersOpen}
                 onBypass={() =>
-                  void rigStore.setEffectBypassed(rig.id, effect.id, !effect.bypassed)
+                  void rigActions.setEffectBypassed(rig.id, effect.id, !effect.bypassed)
                 }
-                onOpenEditor={() => void rigStore.openEditor(rig.id, effect.id)}
+                onOpenEditor={() => void rigActions.openEditor(rig.id, effect.id)}
                 onToggleParameters={() =>
                   setExpandedDeviceId((current) => (current === effect.id ? null : effect.id))
                 }
                 onMove={(offset) =>
-                  void rigStore.moveEffect(rig.id, movedEffectIds(rig, index, offset))
+                  void rigActions.moveEffect(rig.id, movedEffectIds(rig, index, offset))
                 }
                 onRemove={() => {
                   if (expandedDeviceId === effect.id) setExpandedDeviceId(null);
-                  void rigStore.removeEffect(rig.id, effect.id);
+                  void rigActions.removeEffect(rig.id, effect.id);
                 }}
               />
               {parametersOpen && <RigNativeParameterEditor rigId={rig.id} effect={effect} />}

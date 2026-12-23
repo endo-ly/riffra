@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MonitoringState } from '@/model/generated';
-import { selectTrackWork } from '@/session/selectors';
-import { useSession, useSessionContext } from '@/session/session-context';
-import { useChannelMixValue } from '@/session/hooks/useChannelMixValue';
+import { selectTrackWork, useChannelMixValue, useMirror, useSessionApi } from '@/session';
+import { asTrackId } from '@/model/ids';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
 import { formatGainDb, formatPan } from '@/model/mix';
@@ -22,8 +21,8 @@ interface PendingTrackValues {
 }
 
 export function TrackHeader(props: TimelineTrackProps) {
-  const { api } = useSessionContext();
-  const trackWork = useSession((state) => selectTrackWork(state, props.track.id));
+  const api = useSessionApi();
+  const trackWork = useMirror((mirror) => selectTrackWork(mirror, props.track.id));
   const gain = useChannelMixValue(props.track, 'gainDb', { sessionId: props.sessionId });
   const pan = useChannelMixValue(props.track, 'pan', { sessionId: props.sessionId });
   const startGesture = usePointerGesture();
@@ -85,9 +84,10 @@ export function TrackHeader(props: TimelineTrackProps) {
           0,
           Math.min(sizes.length - 1, startIndex + Math.round(delta / 25)),
         );
-        if (targetIndex !== lastIndex) {
+        const size = sizes[targetIndex];
+        if (size && targetIndex !== lastIndex) {
           lastIndex = targetIndex;
-          setTrackSize(sizes[targetIndex]);
+          setTrackSize(size);
         }
       },
       onEnd: () => undefined,
@@ -138,7 +138,10 @@ export function TrackHeader(props: TimelineTrackProps) {
           event.preventDefault();
           event.stopPropagation();
           const bounds = event.currentTarget.getBoundingClientRect();
-          props.onReorder(sourceTrackId, event.clientY >= bounds.top + bounds.height / 2);
+          props.onReorder(
+            asTrackId(sourceTrackId),
+            event.clientY >= bounds.top + bounds.height / 2,
+          );
         }}
       >
         <div

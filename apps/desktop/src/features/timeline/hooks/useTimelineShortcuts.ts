@@ -2,8 +2,7 @@ import { useEffect } from 'react';
 import type { Arrangement, ProjectTimebase } from '@/model/generated';
 import { clipExtentTicks } from '@/features/timeline/model/timeline-layout';
 import { isEditableTypingTarget } from '@/shared/input';
-import { useSessionStore } from '@/session/session-context';
-import { selectWorkspaceWaiting } from '@/session/selectors';
+import { selectWorkspaceWaiting, useSessionSnapshot } from '@/session';
 
 interface TimelineShortcutOptions {
   /** Ruler keys: range and marker handling. */
@@ -21,11 +20,11 @@ export function useTimelineShortcuts(options: TimelineShortcutOptions) {
   const { handleRulerKeyboard, handleEditorKeyboard, timeSelection, arrangement, timebase } =
     options;
   const { zoomToRange } = options;
-  const store = useSessionStore();
+  const snapshot = useSessionSnapshot();
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (selectWorkspaceWaiting(store.getState())) return;
+      if (selectWorkspaceWaiting(snapshot().mirror)) return;
       if (handleRulerKeyboard(event) || event.defaultPrevented) return;
       if (handleEditorKeyboard(event) || event.defaultPrevented) return;
       if (event.key.toLowerCase() === 'z' && !event.ctrlKey && !event.altKey && !event.metaKey) {
@@ -48,7 +47,7 @@ export function useTimelineShortcuts(options: TimelineShortcutOptions) {
     arrangement,
     handleEditorKeyboard,
     handleRulerKeyboard,
-    store,
+    snapshot,
     timebase,
     timeSelection,
     zoomToRange,

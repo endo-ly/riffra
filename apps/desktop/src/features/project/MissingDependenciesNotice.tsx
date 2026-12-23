@@ -1,12 +1,11 @@
 import { useState } from 'react';
-import { useSession } from '@/session/session-context';
-import { selectHostReady } from '@/session/selectors';
+import { selectHostReady, useMirror, useSessionQuery } from '@/session';
 import { Notice } from '@/shared/ui/message/Notice';
 import { MissingDependenciesDialog } from './MissingDependencies';
 
 export function MissingDependenciesNotice() {
-  const count = useSession((state) => state.missing.items.length);
-  const hostConnected = useSession(selectHostReady);
+  const count = useSessionQuery('missingDependencies').data?.length ?? 0;
+  const hostConnected = useMirror(selectHostReady);
   const [reviewing, setReviewing] = useState(false);
   if (count === 0) return null;
   return (

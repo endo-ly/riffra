@@ -1,3 +1,4 @@
+import { asClipId, asTrackId, asDeviceId } from '@/model/ids';
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
@@ -11,7 +12,8 @@ import { MidiEditorPanel } from '@/features/midi-editor/MidiEditorPanel';
 import { LANE_LABEL_WIDTH } from '@/features/midi-editor/model/pitch-grid';
 import type { NoteLane } from '@/features/midi-editor/NoteLane';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';
+import { createTestSession, renderWithSession } from '@/test/support/session-provider';
+import { loadHistory } from '@/test/support/load-history';
 import { renderWorkspace } from '@/test/support/workspace';
 
 const noteLaneRenders = vi.hoisted(() => ({ count: 0 }));
@@ -30,9 +32,9 @@ afterEach(cleanup);
 function midiClip(id: string, startTick: number, lyric?: string): MidiClip {
   return {
     instrumentControlEvents: [],
-    id,
+    id: asClipId(id),
     name: 'Clip',
-    trackId: 'track:1',
+    trackId: asTrackId('track:1'),
     startTick,
     durationTicks: 3840,
     notes: [
@@ -60,7 +62,7 @@ function setup(
   const clip = midiClip('clip:1', startTick, lyric);
   const session = defaultSession();
   session.arrangement.tracks.push({
-    id: 'track:1',
+    id: asTrackId('track:1'),
     name: 'Keys',
     kind: 'instrument',
     gainDb: 0,
@@ -83,22 +85,22 @@ function setup(
   api.updateMidiNote = updateMidiNote;
   api.updateMidiNotes = updateMidiNotes;
   api.insertMidiNotes = insertMidiNotes;
-  const store = createTestSessionStore(api, { session });
-  store.getState().workspace.openMidiEditor(clip.id);
-  renderWithSession(<MidiEditorPanel />, { api, store });
+  const testSession = createTestSession(api, { session });
+  testSession.actions.workspace.openMidiEditor(clip.id);
+  renderWithSession(<MidiEditorPanel />, { api, session: testSession });
   const lane = document.querySelector<HTMLElement>('[data-midi-lane]')!;
   Object.defineProperty(lane, 'getBoundingClientRect', {
     value: () => ({ left: 0, top: 0, width: 691.2, height: 1536 }),
   });
   return {
     clip,
-    store,
+    session: testSession,
     lane,
     addMidiNote,
     updateMidiNote,
     updateMidiNotes,
     insertMidiNotes,
-    playhead: store.getState().transport.playhead,
+    playhead: testSession.actions.transport.playhead,
   };
 }
 
@@ -110,14 +112,16 @@ function positions(root: Element, selector: string) {
 
 describe('MidiEditorPanel', () => {
   it('cancels a velocity drag when the edited clip changes', async () => {
-    const { store, updateMidiNotes } = setup(0, undefined, [{ id: 'clip:other' }]);
+    const { session: testSession, updateMidiNotes } = setup(0, undefined, [
+      { id: asClipId('clip:other') },
+    ]);
     const velocityLane = document.querySelector<HTMLElement>('[data-velocity-lane]')!;
     vi.spyOn(velocityLane, 'getBoundingClientRect').mockReturnValue({ height: 88 } as DOMRect);
     const bar = velocityLane.querySelector<HTMLElement>('[data-velocity-note-id]')!;
     fireEvent.pointerDown(bar, { pointerId: 1, clientY: 40 });
     fireEvent.pointerMove(window, { pointerId: 1, clientY: 32 });
 
-    act(() => store.getState().workspace.openMidiEditor('clip:other'));
+    act(() => testSession.actions.workspace.openMidiEditor(asClipId('clip:other')));
     fireEvent.pointerUp(window, { pointerId: 1, clientY: 32 });
     await act(async () => undefined);
 
@@ -127,9 +131,9 @@ describe('MidiEditorPanel', () => {
 
   it('fits an opened clip of up to four bars to the lane width, then steps the zoom', () => {
     // Arrange
-    const { store } = setup(0, undefined, [
-      { id: 'clip:other' },
-      { id: 'clip:long', durationTicks: 8 * 3840 },
+    const { session: testSession } = setup(0, undefined, [
+      { id: asClipId('clip:other') },
+      { id: asClipId('clip:long'), durationTicks: 8 * 3840 },
     ]);
     const viewport = document.querySelector<HTMLElement>('[data-midi-pitch-viewport]')!;
     Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 1000 });
@@ -139,14 +143,14 @@ describe('MidiEditorPanel', () => {
       Number.parseFloat(document.querySelector<HTMLElement>('[data-note-id]')!.style.height);
 
     // Act
-    act(() => store.getState().workspace.openMidiEditor('clip:other'));
+    act(() => testSession.actions.workspace.openMidiEditor(asClipId('clip:other')));
 
     // Assert: the whole clip spans the lane width minus the key labels and margin.
     const usableWidth = 1000 - LANE_LABEL_WIDTH - 16;
     expect(clipEnd()).toBeCloseTo(usableWidth);
 
     // Act
-    act(() => store.getState().workspace.openMidiEditor('clip:long'));
+    act(() => testSession.actions.workspace.openMidiEditor(asClipId('clip:long')));
 
     // Assert: an eight-bar clip opens with its first four bars in view.
     expect(clipEnd()).toBeCloseTo(usableWidth * 2);
@@ -316,9 +320,9 @@ describe('MidiEditorPanel', () => {
     // Arrange: an Instrument Track that can preview, and a playhead the panel reads.
     const clip: MidiClip = {
       instrumentControlEvents: [],
-      id: 'clip:1',
+      id: asClipId('clip:1'),
       name: 'Clip',
-      trackId: 'track:1',
+      trackId: asTrackId('track:1'),
       startTick: 0,
       durationTicks: 3_840,
       notes: [],
@@ -328,7 +332,7 @@ describe('MidiEditorPanel', () => {
     };
     const session = defaultSession();
     session.arrangement.tracks.push({
-      id: 'track:1',
+      id: asTrackId('track:1'),
       name: 'Keys',
       kind: 'instrument',
       gainDb: 0,
@@ -336,7 +340,7 @@ describe('MidiEditorPanel', () => {
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower',
       instrument: {
-        id: 'device:1',
+        id: asDeviceId('device:1'),
         name: 'Fake Synth',
         bypassed: false,
         midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },
@@ -354,15 +358,15 @@ describe('MidiEditorPanel', () => {
     api.setResponse('getInstrumentMidiSettings', null);
     const sendMidi = vi.spyOn(api, 'sendMidiToTrack');
     const panicMidi = vi.spyOn(api, 'panicMidiTrack');
-    const store = createTestSessionStore(api, { session });
-    store.getState().workspace.openMidiEditor(clip.id);
-    renderWithSession(<MidiEditorPanel />, { api, store });
+    const testSession = createTestSession(api, { session });
+    testSession.actions.workspace.openMidiEditor(clip.id);
+    renderWithSession(<MidiEditorPanel />, { api, session: testSession });
     const key = screen.getByRole('button', { name: 'Preview C4' });
 
     // Act: hold the key, then move the playhead so the panel renders again.
     fireEvent.pointerDown(key, { pointerId: 1 });
     act(() => {
-      store.getState().transport.seekLocally(480);
+      testSession.actions.transport.seekLocally(480);
     });
 
     // Assert: the held note is neither released nor panicked by the re-render.
@@ -397,7 +401,7 @@ describe('MidiEditorPanel', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:instrument',
+      id: asTrackId('track:instrument'),
       name: 'Instrument',
       kind: 'instrument',
       gainDb: 0,
@@ -406,9 +410,9 @@ describe('MidiEditorPanel', () => {
     });
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'clip:follow',
+      id: asClipId('clip:follow'),
       name: 'Follow',
-      trackId: 'track:instrument',
+      trackId: asTrackId('track:instrument'),
       startTick: 0,
       durationTicks: 1_920,
       notes: [],
@@ -449,7 +453,7 @@ describe('MidiEditorPanel', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:instrument',
+      id: asTrackId('track:instrument'),
       name: 'Instrument',
       kind: 'instrument',
       gainDb: 0,
@@ -458,9 +462,9 @@ describe('MidiEditorPanel', () => {
     });
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'clip:midi-range',
+      id: asClipId('clip:midi-range'),
       name: 'MIDI Range',
-      trackId: 'track:instrument',
+      trackId: asTrackId('track:instrument'),
       startTick: 0,
       durationTicks: 1_920,
       notes: [
@@ -508,7 +512,7 @@ describe('MidiEditorPanel', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:instrument',
+      id: asTrackId('track:instrument'),
       name: 'Instrument',
       kind: 'instrument',
       gainDb: 0,
@@ -518,9 +522,9 @@ describe('MidiEditorPanel', () => {
     session.arrangement.midiClips.push(
       {
         instrumentControlEvents: [],
-        id: 'clip:quantize',
+        id: asClipId('clip:quantize'),
         name: 'Quantize',
-        trackId: 'track:instrument',
+        trackId: asTrackId('track:instrument'),
         startTick: 2200,
         durationTicks: 1_920,
         notes: [
@@ -539,9 +543,9 @@ describe('MidiEditorPanel', () => {
       },
       {
         instrumentControlEvents: [],
-        id: 'clip:quantize-aligned',
+        id: asClipId('clip:quantize-aligned'),
         name: 'Quantize aligned',
-        trackId: 'track:instrument',
+        trackId: asTrackId('track:instrument'),
         startTick: 2200,
         durationTicks: 1_920,
         notes: [
@@ -604,7 +608,7 @@ describe('MidiEditorPanel', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:instrument-shortcuts',
+      id: asTrackId('track:instrument-shortcuts'),
       name: 'Instrument Shortcuts',
       kind: 'instrument',
       gainDb: 0,
@@ -613,9 +617,9 @@ describe('MidiEditorPanel', () => {
     });
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'clip:shortcuts',
+      id: asClipId('clip:shortcuts'),
       name: 'Shortcuts',
-      trackId: 'track:instrument-shortcuts',
+      trackId: asTrackId('track:instrument-shortcuts'),
       startTick: 0,
       durationTicks: 1_920,
       notes: [
@@ -677,7 +681,7 @@ describe('MidiEditorPanel', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:instrument-draw',
+      id: asTrackId('track:instrument-draw'),
       name: 'Instrument Draw',
       kind: 'instrument',
       gainDb: 0,
@@ -686,9 +690,9 @@ describe('MidiEditorPanel', () => {
     });
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'clip:draw',
+      id: asClipId('clip:draw'),
       name: 'Draw',
-      trackId: 'track:instrument-draw',
+      trackId: asTrackId('track:instrument-draw'),
       startTick: 0,
       durationTicks: 1_920,
       notes: [],
@@ -733,13 +737,13 @@ describe('MidiEditorPanel', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:audition',
+      id: asTrackId('track:audition'),
       name: 'Audition Track',
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
       instrument: {
-        id: 'device:audition',
+        id: asDeviceId('device:audition'),
         name: 'Fake Synth',
         bypassed: false,
         midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },
@@ -754,9 +758,9 @@ describe('MidiEditorPanel', () => {
     });
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'clip:audition',
+      id: asClipId('clip:audition'),
       name: 'Audition Clip',
-      trackId: 'track:audition',
+      trackId: asTrackId('track:audition'),
       startTick: 0,
       durationTicks: 1_920,
       notes: [],
@@ -795,7 +799,7 @@ describe('MidiEditorPanel', () => {
       session.arrangement.tracks.push({
         externalAudioSourceTrackIds: [],
         panLaw: 'equalPower' as const,
-        id: trackId,
+        id: asTrackId(trackId),
         name,
         kind: 'instrument',
         gainDb: 0,
@@ -806,9 +810,9 @@ describe('MidiEditorPanel', () => {
     session.arrangement.midiClips.push(
       {
         instrumentControlEvents: [],
-        id: 'clip:melody',
+        id: asClipId('clip:melody'),
         name: 'Melody Clip',
-        trackId: 'track:melody',
+        trackId: asTrackId('track:melody'),
         startTick: 600,
         durationTicks: 1_920,
         notes: [],
@@ -818,9 +822,9 @@ describe('MidiEditorPanel', () => {
       },
       {
         instrumentControlEvents: [],
-        id: 'clip:chords',
+        id: asClipId('clip:chords'),
         name: 'Chords Clip',
-        trackId: 'track:chords',
+        trackId: asTrackId('track:chords'),
         startTick: 0,
         durationTicks: 1_920,
         notes: [
@@ -860,7 +864,7 @@ describe('MidiEditorPanel', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:instrument',
+      id: asTrackId('track:instrument'),
       name: 'Instrument',
       kind: 'instrument',
       gainDb: 0,
@@ -869,9 +873,9 @@ describe('MidiEditorPanel', () => {
     });
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'clip:midi-group',
+      id: asClipId('clip:midi-group'),
       name: 'MIDI Group',
-      trackId: 'track:instrument',
+      trackId: asTrackId('track:instrument'),
       startTick: 0,
       durationTicks: 1_920,
       notes: [
@@ -953,7 +957,7 @@ describe('MidiEditorPanel', () => {
     expect(api.calls).toContain('updateMidiNotes');
     expect(Number.parseFloat(first.style.left)).toBeCloseTo(43.2);
     expect(Number.parseFloat(second.style.left)).toBeCloseTo(129.6);
-    expect(container.querySelector('[class*="toast_"]')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     releaseUpdate();
     await waitFor(() => expect(Number.parseFloat(first.style.left)).toBeCloseTo(21.6));
@@ -964,13 +968,13 @@ describe('MidiEditorPanel', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:velocity',
+      id: asTrackId('track:velocity'),
       name: 'Velocity Track',
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
       instrument: {
-        id: 'device:velocity',
+        id: asDeviceId('device:velocity'),
         name: 'Fake Synth',
         bypassed: false,
         midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },
@@ -985,9 +989,9 @@ describe('MidiEditorPanel', () => {
     });
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'clip:velocity',
+      id: asClipId('clip:velocity'),
       name: 'Velocity Clip',
-      trackId: 'track:velocity',
+      trackId: asTrackId('track:velocity'),
       startTick: 960,
       durationTicks: 1_920,
       notes: [
@@ -1118,7 +1122,7 @@ describe('MidiEditorPanel', () => {
     };
     const session = defaultSession();
     session.arrangement.tracks.push({
-      id: 'track:1',
+      id: asTrackId('track:1'),
       name: 'Keys',
       kind: 'instrument',
       gainDb: 0,
@@ -1163,17 +1167,17 @@ describe('MidiEditorPanel', () => {
         },
       ],
     });
-    const store = createTestSessionStore(api, { session });
-    store.getState().workspace.openMidiEditor('clip:1');
-    await store.getState().history.refreshList();
+    const testSession = createTestSession(api, { session });
+    testSession.actions.workspace.openMidiEditor(asClipId('clip:1'));
+    await loadHistory(testSession);
     act(() => {
-      store.getState().workspace.toggleLowerView('history');
-      store.getState().history.selectGroup(0);
-      store.getState().workspace.openMidiEditor('clip:1');
+      testSession.actions.workspace.toggleLowerView('history');
+      testSession.actions.history.selectGroup(0);
+      testSession.actions.workspace.openMidiEditor(asClipId('clip:1'));
     });
 
     // Act
-    renderWithSession(<MidiEditorPanel />, { api, store });
+    renderWithSession(<MidiEditorPanel />, { api, session: testSession });
 
     // Assert
     await waitFor(() =>

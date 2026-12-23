@@ -1,10 +1,12 @@
+import { selectBoot } from '@/session/mirror/selectors';
+import { asClipId, asTrackId } from '@/model/ids';
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { MidiClip } from '@/model/generated';
 import { defaultSession } from '@/native/preview/fixtures';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
-import { TestSessionProvider, createTestSessionStore } from '@/test/support/session-provider';
+import { TestSessionProvider, createTestSession } from '@/test/support/session-provider';
 import { useNoteEditing } from '@/features/midi-editor/hooks/useNoteEditing';
 afterEach(cleanup);
 it.each(['clip', 'host', 'session'] as const)(
@@ -12,10 +14,10 @@ it.each(['clip', 'host', 'session'] as const)(
   async (scope) => {
     const api = createFakeNativeApi();
     const session = defaultSession();
-    const store = createTestSessionStore(api);
+    const testSession = createTestSession(api);
     const clip: MidiClip = {
-      id: 'a',
-      trackId: 't',
+      id: asClipId('a'),
+      trackId: asTrackId('t'),
       name: 'a',
       startTick: 0,
       durationTicks: 960,
@@ -45,7 +47,7 @@ it.each(['clip', 'host', 'session'] as const)(
       {
         initialProps: { edited: clip },
         wrapper: ({ children }) => (
-          <TestSessionProvider api={api} store={store}>
+          <TestSessionProvider api={api} session={testSession}>
             {children}
           </TestSessionProvider>
         ),
@@ -61,34 +63,31 @@ it.each(['clip', 'host', 'session'] as const)(
     });
 
     if (scope === 'clip') {
-      rerender({ edited: { ...clip, id: 'b' } });
+      rerender({ edited: { ...clip, id: asClipId('b') } });
       rerender({ edited: clip });
     } else if (scope === 'host') {
       act(() => {
-        store.setState((state) => ({
-          host: {
-            ...state.host,
-            connection: {
-              ...state.host.connection,
-              generation: state.host.connection.generation + 1,
-            },
-          },
-        }));
+        const { mirror } = testSession.store.getState();
+        testSession.store.dispatchHostEvent({
+          type: 'hostConnectionChanged',
+          state: { ...mirror.hostConnection, generation: mirror.hostConnection.generation + 1 },
+          bootstrap: selectBoot(mirror),
+          error: null,
+        });
       });
     } else {
       act(() => {
-        store.setState((state) => ({
-          project: {
-            ...state.project,
-            boot: {
-              ...state.project.boot!,
-              canonical: {
-                ...state.project.boot!.canonical,
-                session: { ...state.project.boot!.canonical.session, sessionId: 'another-session' },
-              },
+        const boot = selectBoot(testSession.store.getState().mirror)!;
+        testSession.store.dispatchHostEvent({
+          type: 'bootstrapped',
+          boot: {
+            ...boot,
+            canonical: {
+              ...boot.canonical,
+              session: { ...boot.canonical.session, sessionId: 'another-session' },
             },
           },
-        }));
+        });
       });
     }
     act(() => result.current.setSelectedNoteIds(['current-selection']));

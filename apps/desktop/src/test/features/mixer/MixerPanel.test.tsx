@@ -1,9 +1,10 @@
+import { asTrackId, asDeviceId, asSendId } from '@/model/ids';
 // @vitest-environment jsdom
 import type { MixBus } from '@/model/generated';
 import { DEFAULT_BUS_WORK } from '@/model/work';
 import { defaultSession, defaultWork } from '@/native/preview/fixtures';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, TestSessionProvider } from '@/test/support/session-provider';
+import { createTestSession, TestSessionProvider } from '@/test/support/session-provider';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -15,7 +16,7 @@ afterEach(cleanup);
 it('edits Group and Send routes, commits their controls, and opens Bus and Master Devices', async () => {
   const session = defaultSession();
   session.arrangement.tracks.push({
-    id: 'track:1',
+    id: asTrackId('track:1'),
     name: 'Keys',
     kind: 'instrument',
     gainDb: 0,
@@ -23,7 +24,7 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
     externalAudioSourceTrackIds: [],
     panLaw: 'equalPower',
     instrument: {
-      id: 'inst:1',
+      id: asDeviceId('inst:1'),
       name: 'MODO BASS 2',
       bypassed: false,
       midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },
@@ -36,7 +37,7 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
     },
     effects: [
       {
-        id: 'fx:1',
+        id: asDeviceId('fx:1'),
         name: 'Pro-Q 3',
         bypassed: false,
         source: {
@@ -65,12 +66,12 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
     return receipt();
   });
   api.setTrackOutput = vi.fn(async (_, busId) => {
-    session.arrangement.tracks[0].outputBusId = busId ?? undefined;
+    session.arrangement.tracks[0]!.outputBusId = busId ?? undefined;
     return receipt();
   });
   api.addSend = vi.fn(async (trackId, returnBusId, levelDb, position) => {
     session.arrangement.mixer.sends.push({
-      id: 'send:1',
+      id: asSendId('send:1'),
       trackId,
       returnBusId,
       levelDb,
@@ -108,11 +109,11 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
   });
   api.previewChannelMix = vi.fn().mockResolvedValue(undefined);
   api.previewSendLevel = vi.fn().mockResolvedValue(undefined);
-  // The store owns its snapshot; the stubs mutate the test's copy so accepted canonicals differ.
-  const store = createTestSessionStore(api, { session: structuredClone(session) });
+  // The testSession owns its snapshot; the stubs mutate the test's copy so accepted canonicals differ.
+  const testSession = createTestSession(api, { session: structuredClone(session) });
   render(
-    <TestSessionProvider api={api} store={store}>
-      <MixerPanel />
+    <TestSessionProvider api={api} session={testSession}>
+      <MixerPanel onOpenMixdown={() => undefined} />
       <ToastStack />
     </TestSessionProvider>,
   );
@@ -123,7 +124,7 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
   expect(api.openPluginEditor).toHaveBeenCalledWith({ kind: 'track', id: 'track:1' }, 'inst:1');
   fireEvent.click(screen.getByRole('button', { name: 'Pro-Q 3' }));
   expect(api.openPluginEditor).toHaveBeenCalledWith({ kind: 'track', id: 'track:1' }, 'fx:1');
-  expect(store.getState().workspace.lower.view).toBe('closed');
+  expect(testSession.store.getState().view.workspace.lower.view).toBe('closed');
   const add = async (kind: MixBus['kind'], expectedName: string) => {
     fireEvent.click(screen.getByRole('button', { name: kind === 'group' ? 'Group' : 'Return' }));
     await screen.findByRole('article', { name: `${expectedName} mixer channel` });
@@ -138,7 +139,9 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
   const send = await screen.findByRole('group', { name: 'Return 1 send' });
   const slider = within(send).getByLabelText('Return 1 send level');
   fireEvent.click(within(send).getByRole('button', { name: 'Automation' }));
-  expect(store.getState().workspace.automation.trackTargets['track:1']).toEqual({
+  expect(
+    testSession.store.getState().view.workspace.automation.trackTargets[asTrackId('track:1')],
+  ).toEqual({
     kind: 'sendLevel',
     sendId: 'send:1',
   });
@@ -146,7 +149,7 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
   fireEvent.change(slider, { target: { value: '-12' } });
   fireEvent.pointerUp(slider);
   fireEvent.blur(slider);
-  await waitFor(() => expect(session.arrangement.mixer.sends[0].levelDb).toBe(-12));
+  await waitFor(() => expect(session.arrangement.mixer.sends[0]!.levelDb).toBe(-12));
   expect(api.updateSend).toHaveBeenCalledTimes(1);
   expect(api.previewSendLevel).toHaveBeenCalledWith('send:1', -12);
   fireEvent.pointerDown(slider);
@@ -158,16 +161,16 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
   const notification = errorText.closest('[role="alert"]');
   expect(notification).toContainElement(errorText);
   expect(routingDialog).not.toContainElement(errorText);
-  expect(session.arrangement.mixer.sends[0].levelDb).toBe(-12);
+  expect(session.arrangement.mixer.sends[0]!.levelDb).toBe(-12);
   const enabled = within(send).getByRole('switch', { name: 'Enabled' });
   fireEvent.click(enabled);
-  await waitFor(() => expect(session.arrangement.mixer.sends[0].enabled).toBe(false));
+  await waitFor(() => expect(session.arrangement.mixer.sends[0]!.enabled).toBe(false));
   expect(api.updateSend).toHaveBeenCalledWith('send:1', { enabled: false });
   expect(slider).toBeDisabled();
   fireEvent.click(enabled);
-  await waitFor(() => expect(session.arrangement.mixer.sends[0].enabled).toBe(true));
+  await waitFor(() => expect(session.arrangement.mixer.sends[0]!.enabled).toBe(true));
   expect(api.updateSend).toHaveBeenCalledWith('send:1', { enabled: true });
-  expect(session.arrangement.mixer.sends[0].levelDb).toBe(-12);
+  expect(session.arrangement.mixer.sends[0]!.levelDb).toBe(-12);
   fireEvent.click(within(send).getByRole('button', { name: 'Pre' }));
   await waitFor(() =>
     expect(within(send).getByRole('button', { name: 'Pre' })).toHaveAttribute(
@@ -179,7 +182,7 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
   expect(await screen.findByRole('button', { name: 'Group 1 · 1' })).toBeInTheDocument();
   const group = screen.getByRole('article', { name: 'Group 1 mixer channel' });
   fireEvent.click(within(group).getByRole('button', { name: 'Automation' }));
-  expect(store.getState().workspace.automation.mixerTarget).toEqual({
+  expect(testSession.store.getState().view.workspace.automation.mixerTarget).toEqual({
     kind: 'busMix',
     busId: 'bus:group',
     parameter: 'gain',
@@ -189,7 +192,7 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
   fireEvent.change(gain, { target: { value: '-9' } });
   fireEvent.pointerUp(gain);
   fireEvent.blur(gain);
-  await waitFor(() => expect(session.arrangement.mixer.buses[0].gainDb).toBe(-9));
+  await waitFor(() => expect(session.arrangement.mixer.buses[0]!.gainDb).toBe(-9));
   fireEvent.click(within(group).getByRole('button', { name: 'Group 1 mute' }));
   await waitFor(() =>
     expect(within(group).getByRole('button', { name: 'Group 1 mute' })).toHaveAttribute(
@@ -198,20 +201,25 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
     ),
   );
   fireEvent.click(within(group).getByRole('button', { name: 'Add FX' }));
-  expect(store.getState().workspace.selection).toEqual({ kind: 'bus', busId: 'bus:group' });
-  expect(store.getState().workspace.lower.view).toBe('devices');
+  expect(testSession.store.getState().view.workspace.selection).toEqual({
+    kind: 'bus',
+    busId: 'bus:group',
+  });
+  expect(testSession.store.getState().view.workspace.lower.view).toBe('devices');
   fireEvent.click(
     within(screen.getByRole('complementary', { name: 'Master mixer channel' })).getByRole(
       'button',
       { name: 'Add FX' },
     ),
   );
-  expect(store.getState().workspace.selection).toEqual({ kind: 'master' });
+  expect(testSession.store.getState().view.workspace.selection).toEqual({ kind: 'master' });
   fireEvent.click(
     within(screen.getByRole('complementary', { name: 'Master mixer channel' })).getByRole(
       'button',
       { name: 'Automation' },
     ),
   );
-  expect(store.getState().workspace.automation.mixerTarget).toEqual({ kind: 'masterGain' });
+  expect(testSession.store.getState().view.workspace.automation.mixerTarget).toEqual({
+    kind: 'masterGain',
+  });
 });

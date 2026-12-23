@@ -4,7 +4,7 @@ import type {
   ProjectTimebase,
 } from '@/model/generated';
 import type { MarkerUpdateParams } from '@/model/generated';
-import { dispatchControl } from '@/native/invoke';
+import type { HostBridge } from '@/native/invoke';
 
 export interface TimelineApi {
   addMarker(position: MusicalPosition, name: string): Promise<ArrangementMutationResult>;
@@ -26,57 +26,65 @@ export interface TimelineApi {
   ): Promise<ArrangementMutationResult>;
 }
 
-async function addMarker(
-  position: MusicalPosition,
-  name: string,
-): Promise<ArrangementMutationResult> {
-  return dispatchControl({ command: 'music.marker.add', params: { name, position } });
-}
+export function createTimelineApi(bridge: HostBridge): TimelineApi {
+  async function addMarker(
+    position: MusicalPosition,
+    name: string,
+  ): Promise<ArrangementMutationResult> {
+    return bridge.dispatchControl({ command: 'music.marker.add', params: { name, position } });
+  }
 
-async function updateMarker(
-  markerId: string,
-  patch: Omit<MarkerUpdateParams, 'markerId'>,
-): Promise<ArrangementMutationResult> {
-  return dispatchControl({ command: 'music.marker.update', params: { markerId, ...patch } });
-}
+  async function updateMarker(
+    markerId: string,
+    patch: Omit<MarkerUpdateParams, 'markerId'>,
+  ): Promise<ArrangementMutationResult> {
+    return bridge.dispatchControl({
+      command: 'music.marker.update',
+      params: { markerId, ...patch },
+    });
+  }
 
-async function removeMarker(markerId: string): Promise<ArrangementMutationResult> {
-  return dispatchControl({ command: 'music.marker.remove', params: { markerId } });
-}
+  async function removeMarker(markerId: string): Promise<ArrangementMutationResult> {
+    return bridge.dispatchControl({ command: 'music.marker.remove', params: { markerId } });
+  }
 
-async function updateArrangementTimebase(
-  timebase: ProjectTimebase,
-): Promise<ArrangementMutationResult> {
-  return dispatchControl({
-    command: 'music.timebase.set-map',
-    params: {
-      tempoChanges: timebase.tempoChanges,
-      timeSignatureChanges: timebase.timeSignatureChanges,
-    },
-  });
-}
+  async function updateArrangementTimebase(
+    timebase: ProjectTimebase,
+  ): Promise<ArrangementMutationResult> {
+    return bridge.dispatchControl({
+      command: 'music.timebase.set-map',
+      params: {
+        tempoChanges: timebase.tempoChanges,
+        timeSignatureChanges: timebase.timeSignatureChanges,
+      },
+    });
+  }
 
-async function updateTimelineLoopRange(
-  enabled: boolean,
-  start: MusicalPosition,
-  end: MusicalPosition,
-): Promise<ArrangementMutationResult> {
-  return dispatchControl({ command: 'transport.loop.set', params: { enabled, start, end } });
-}
+  async function updateTimelineLoopRange(
+    enabled: boolean,
+    start: MusicalPosition,
+    end: MusicalPosition,
+  ): Promise<ArrangementMutationResult> {
+    return bridge.dispatchControl({
+      command: 'transport.loop.set',
+      params: { enabled, start, end },
+    });
+  }
 
-async function updateTimelinePunchRange(
-  enabled: boolean,
-  start: MusicalPosition,
-  end: MusicalPosition,
-): Promise<ArrangementMutationResult> {
-  return dispatchControl({ command: 'record.punch.set', params: { enabled, start, end } });
-}
+  async function updateTimelinePunchRange(
+    enabled: boolean,
+    start: MusicalPosition,
+    end: MusicalPosition,
+  ): Promise<ArrangementMutationResult> {
+    return bridge.dispatchControl({ command: 'record.punch.set', params: { enabled, start, end } });
+  }
 
-export const timelineApi: TimelineApi = {
-  addMarker,
-  updateMarker,
-  removeMarker,
-  updateArrangementTimebase,
-  updateTimelineLoopRange,
-  updateTimelinePunchRange,
-};
+  return {
+    addMarker,
+    updateMarker,
+    removeMarker,
+    updateArrangementTimebase,
+    updateTimelineLoopRange,
+    updateTimelinePunchRange,
+  };
+}

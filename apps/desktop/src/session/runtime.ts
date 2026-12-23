@@ -1,72 +1,85 @@
-import { audioStatusEqual } from '@/model/audio-status';
+import { useEffect } from 'react';
+import { shallow } from 'zustand/vanilla/shallow';
 import type { AudioStatus } from '@/model/generated';
-import type { NativeApi } from '@/native/native-api';
 import { logNativeError } from '@/native/invoke';
 import { errorText } from '@/shared/errors';
 import { notify } from '@/shared/notify';
 import {
-  markAudioMetersUnavailable,
-  publishAudioMeterSummary,
-  publishAudioMeters,
-  resetAudioMeters,
-} from './audio-meters';
-import type { SessionStore } from './store';
-import { shallow } from 'zustand/vanilla/shallow';
-import { selectHostReady, selectStartupRestoreReady } from './selectors';
+  selectActiveProjectId,
+  selectCanonical,
+  selectHostReady,
+  selectStartupRestoreReady,
+} from './mirror/selectors';
+import type { HostScope } from './mirror/types';
+import { recordingsQuery, audioDeviceProbeQuery } from './query/keys';
+import { useSessionContext, type Session } from './session-context';
 
-export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => void {
+/** Changes of these reach the UI at once; the rest of the audio status is debounced. */
+function audioNeedsImmediateUpdate(previous: AudioStatus, next: AudioStatus): boolean {
+  return (
+    previous.state !== next.state ||
+    previous.feedbackSuspected !== next.feedbackSuspected ||
+    previous.muteReasons !== next.muteReasons ||
+    previous.invalidSamples !== next.invalidSamples ||
+    previous.recording.active !== next.recording.active ||
+    previous.recording.processing !== next.recording.processing ||
+    previous.previewing !== next.previewing ||
+    previous.instrumentPreviewing !== next.instrumentPreviewing
+  );
+}
+
+export function bindSessionRuntime({ api, store, meters, queries, actions }: Session): () => void {
   let disposed = false;
   let hostUnlisten: (() => void) | null = null;
   let startupUnlisten: (() => void) | null = null;
   let projectionRequest = 0;
   let projectionEvent = 0;
   let transportRequest = 0;
-  let transportEvent = 0;
-  let audioEvent = 0;
-  let scopeGeneration = 0;
   let frame = 0;
+  let initialLoadTimer: ReturnType<typeof setTimeout> | null = null;
+  let initiallyLoaded: HostScope | null = null;
+  let rigLoaded: HostScope | null = null;
+  let audioTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingAudio: AudioStatus | null = null;
+  const mirror = () => store.getState().mirror;
+
+  const applyAudioStatus = (status: AudioStatus) => {
+    if (status.feedbackSuspected && !mirror().audioStatus.feedbackSuspected)
+      notify.error('Feedback detected', {
+        message: 'Output was muted to protect your hearing and speakers.',
+      });
+    store.dispatchHostEvent({ type: 'audioStatusChanged', status });
+  };
+  const clearPendingAudio = () => {
+    if (audioTimer !== null) clearTimeout(audioTimer);
+    audioTimer = null;
+    pendingAudio = null;
+  };
+  const flushAudio = () => {
+    const next = pendingAudio;
+    clearPendingAudio();
+    if (next) applyAudioStatus(next);
+  };
+  const cancelInitialLoad = () => {
+    if (initialLoadTimer !== null) clearTimeout(initialLoadTimer);
+    initialLoadTimer = null;
+  };
   const loadTransportPosition = () => {
-    const transport = store.getState().transport;
     const request = ++transportRequest;
-    const seenEvent = transportEvent;
+    const version = actions.transport.positionVersion();
     void api
       .getAudioStatus()
       .then((status) => {
         if (
           !disposed &&
           request === transportRequest &&
-          seenEvent === transportEvent &&
-          store.getState().transport === transport &&
+          version === actions.transport.positionVersion() &&
           status.timelineTick != null
         )
-          store.getState().transport.seekLocally(status.timelineTick);
+          actions.transport.seekLocally(status.timelineTick);
       })
-      .catch(() => undefined);
+      .catch(logNativeError('getAudioStatus'));
   };
-  const clockRunning = () => {
-    const state = store.getState();
-    return (
-      !disposed &&
-      selectHostReady(state) &&
-      !!state.project.boot &&
-      state.transport.status?.state === 'playing'
-    );
-  };
-  const animate = (now: number) => {
-    frame = 0;
-    if (!clockRunning()) return;
-    store
-      .getState()
-      .transport.advance(
-        now,
-        store.getState().project.boot!.canonical.session.arrangement.timebase,
-      );
-    if (clockRunning() && frame === 0) frame = requestAnimationFrame(animate);
-  };
-  let initialLoadTimer: ReturnType<typeof setTimeout> | null = null;
-  let audioTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingAudio: AudioStatus | null = null;
-  let audioBeforePending: AudioStatus | null = null;
   const loadProjection = () => {
     const request = ++projectionRequest;
     const seenEvent = projectionEvent;
@@ -74,173 +87,99 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
       .getRuntimeProjectionStatus()
       .then((status) => {
         if (!disposed && request === projectionRequest && seenEvent === projectionEvent)
-          store.getState().runtime.acceptProjection(status);
+          store.dispatchHostEvent({ type: 'runtimeProjectionChanged', status });
       })
-      .catch(() => undefined);
+      .catch(logNativeError('getRuntimeProjectionStatus'));
   };
-  const clearPendingAudio = () => {
-    if (audioTimer !== null) clearTimeout(audioTimer);
-    audioTimer = null;
-    pendingAudio = null;
-    audioBeforePending = null;
-  };
+  /** Loads what a connected Host is asked once, after its first Project is shown. */
   const scheduleInitialLoad = () => {
-    const current = store.getState();
-    if (
-      current.project.boot &&
-      current.host.connection.mode !== 'disconnected' &&
-      !current.host.reconnecting &&
-      initialLoadTimer === null &&
-      current.runtime.canBeginInitialLoad()
-    ) {
-      initialLoadTimer = setTimeout(() => {
-        initialLoadTimer = null;
-        const state = store.getState();
-        if (
-          !state.project.boot ||
-          state.host.connection.mode === 'disconnected' ||
-          state.host.reconnecting ||
-          !state.runtime.beginInitialLoad()
-        )
-          return;
-        const scopeAtStart = scopeGeneration;
-        const seenEvent = audioEvent;
-        const before = store.getState().audio.status;
-        void store.getState().recording.reload().catch(logNativeError('listRecordings'));
-        void store
-          .getState()
-          .audio.refreshDevices(false)
-          .catch(logNativeError('probeAudioDevices'));
-        void store.getState().audio.enableMidi().catch(logNativeError('enableMidi'));
-        void api
-          .getAudioStatus()
-          .then((audio) => {
-            if (
-              !disposed &&
-              scopeGeneration === scopeAtStart &&
-              audioEvent === seenEvent &&
-              store.getState().audio.status === before
-            )
-              store.getState().audio.setStatus(audio);
-          })
-          .catch(logNativeError('getAudioStatus'));
-      }, 150);
-    }
+    const { hostScope, projectScope } = mirror();
+    if (initiallyLoaded === hostScope || mirror().bootstrap.kind !== 'ready') return;
+    const { generation } = projectScope;
+    initialLoadTimer = setTimeout(() => {
+      initialLoadTimer = null;
+      if (mirror().projectScope.generation !== generation || !selectHostReady(mirror())) return;
+      initiallyLoaded = hostScope;
+      queries.ensure(mirror(), recordingsQuery(api));
+      queries.ensure(mirror(), audioDeviceProbeQuery(api));
+      void actions.audio.enableMidi().catch(logNativeError('enableMidi'));
+      const before = mirror().audioStatus;
+      void api
+        .getAudioStatus()
+        .then((status) => {
+          if (
+            !disposed &&
+            !pendingAudio &&
+            mirror().hostScope === hostScope &&
+            mirror().audioStatus === before
+          )
+            applyAudioStatus(status);
+        })
+        .catch(logNativeError('getAudioStatus'));
+    }, 150);
   };
-  let scopeInitialized = false;
-  let missingScopeInitialized = false;
-  let historyScopeInitialized = false;
+
+  const clockRunning = () =>
+    !disposed && selectHostReady(mirror()) && mirror().transportStatus?.state === 'playing';
+  const animate = (now: number) => {
+    frame = 0;
+    const current = mirror();
+    if (!clockRunning() || current.bootstrap.kind !== 'ready') return;
+    actions.transport.advance(now, current.bootstrap.boot.canonical.session.arrangement.timebase);
+    if (clockRunning() && frame === 0) frame = requestAnimationFrame(animate);
+  };
+
+  let observedScope = false;
   const subscriptions = [
     store.subscribe(
-      (state) => [state.host.connection.generation, selectHostReady(state)] as const,
-      () => {
-        const state = store.getState();
-        projectionRequest += 1;
-        transportRequest += 1;
-        clearPendingAudio();
-        if (initialLoadTimer !== null) clearTimeout(initialLoadTimer);
-        initialLoadTimer = null;
-        if (selectHostReady(state)) {
-          if (!state.project.boot && !state.host.bootstrapSupplied) void state.project.bootstrap();
-          void state.rig.load();
-        }
-      },
-      { equalityFn: shallow, fireImmediately: true },
-    ),
-    store.subscribe(
-      (state) =>
+      ({ mirror: state }) =>
         [
-          state.host.connection.generation,
-          state.project.boot?.projectState.activeProjectId,
-          state.project.boot?.canonical.session.sessionId,
+          state.hostScope.hostGeneration,
+          state.projectScope.projectId,
+          state.projectScope.sessionId,
           selectHostReady(state),
         ] as const,
-      (scope, previous) => {
-        scopeGeneration += 1;
+      ([hostGeneration, projectId, sessionId, ready], previous) => {
         const changed =
-          !scopeInitialized || scope.slice(0, 3).some((value, index) => value !== previous[index]);
-        scopeInitialized = true;
+          !observedScope ||
+          hostGeneration !== previous[0] ||
+          projectId !== previous[1] ||
+          sessionId !== previous[2];
+        observedScope = true;
+        cancelInitialLoad();
+        projectionRequest += 1;
+        transportRequest += 1;
         if (changed) {
-          transportRequest += 1;
-          projectionRequest += 1;
-          clearPendingAudio();
-          store.getState().transport.reset();
-          resetAudioMeters();
+          meters.reset();
+          actions.transport.reset();
         }
-        if (!scope[3]) markAudioMetersUnavailable();
-        if (scope[3] && scope[1] !== undefined) {
+        if (!ready) {
+          meters.markUnavailable();
+          clearPendingAudio();
+          rigLoaded = null;
+          initiallyLoaded = null;
+          return;
+        }
+        if (projectId !== null) {
           loadTransportPosition();
           loadProjection();
         }
-      },
-      { equalityFn: shallow, fireImmediately: true },
-    ),
-    store.subscribe(
-      (state) =>
-        [
-          state.host.connection.generation,
-          state.project.boot?.projectState.activeProjectId,
-          state.project.boot?.canonical.session.sessionId,
-          state.readModel?.dependencyKey,
-          selectHostReady(state),
-        ] as const,
-      (scope, previous) => {
-        const changed =
-          !missingScopeInitialized ||
-          scope.slice(0, 3).some((value, index) => value !== previous[index]);
-        missingScopeInitialized = true;
-        if (changed) store.getState().missing.reset();
-        const state = store.getState();
-        if (selectHostReady(state) && state.readModel)
-          void state.missing.reload().catch(logNativeError('getMissingDependencies'));
-      },
-      { equalityFn: shallow, fireImmediately: true },
-    ),
-    store.subscribe(
-      (state) =>
-        [
-          state.host.connection.generation,
-          state.project.boot?.projectState.activeProjectId,
-          state.project.boot?.canonical.session.sessionId,
-          state.project.boot?.canonical.history.head.number,
-          selectHostReady(state),
-        ] as const,
-      (scope, previous) => {
-        const sessionChanged =
-          !historyScopeInitialized ||
-          scope.slice(0, 3).some((value, index) => value !== previous[index]);
-        historyScopeInitialized = true;
-        if (sessionChanged) store.getState().history.reset();
-        const state = store.getState();
-        if (selectHostReady(state) && state.project.boot) {
-          const historyOpen =
-            state.workspace.lower.view === 'history' && !state.workspace.lower.collapsed;
-          void state.history.refreshList({ loadDiff: historyOpen });
+        const { hostScope, bootstrap } = mirror();
+        if (bootstrap.kind === 'idle') void actions.project.bootstrap();
+        if (rigLoaded !== hostScope) {
+          rigLoaded = hostScope;
+          void actions.rig.load();
         }
+        scheduleInitialLoad();
       },
       { equalityFn: shallow, fireImmediately: true },
     ),
     store.subscribe(
-      (state) =>
-        selectHostReady(state) && !!state.project.boot && state.runtime.canBeginInitialLoad(),
-      (ready) => {
-        if (ready) scheduleInitialLoad();
-        else {
-          if (initialLoadTimer !== null) clearTimeout(initialLoadTimer);
-          initialLoadTimer = null;
-        }
-      },
-      { fireImmediately: true },
-    ),
-    store.subscribe(selectStartupRestoreReady, () => store.getState().runtime.tryStartupRestore(), {
-      fireImmediately: true,
-    }),
-    store.subscribe(
-      (state) =>
+      ({ mirror: state }) =>
         [
           selectHostReady(state),
-          state.transport.status?.state === 'playing',
-          state.project.boot?.canonical.session.arrangement.timebase,
+          state.transportStatus?.state === 'playing',
+          selectCanonical(state)?.session.arrangement.timebase,
         ] as const,
       () => {
         if (clockRunning()) {
@@ -252,86 +191,82 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
       },
       { equalityFn: shallow, fireImmediately: true },
     ),
+    store.subscribe(
+      ({ mirror: state }) => selectStartupRestoreReady(state),
+      (ready) => {
+        if (ready) void actions.runtime.tryStartupRestore();
+      },
+      { fireImmediately: true },
+    ),
   ];
   const stops = [
     api.onRuntimeRestarted(() => notify.info('Audio engine restarted')),
     api.onRecordingFinalized((event) => {
-      void store.getState().recording.reload().catch(logNativeError('listRecordings'));
+      queries.invalidate(mirror(), recordingsQuery(api));
       if (!event.succeeded && event.message)
         notify.error('Recording could not be finalized', {
           message: 'The recorded files were kept in the Inbox.',
           cause: event.message,
         });
     }),
-    api.onTransportStatus((status) => {
-      transportEvent += 1;
-      store.getState().transport.acceptStatus(status);
-    }),
-    api.onCanonicalStateChanged((value) => store.getState().project.acceptCanonical(value)),
-    api.onAuditionStatusChanged((status) => store.getState().history.acceptAudition(status)),
-    api.onProjectStateChanged((value) => store.getState().project.replaceList(value)),
-    api.onProjectActivated((value) => {
-      store.getState().project.acceptActivation(value);
-    }),
-    api.onScoreSyncStatusChanged((value) => store.getState().project.acceptScoreSync(value)),
-    api.onRigStateChanged((value) => store.getState().rig.accept(value)),
-    api.onRuntimeProjectionStatus((value) => {
+    api.onTransportStatus(actions.transport.acceptStatus),
+    api.onCanonicalStateChanged((canonical) =>
+      store.dispatchHostEvent({ type: 'canonicalChanged', canonical }),
+    ),
+    api.onAuditionStatusChanged((status) =>
+      store.dispatchHostEvent({ type: 'auditionChanged', status }),
+    ),
+    api.onProjectStateChanged((projectState) =>
+      store.dispatchHostEvent({ type: 'projectListChanged', projectState }),
+    ),
+    api.onProjectActivated((activation) =>
+      store.dispatchHostEvent({ type: 'projectActivated', activation }),
+    ),
+    api.onScoreSyncStatusChanged((status) =>
+      store.dispatchHostEvent({ type: 'scoreSyncChanged', status }),
+    ),
+    api.onRigStateChanged((state) => store.dispatchHostEvent({ type: 'rigStateChanged', state })),
+    api.onJobStatusChanged((status) =>
+      store.dispatchHostEvent({ type: 'jobStatusChanged', status }),
+    ),
+    api.onRuntimeProjectionStatus((status) => {
       projectionEvent += 1;
-      store.getState().runtime.acceptProjection(value);
+      store.dispatchHostEvent({ type: 'runtimeProjectionChanged', status });
     }),
     api.onAudioStatus((status) => {
-      audioEvent += 1;
       if (status.state === 'faulted' || status.state === 'offline' || status.state === 'starting')
-        markAudioMetersUnavailable();
-      publishAudioMeterSummary({
+        meters.markUnavailable();
+      meters.publishSummary({
         inputPeak: status.inputPeak,
         outputPeak: status.outputPeak,
         invalidSamples: status.invalidSamples,
         feedbackSuspected: status.feedbackSuspected,
       });
       pendingAudio = status;
-      audioBeforePending = store.getState().audio.status;
-      if (audioTimer !== null) return;
-      audioTimer = setTimeout(() => {
-        audioTimer = null;
-        const next = pendingAudio;
-        pendingAudio = null;
-        if (
-          disposed ||
-          next === null ||
-          store.getState().audio.status !== audioBeforePending ||
-          audioStatusEqual(store.getState().audio.status, next)
-        )
-          return;
-        store.getState().audio.setStatus(next);
-      }, 100);
+      if (audioNeedsImmediateUpdate(mirror().audioStatus, status)) flushAudio();
+      else audioTimer ??= setTimeout(flushAudio, 100);
     }),
-    api.onAudioMeters((meters) =>
-      publishAudioMeters(
-        meters,
-        store.getState().project.boot?.projectState.activeProjectId ?? null,
-      ),
-    ),
+    api.onAudioMeters((frame) => meters.publish(frame, selectActiveProjectId(mirror()))),
   ];
   void api
     .onHostConnectionChanged((event) => {
-      if (!disposed) store.getState().host.acceptEvent(event);
+      if (!disposed) actions.host.acceptEvent(event);
     })
     .then((stop) => {
       if (disposed) stop();
       else hostUnlisten = stop;
     })
     .catch((error: unknown) => {
-      if (!disposed) store.getState().host.setError(errorText(error));
+      if (!disposed) actions.host.reportError(errorText(error));
     })
     .finally(() => {
       // Reading the state only once changes are observed leaves no gap in
       // which the connection could settle unnoticed.
-      if (!disposed) void store.getState().host.refresh();
+      if (!disposed) void actions.host.refresh();
     });
   void api
-    .onRuntimeStartupFinished((event) => {
-      if (!disposed) store.getState().runtime.acceptStartup(event);
+    .onRuntimeStartupFinished(({ succeeded }) => {
+      if (!disposed) store.dispatchHostEvent({ type: 'runtimeStartupFinished', succeeded });
     })
     .then((stop) => {
       if (disposed) stop();
@@ -342,10 +277,16 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
     disposed = true;
     subscriptions.forEach((stop) => stop());
     cancelAnimationFrame(frame);
-    if (initialLoadTimer !== null) clearTimeout(initialLoadTimer);
-    if (audioTimer !== null) clearTimeout(audioTimer);
+    cancelInitialLoad();
+    clearPendingAudio();
     stops.forEach((stop) => stop());
     hostUnlisten?.();
     startupUnlisten?.();
   };
+}
+
+/** Binds the Native events and timers of the session for the app's lifetime. */
+export function useSessionRuntime() {
+  const session = useSessionContext();
+  useEffect(() => bindSessionRuntime(session), [session]);
 }

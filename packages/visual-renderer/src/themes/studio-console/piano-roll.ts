@@ -91,8 +91,7 @@ export class PianoRollView {
     let maxNoteDurationSec = 0;
     let maxSustainDurationSec = 0;
 
-    for (let trackIndex = 0; trackIndex < nonDrumTracks.length; trackIndex += 1) {
-      const track = nonDrumTracks[trackIndex];
+    for (const [trackIndex, track] of nonDrumTracks.entries()) {
       for (const note of track.notes) {
         notes.push({ note, trackIndex, category: track.category });
         const durationSec = note.endSec - note.startSec;
@@ -127,8 +126,9 @@ export class PianoRollView {
       }
     }
 
+    const [soloTrack] = nonDrumTracks;
     const isSoloEmphasis =
-      nonDrumTracks.length === 1 && nonDrumTracks[0].notes.some((note) => !note.top);
+      nonDrumTracks.length === 1 && !!soloTrack?.notes.some((note) => !note.top);
 
     this.cache = {
       snapshot,

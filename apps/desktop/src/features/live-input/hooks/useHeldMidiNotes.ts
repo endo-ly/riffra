@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { encodeNoteOff, encodeNoteOn } from '@/model/midi';
+import type { TrackId } from '@/model/generated';
 
 interface UseHeldMidiNotesOptions {
   enabled: boolean;
-  targetTrackId: string | null;
+  targetTrackId: TrackId | null;
   velocity: number;
   channel: number;
-  sendMidi: (trackId: string, bytes: number[]) => void | Promise<void>;
+  sendMidi: (trackId: TrackId, bytes: number[]) => void | Promise<void>;
   onReleaseAll: () => void;
 }
 
@@ -21,7 +22,7 @@ export function useHeldMidiNotes({
 }: UseHeldMidiNotesOptions) {
   const [activeNotes, setActiveNotes] = useState<ReadonlySet<number>>(() => new Set());
   const heldNoteCountsRef = useRef<Map<number, number>>(new Map());
-  const heldNoteTargetsRef = useRef<Map<number, string>>(new Map());
+  const heldNoteTargetsRef = useRef<Map<number, TrackId>>(new Map());
   const previousTargetTrackIdRef = useRef(targetTrackId);
   const paramsRef = useRef({ velocity, targetTrackId, channel, sendMidi, onReleaseAll });
   paramsRef.current = { velocity, targetTrackId, channel, sendMidi, onReleaseAll };

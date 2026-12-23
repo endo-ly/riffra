@@ -5,9 +5,15 @@ import {
   type VisualSnapshot,
 } from '@riffra/visual-renderer';
 import { secondsToTicks } from '@/model/timebase';
-import { selectShowcaseClean, selectStoppedPlayheadTick } from '@/session/selectors';
-import { useSession } from '@/session/session-context';
-import type { ShowcaseFrame } from '@/session/slices/workspace';
+import {
+  selectShowcaseClean,
+  selectStoppedPlayheadTick,
+  useActiveSession,
+  useMirror,
+  useSessionActions,
+  useView,
+  type ShowcaseFrame,
+} from '@/session';
 import { CleanDisplayExit } from './CleanDisplayExit';
 import { useVisualSnapshot } from './hooks/useVisualSnapshot';
 import styles from './ShowcaseWorkspace.module.css';
@@ -15,9 +21,9 @@ import styles from './ShowcaseWorkspace.module.css';
 /** Fills the work area with the visualizer for the active Project. */
 export function ShowcaseWorkspace() {
   const { snapshot, loading } = useVisualSnapshot();
-  const colorMode = useSession((state) => state.workspace.showcaseColorMode);
-  const setColorMode = useSession((state) => state.workspace.setShowcaseColorMode);
-  const clean = useSession(selectShowcaseClean);
+  const colorMode = useView((view) => view.workspace.showcaseColorMode);
+  const setColorMode = useSessionActions().workspace.setShowcaseColorMode;
+  const clean = useView(selectShowcaseClean);
 
   return (
     <section className={styles.showcase} aria-label="Showcase" data-showcase-workspace>
@@ -77,16 +83,13 @@ function ShowcaseStage({
   const viewportRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<Size | null>(null);
-  const showcaseFrame = useSession((state) => state.workspace.showcaseFrame);
-  const clean = useSession(selectShowcaseClean);
+  const showcaseFrame = useView((view) => view.workspace.showcaseFrame);
+  const clean = useView(selectShowcaseClean);
   const initialSnapshot = useRef(snapshot);
-  const playing = useSession((state) => state.transport.status?.state === 'playing');
-  const displayTick = useSession(selectStoppedPlayheadTick);
-  const currentSeconds = useSession((state) => state.transport.currentSeconds);
-  const seek = useSession((state) => state.transport.seek);
-  const timebase = useSession(
-    (state) => state.project.boot?.canonical.session.arrangement.timebase ?? null,
-  );
+  const playing = useMirror((mirror) => mirror.transportStatus?.state === 'playing');
+  const displayTick = useMirror(selectStoppedPlayheadTick);
+  const { currentSeconds, seek } = useSessionActions().transport;
+  const timebase = useActiveSession((active) => active.session.arrangement.timebase);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -98,9 +101,9 @@ function ShowcaseStage({
   useEffect(() => {
     const element = viewportRef.current;
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setViewport({ width: entry.contentRect.width, height: entry.contentRect.height }),
-    );
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setViewport({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -110,7 +113,6 @@ function ShowcaseStage({
   }, [theme, snapshot]);
 
   const draw = useCallback(() => {
-    if (!timebase) return;
     theme.render(snapshot, currentSeconds(timebase), {
       colorMode,
       layout: showcaseFrame,

@@ -51,7 +51,7 @@ export function formatScaleLabel(scale: string): string {
     scale
       .split('_')
       .filter(Boolean)
-      .map((word) => word[0].toUpperCase() + word.slice(1))
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
       .join(' ')
   );
 }

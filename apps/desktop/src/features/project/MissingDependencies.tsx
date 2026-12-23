@@ -1,19 +1,20 @@
 import { useState } from 'react';
-import { useSession } from '@/session/session-context';
+import { useSessionActions, useSessionQuery } from '@/session';
 import clsx from 'clsx';
-import type { MissingDependency } from '@/model/generated';
+import type { DeviceId, MissingDependency } from '@/model/generated';
+import { asDeviceId } from '@/model/ids';
 import { Dialog } from '@/shared/ui/Dialog';
 import { Icon } from '@/shared/ui/Icon';
 import surface from '@/shared/ui/Surface.module.css';
 import styles from './MissingDependencies.module.css';
 
 export function MissingDependenciesDialog({ onClose }: { onClose: () => void }) {
-  const missing = useSession((state) => state.missing);
-  const items = missing.items;
+  const missing = useSessionActions().missing;
+  const items = useSessionQuery('missingDependencies').data ?? [];
   const onRelink = (item: MissingDependency, newPath: string) => void missing.relink(item, newPath);
-  const onReplacePlugin = (deviceId: string, newPath: string) =>
+  const onReplacePlugin = (deviceId: DeviceId, newPath: string) =>
     void missing.replacePlugin(deviceId, newPath);
-  const onDisablePlugin = (deviceId: string) => void missing.disablePlugin(deviceId);
+  const onDisablePlugin = (deviceId: DeviceId) => void missing.disablePlugin(deviceId);
   const onIgnore = (item: MissingDependency) => missing.ignore(item);
 
   const [relinkTargets, setRelinkTargets] = useState<Record<string, string>>({});
@@ -55,14 +56,17 @@ export function MissingDependenciesDialog({ onClose }: { onClose: () => void }) 
                     disabled={!newPath.trim()}
                     onClick={() =>
                       item.kind === 'plugin'
-                        ? onReplacePlugin(item.id, newPath.trim())
+                        ? onReplacePlugin(asDeviceId(item.id), newPath.trim())
                         : onRelink(item, newPath.trim())
                     }
                   >
                     <Icon name="link" /> {item.kind === 'plugin' ? 'Replace' : 'Relink'}
                   </button>
                   {item.kind === 'plugin' && (
-                    <button className={surface.textButton} onClick={() => onDisablePlugin(item.id)}>
+                    <button
+                      className={surface.textButton}
+                      onClick={() => onDisablePlugin(asDeviceId(item.id))}
+                    >
                       Disable placeholder
                     </button>
                   )}

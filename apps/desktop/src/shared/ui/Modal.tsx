@@ -21,7 +21,7 @@ interface ModalProps {
   closeOnBackdrop?: boolean;
   onClose: () => void;
   /** Class of the surface; the surface owns its own size and layout. */
-  className: string;
+  className: string | undefined;
   style?: CSSProperties;
   children: ReactNode;
 }

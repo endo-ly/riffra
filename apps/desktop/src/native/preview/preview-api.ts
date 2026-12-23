@@ -25,6 +25,7 @@ type BrowserPreviewReads = Pick<
   | 'listInstruments'
   | 'listInstrumentCategories'
   | 'listInstrumentCollections'
+  | 'listPlugins'
   | 'listRecordings'
   | 'getVisualSnapshot'
   | 'searchLibrary'
@@ -46,7 +47,7 @@ const reads: BrowserPreviewReads = {
     nativeAvailable: false,
     dataRoot: 'Browser preview — native persistence is unavailable',
     vst3Root: 'C:\\Program Files\\Common Files\\VST3',
-    scoreSync: { state: 'unlinked' },
+    scoreSync: { state: 'unlinked', projectId: defaultProjectState().activeProjectId },
     hostConnection,
   }),
   listHistory: async () => {
@@ -70,6 +71,7 @@ const reads: BrowserPreviewReads = {
   listInstruments: async () => [],
   listInstrumentCategories: async () => [],
   listInstrumentCollections: async () => [],
+  listPlugins: async () => [],
   listRecordings: async () => [],
   getVisualSnapshot: async () => null,
   searchLibrary: async () => [],
@@ -87,6 +89,7 @@ const reads: BrowserPreviewReads = {
   onRecordingFinalized: noop,
   onScoreSyncStatusChanged: noop,
   onRigStateChanged: noop,
+  onJobStatusChanged: noop,
 };
 
 export function createBrowserPreviewApi(): NativeApi {

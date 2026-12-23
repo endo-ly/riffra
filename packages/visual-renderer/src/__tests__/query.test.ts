@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type {
+  TrackId,
   VisualChord,
   VisualNote,
   VisualSection,
@@ -54,7 +55,7 @@ function track(
   notes: VisualNote[] = [],
   sustain: VisualTrack['sustain'] = [],
 ): VisualTrack {
-  return { id, name, category, notes, sustain };
+  return { id: id as TrackId, name, category, notes, sustain };
 }
 
 describe('time queries', () => {
@@ -98,13 +99,13 @@ describe('derivePulseLanes', () => {
       tracks: [track('kit', 'Drums', 'drums', [note(0, 36)])],
       drumLanes: [
         {
-          trackId: 'kit',
+          trackId: 'kit' as TrackId,
           pitch: 36,
           label: 'kick',
           hits: [{ t: 0, bar: 1, step: 0, velocity: 120, accent: true }],
         },
         {
-          trackId: 'kit',
+          trackId: 'kit' as TrackId,
           pitch: 38,
           hits: [{ t: 0.5, bar: 1, step: 2, velocity: 96, accent: false }],
         },

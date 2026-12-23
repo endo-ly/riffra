@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { afterEach, describe, expect, it } from 'vitest';
 import { NoticeBar } from '@/app/status/NoticeBar';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';
+import { createTestSession, renderWithSession } from '@/test/support/session-provider';
 
 afterEach(cleanup);
 
@@ -12,15 +12,21 @@ describe('AuditionNotice', () => {
   it('reports the auditioned version and returns to the current one', async () => {
     // Arrange
     const api = createFakeNativeApi();
-    const store = createTestSessionStore(api);
-    renderWithSession(<NoticeBar />, { api, store });
+    const testSession = createTestSession(api);
+    renderWithSession(<NoticeBar />, { api, session: testSession });
+    api.onAuditionStatusChanged((status) =>
+      testSession.store.dispatchHostEvent({ type: 'auditionChanged', status }),
+    );
 
     // Act
     act(() =>
-      store.getState().history.acceptAudition({
-        state: 'live',
-        revision: 44,
-        range: { startTick: 0, endTick: 3840 },
+      testSession.store.dispatchHostEvent({
+        type: 'auditionChanged',
+        status: {
+          state: 'live',
+          revision: 44,
+          range: { startTick: 0, endTick: 3840 },
+        },
       }),
     );
 
@@ -37,6 +43,6 @@ describe('AuditionNotice', () => {
     await waitFor(() =>
       expect(screen.queryByRole('status', { name: 'Playing version #44' })).not.toBeInTheDocument(),
     );
-    expect(store.getState().history.audition.state).toBe('idle');
+    expect(testSession.store.getState().mirror.audition.state).toBe('idle');
   });
 });

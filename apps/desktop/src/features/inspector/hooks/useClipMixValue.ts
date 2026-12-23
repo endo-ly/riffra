@@ -1,6 +1,5 @@
 import type { AudioClip, ClientCanonicalState } from '@/model/generated';
-import { useSessionContext } from '@/session/session-context';
-import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
+import { usePreviewedValue, useSessionApi } from '@/session';
 
 /** Preview and commit lifecycle of an Audio Clip's gain or pan. */
 export function useClipMixValue(
@@ -9,7 +8,7 @@ export function useClipMixValue(
   parameter: 'gainDb' | 'pan',
   onError: (message: string) => void,
 ) {
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const read = (canonical: ClientCanonicalState) =>
     canonical.session.arrangement.audioClips.find((item) => item.id === clip.id)?.[parameter];
   return usePreviewedValue({

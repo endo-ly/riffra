@@ -2,19 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InstrumentLibraryItem } from '@/model/generated';
 import { logNativeError } from '@/native/invoke';
 import { notify } from '@/shared/notify';
-import { useSession, useSessionContext, useSessionStore } from '@/session/session-context';
+import { selectBoot, useMirror, useSessionApi } from '@/session';
 
 export function useInstrumentPreview() {
-  const { api } = useSessionContext();
-  const store = useSessionStore();
-  const hostGeneration = useSession((state) => state.host.connection.generation);
-  const safeMode = useSession((state) => state.project.boot?.safeMode ?? false);
+  const api = useSessionApi();
+  const hostGeneration = useMirror((mirror) => mirror.hostScope.hostGeneration);
+  const safeMode = useMirror((mirror) => selectBoot(mirror)?.safeMode ?? false);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [previewPendingId, setPreviewPendingId] = useState<string | null>(null);
   const nativePreviewing = useRef(false);
   const pending = useRef<string | null>(null);
   const request = useRef(0);
-  const instrumentPreviewing = useSession((state) => state.audio.status.instrumentPreviewing);
+  const instrumentPreviewing = useMirror((mirror) => mirror.audioStatus.instrumentPreviewing);
   useEffect(() => {
     request.current += 1;
     pending.current = null;
@@ -45,7 +44,6 @@ export function useInstrumentPreview() {
         if (request.current !== id) return;
         nativePreviewing.current = status.instrumentPreviewing;
         setPreviewingId(status.instrumentPreviewing ? item.id : null);
-        store.getState().audio.setStatus(status);
       } catch (cause) {
         if (request.current !== id) return;
         if (stopping) {
@@ -61,7 +59,7 @@ export function useInstrumentPreview() {
         }
       }
     },
-    [api, previewingId, safeMode, store],
+    [api, previewingId, safeMode],
   );
   return { previewingId, previewPendingId, preview };
 }

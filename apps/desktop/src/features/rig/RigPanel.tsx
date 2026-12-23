@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Rig } from '@/model/generated';
-import { useSession } from '@/session/session-context';
+import { useMirror, useSessionActions } from '@/session';
 import { ContextMenu } from '@/shared/ui/ContextMenu';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
@@ -19,14 +19,14 @@ interface RigPanelProps {
 
 /** The chosen rig's playback, name and actions above its signal path. */
 export function RigPanel({ selected, onSelect, onPickEffect, onDelete }: RigPanelProps) {
-  const rigStore = useSession((state) => state.rig);
-  const inputs = useSession((state) => state.audio.status.inputChannels);
+  const { rig: rigActions } = useSessionActions();
+  const inputs = useMirror((mirror) => mirror.audioStatus.inputChannels);
   const [renaming, setRenaming] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<{ x: number; y: number } | null>(null);
-  const { rigs, activeRigId } = rigStore.state;
+  const { rigs, activeRigId } = useMirror((mirror) => mirror.rigState);
 
   const create = async () => {
-    const rigId = await rigStore.create(nextRigName(rigs), inputs[0]?.index ?? 0);
+    const rigId = await rigActions.create(nextRigName(rigs), inputs[0]?.index ?? 0);
     if (rigId) onSelect(rigId);
   };
 
@@ -47,15 +47,15 @@ export function RigPanel({ selected, onSelect, onPickEffect, onDelete }: RigPane
   const rename = async (typed: string | null) => {
     setRenaming(false);
     const name = typed?.trim();
-    if (name && name !== selected.name) await rigStore.update(selected.id, { name });
+    if (name && name !== selected.name) await rigActions.update(selected.id, { name });
   };
   // While a rig plays, switching to another plays that one instead.
   const switchTo = (rigId: string) => {
     onSelect(rigId);
-    if (activeRigId && rigId !== activeRigId) void rigStore.start(rigId);
+    if (activeRigId && rigId !== activeRigId) void rigActions.start(rigId);
   };
   const duplicate = async () => {
-    const copyId = await rigStore.duplicate(selected.id);
+    const copyId = await rigActions.duplicate(selected.id);
     if (copyId) onSelect(copyId);
   };
 
@@ -68,7 +68,7 @@ export function RigPanel({ selected, onSelect, onPickEffect, onDelete }: RigPane
           aria-pressed={playing}
           aria-label={`${playing ? 'Stop' : 'Play'} ${selected.name}`}
           title={playing ? 'Stop' : 'Play'}
-          onClick={() => void (playing ? rigStore.stop() : rigStore.start(selected.id))}
+          onClick={() => void (playing ? rigActions.stop() : rigActions.start(selected.id))}
         >
           <Icon name={playing ? 'stop' : 'play'} />
         </button>

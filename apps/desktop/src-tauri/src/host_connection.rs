@@ -1628,7 +1628,10 @@ mod tests {
             recovered: false,
             safe_mode: true,
             data_root: data_root.to_path_buf(),
-            score_sync: ScoreSyncStatus::default(),
+            score_sync: ScoreSyncStatus {
+                project_id: "project-test".into(),
+                ..ScoreSyncStatus::default()
+            },
         }
     }
 

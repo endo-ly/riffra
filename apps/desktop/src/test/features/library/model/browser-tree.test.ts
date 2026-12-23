@@ -5,7 +5,7 @@ import type {
   PluginEntry,
   RecordingAsset,
 } from '@/model/generated';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId } from '@/model/ids';
 import {
   browserItemSummary,
   buildBrowserTree,
@@ -61,7 +61,7 @@ function plugin(name: string, role: PluginEntry['role']): PluginEntry {
 const take = {
   id: 'recording:take',
   name: 'Bass take',
-  rawAssetId: toAssetId('asset:raw'),
+  rawAssetId: asAssetId('asset:raw'),
   processedAssetId: null,
   midiAssetId: null,
 } as RecordingAsset;

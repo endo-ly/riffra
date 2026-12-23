@@ -1,10 +1,9 @@
-import type { ArrangementMutationResult, CreativeSession } from '@/model/generated';
-import { useSession, useSessionContext } from '@/session/session-context';
+import type { ArrangementMutationResult, ClipId, CreativeSession } from '@/model/generated';
+import { selectTrackColor, useMirror, useSessionApi, useSessionCommand } from '@/session';
 import { Icon } from '@/shared/ui/Icon';
 import { MenuButton } from '@/shared/ui/MenuButton';
 import { useEffect, useState, type CSSProperties } from 'react';
 import type { MidiClipPatch } from '@/model/generated';
-import { selectTrackColor } from '@/session/selectors';
 import { ClipToggles } from './ClipToggles';
 import styles from './Inspector.module.css';
 import { MusicalTimeField } from './MusicalTimeField';
@@ -12,17 +11,18 @@ import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 
 interface MidiClipInspectorProps {
   session: CreativeSession;
-  selectedClipIds: string[];
-  setSelectedClipIds: (ids: string[]) => void;
+  selectedClipIds: ClipId[];
+  setSelectedClipIds: (ids: ClipId[]) => void;
 }
 
 export function MidiClipInspector(props: MidiClipInspectorProps) {
-  const { api, commit: sessionCommit } = useSessionContext();
+  const api = useSessionApi();
+  const sessionCommit = useSessionCommand();
   const selected = props.session.arrangement.midiClips.filter((clip) =>
     props.selectedClipIds.includes(clip.id),
   );
   const clip = selected.length === 1 ? selected[0] : null;
-  const trackColor = useSession((state) => (clip ? selectTrackColor(state, clip.trackId) : null));
+  const trackColor = useMirror((mirror) => (clip ? selectTrackColor(mirror, clip.trackId) : null));
   const [name, setName] = useState(clip?.name ?? '');
   const [message, setMessage] = useState<string | null>(null);
 

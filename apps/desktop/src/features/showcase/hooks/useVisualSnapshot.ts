@@ -1,7 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import type { VisualSnapshot } from '@riffra/visual-renderer';
-import { useSession, useSessionContext } from '@/session/session-context';
-import { useSessionRead } from '@/session/hooks/useSessionRead';
+import { selectCanonical, useMirror, useSessionApi, useSessionQuery } from '@/session';
 import { notify } from '@/shared/notify';
 
 interface VisualSnapshotState {
@@ -11,11 +10,11 @@ interface VisualSnapshotState {
 
 /**
  * Reads the Showcase snapshot for the active Project. The read is shared
- * in-flight through `useSessionRead` and discarded when Showcase unmounts.
+ * in-flight through `useSessionQuery` and discarded when Showcase unmounts.
  */
 export function useVisualSnapshot(): VisualSnapshotState {
-  const { api } = useSessionContext();
-  const sequence = useSession((state) => state.project.boot?.canonical.sequence ?? 0);
+  const api = useSessionApi();
+  const sequence = useMirror((mirror) => selectCanonical(mirror)?.sequence ?? 0);
   const request = useMemo(
     () => ({
       key: 'visual-snapshot',
@@ -24,7 +23,7 @@ export function useVisualSnapshot(): VisualSnapshotState {
     }),
     [api, sequence],
   );
-  const { data, error, loading } = useSessionRead(request, { keepPrevious: true });
+  const { data, error, loading } = useSessionQuery(request, { keepPrevious: true });
 
   useEffect(() => {
     if (error) notify.error('Could not load the Showcase view', { cause: error });

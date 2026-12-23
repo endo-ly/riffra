@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import type { MidiNote } from '@/model/generated';
+import type { TrackId, MidiNote } from '@/model/generated';
 import type { MidiGhostNote } from '@/features/midi-editor/model/ghost-notes';
 import {
   clipGridTicks,
@@ -10,15 +10,24 @@ import {
 } from '@/model/clip-grid';
 import { formatMusicalLength, formatMusicalPosition } from '@/model/time-format';
 import { musicalGridTicks, snapToBar, ticksPerBar, ticksPerBeat } from '@/model/timebase';
-import { selectMidiClip, selectTrack, selectTrackColor } from '@/session/selectors';
 import { midiNoteName } from '@/model/midi';
-import { useSession, useSessionContext } from '@/session/session-context';
-import { useInstrumentMidiInspection } from '@/session/hooks/useInstrumentMidiInspection';
 import {
+  isTrackInstrumentPlayable,
+  matchMidiClipChangeHighlight,
+  selectMidiClip,
   selectRuntimeReady,
-  selectTrackInstrumentPlayable,
   selectStoppedPlayheadTick,
-} from '@/session/selectors';
+  selectTrack,
+  selectTrackColor,
+  useActiveSession,
+  useChangeHighlight,
+  useInstrumentMidiInspection,
+  useMirror,
+  useMissingDeviceIds,
+  useSessionActions,
+  useSessionApi,
+  useView,
+} from '@/session';
 import { logNativeError } from '@/native/invoke';
 import { usePointerGesture } from '@/shared/hooks/usePointerGesture';
 import { ContextMenu } from '@/shared/ui/ContextMenu';
@@ -35,10 +44,6 @@ import { useMidiPreview } from '@/features/midi-editor/hooks/useMidiPreview';
 import { useNoteDrag } from '@/features/midi-editor/hooks/useNoteDrag';
 import { useNoteEditing } from '@/features/midi-editor/hooks/useNoteEditing';
 import { usePitchHover } from '@/features/midi-editor/hooks/usePitchHover';
-import {
-  matchMidiClipChangeHighlight,
-  useChangeHighlight,
-} from '@/features/history/hooks/useChangeHighlight';
 import styles from './MidiEditorPanel.module.css';
 
 type MidiEditorTool = 'pointer' | 'draw';
@@ -46,23 +51,25 @@ type MidiEditorTool = 'pointer' | 'draw';
 const EMPTY_GHOSTS: MidiGhostNote[] = [];
 
 export const MidiEditorPanel = memo(function MidiEditorPanel() {
-  const { api } = useSessionContext();
-  const clip = useSession((state) => selectMidiClip(state, state.workspace.lower.activeMidiClipId));
-  const arrangement = useSession((state) => state.project.boot!.canonical.session.arrangement);
-  const work = useSession((state) => state.project.boot!.canonical.work);
-  const trackColor = useSession((state) => {
-    const owner = selectTrack(state, clip?.trackId ?? null);
-    return owner ? selectTrackColor(state, owner.id) : null;
+  const api = useSessionApi();
+  const activeMidiClipId = useView((view) => view.workspace.lower.activeMidiClipId);
+  const clip = useMirror((mirror) => selectMidiClip(mirror, activeMidiClipId));
+  const { canonical, session } = useActiveSession();
+  const { arrangement } = session;
+  const { work } = canonical;
+  const { sessionId } = session;
+  const trackColor = useMirror((mirror) => {
+    const owner = selectTrack(mirror, clip?.trackId ?? null);
+    return owner ? selectTrackColor(mirror, owner.id) : null;
   });
-  const sessionId = useSession((state) => state.project.boot!.canonical.session.sessionId);
-  const hostGeneration = useSession((state) => state.host.connection.generation);
-  const playhead = useSession((state) => state.transport.playhead);
-  const seek = useSession((state) => state.transport.seek);
-  const stoppedTick = useSession(selectStoppedPlayheadTick);
-  const playing = useSession((state) => state.transport.status?.state === 'playing');
-  const runtimeReady = useSession(selectRuntimeReady);
-  const playable = useSession((state) =>
-    selectTrackInstrumentPlayable(state, clip?.trackId ?? null),
+  const hostGeneration = useMirror((mirror) => mirror.hostScope.hostGeneration);
+  const { playhead, seek } = useSessionActions().transport;
+  const stoppedTick = useMirror(selectStoppedPlayheadTick);
+  const playing = useMirror((mirror) => mirror.transportStatus?.state === 'playing');
+  const runtimeReady = useMirror(selectRuntimeReady);
+  const missingDeviceIds = useMissingDeviceIds();
+  const playable = useMirror((mirror) =>
+    isTrackInstrumentPlayable(selectTrack(mirror, clip?.trackId ?? null), missingDeviceIds),
   );
   const { inspection } = useInstrumentMidiInspection(clip?.trackId ?? null);
   const [ghostsVisible, setGhostsVisible] = useState(true);
@@ -73,8 +80,8 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
         : EMPTY_GHOSTS,
     [clip, arrangement.midiClips, arrangement.tracks, work, ghostsVisible],
   );
-  const instrumentSettings = useSession(
-    (state) => selectTrack(state, clip?.trackId ?? null)?.instrument?.midi ?? null,
+  const instrumentSettings = useMirror(
+    (mirror) => selectTrack(mirror, clip?.trackId ?? null)?.instrument?.midi ?? null,
   );
   const warnedNoteIds = useMemo(
     () => new Set(inspection?.warnings.map((warning) => warning.noteId) ?? []),
@@ -174,12 +181,12 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
   );
 
   const sendMidi = useCallback(
-    (trackId: string, bytes: number[]) =>
+    (trackId: TrackId, bytes: number[]) =>
       api.sendMidiToTrack(trackId, bytes).catch(logNativeError('sendMidiToTrack')),
     [api],
   );
   const panicMidi = useCallback(
-    (trackId: string) => api.panicMidiTrack(trackId).catch(logNativeError('panicMidiTrack')),
+    (trackId: TrackId) => api.panicMidiTrack(trackId).catch(logNativeError('panicMidiTrack')),
     [api],
   );
   const { previewNoteOn, previewNoteOff, auditionNote } = useMidiPreview({

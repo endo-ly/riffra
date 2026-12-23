@@ -35,7 +35,8 @@ function lastIndexAtOrBefore<T>(
   let found = -1;
   while (low <= high) {
     const middle = Math.floor((low + high) / 2);
-    if (start(items[middle]) <= timeSec) {
+    const item = items[middle];
+    if (item !== undefined && start(item) <= timeSec) {
       found = middle;
       low = middle + 1;
     } else {
@@ -55,7 +56,8 @@ export function findFirstAtOrAfterBy<T>(
   let high = items.length;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
-    if (timeOf(items[mid]) < targetSec) {
+    const item = items[mid];
+    if (item !== undefined && timeOf(item) < targetSec) {
       low = mid + 1;
     } else {
       high = mid;
@@ -75,13 +77,13 @@ export function findFirstAtOrAfter(
 /** Returns the tempo in effect at `timeSec`. */
 export function findTempoAt(snapshot: VisualSnapshot, timeSec: number): VisualTempo | null {
   const index = lastIndexAtOrBefore(snapshot.tempos, (tempo) => tempo.t, timeSec);
-  return index < 0 ? null : snapshot.tempos[index];
+  return snapshot.tempos[index] ?? null;
 }
 
 /** Returns the section sounding at `timeSec`. */
 export function findSectionAt(snapshot: VisualSnapshot, timeSec: number): VisualSection | null {
   const index = lastIndexAtOrBefore(snapshot.sections, (section) => section.startSec, timeSec);
-  return index < 0 ? null : snapshot.sections[index];
+  return snapshot.sections[index] ?? null;
 }
 
 /**
@@ -101,7 +103,8 @@ export function findChordIndexAt(snapshot: VisualSnapshot, timeSec: number): num
 export function derivePulseLanes(snapshot: VisualSnapshot): PulseLane[] {
   if (snapshot.drumLanes.length > 0) return drumPulseLanes(snapshot);
   const tracks = snapshot.tracks.filter((track) => track.category !== 'drums');
-  if (tracks.length === 1) return singleTrackPulseLanes(tracks[0]);
+  const [only] = tracks;
+  if (only && tracks.length === 1) return singleTrackPulseLanes(only);
   return trackPulseLanes(tracks);
 }
 

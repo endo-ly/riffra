@@ -1,4 +1,5 @@
 import type {
+  TrackId,
   BackgroundJobStatus,
   CreativeSession,
   LoudnessMastering,
@@ -7,7 +8,7 @@ import type {
 } from '@/model/generated';
 import { chooseRenderDirectory, saveRenderWav } from '@/native/dialog';
 import { errorText } from '@/shared/errors';
-import { useSession, useSessionContext } from '@/session/session-context';
+import { useMirror, useSessionActions, useSessionApi, useSessionCommand } from '@/session';
 import controls from '@/shared/ui/controls.module.css';
 import { Icon } from '@/shared/ui/Icon';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -18,6 +19,7 @@ import { RenderHistoryPanel } from './RenderHistoryPanel';
 import { RenderMeasurements } from './RenderMeasurements';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import { sameMixdownForm, type MixdownForm } from '@/features/render/model/mixdown-settings';
+import { asTrackId } from '@/model/ids';
 
 interface Props {
   session: CreativeSession;
@@ -72,7 +74,8 @@ const OUTPUTS: readonly [boolean, string][] = [
 ];
 
 export function MixdownDialog(props: Props) {
-  const { api, commit: sessionCommit } = useSessionContext();
+  const api = useSessionApi();
+  const sessionCommit = useSessionCommand();
   const { mixdown } = props.session.settings;
   const { tailSeconds } = props.work.render;
   const canonical = useMemo<MixdownForm>(
@@ -86,10 +89,13 @@ export function MixdownDialog(props: Props) {
   const [tail, setTail] = useState(canonical.tailSeconds);
   const [fade, setFade] = useState(canonical.fadeOutSeconds);
   const [range, setRange] = useState<RenderRange['kind']>('entireArrangement');
-  const [trackId, setTrackId] = useState('');
+  const [trackId, setTrackId] = useState<TrackId | ''>('');
   const [stems, setStems] = useState(false);
   const [outputPath, setOutputPath] = useState('');
-  const jobs = useSession((state) => state.jobs);
+  const { jobs } = useSessionActions();
+  const foreground = useMirror((mirror) =>
+    mirror.foregroundJobId ? mirror.jobsById[mirror.foregroundJobId] : undefined,
+  );
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [job, setJob] = useState<BackgroundJobStatus | null>(null);
@@ -121,11 +127,12 @@ export function MixdownDialog(props: Props) {
     setTail(canonical.tailSeconds);
     setFade(canonical.fadeOutSeconds);
   }, [canonical, dirty]);
+  // The status stays on screen after the job leaves the foreground.
   useEffect(() => {
-    if (jobs.active) setJob(jobs.active);
-  }, [jobs.active]);
+    if (foreground) setJob(foreground);
+  }, [foreground]);
   const active = Boolean(
-    jobs.active && ['queued', 'running', 'cancelling'].includes(jobs.active.state),
+    foreground && ['queued', 'running', 'cancelling'].includes(foreground.state),
   );
   const busy = saving || active;
   const chooseOutput = async () => {
@@ -150,7 +157,9 @@ export function MixdownDialog(props: Props) {
       if (render) {
         const renderRange: RenderRange =
           range === 'loopRange' ? { kind: range } : { kind: 'entireArrangement' };
-        const start = stems
+        const start: () => Promise<
+          Extract<BackgroundJobStatus, { kind: 'render' | 'renderStems' }>
+        > = stems
           ? () =>
               api.startStemRenderJob({
                 allTracks: !trackId,
@@ -272,7 +281,9 @@ export function MixdownDialog(props: Props) {
                 className={controls.control}
                 aria-label="Source"
                 value={trackId}
-                onChange={(e) => setTrackId(e.currentTarget.value)}
+                onChange={(e) =>
+                  setTrackId(e.currentTarget.value && asTrackId(e.currentTarget.value))
+                }
               >
                 <option value="">All Tracks</option>
                 {props.session.arrangement.tracks.map((track) => (

@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { openScoreYaml } from '@/native/dialog';
 import { notify } from '@/shared/notify';
-import { useSession } from '@/session/session-context';
-import { selectHostReady } from '@/session/selectors';
+import { selectCanonical, selectHostReady, useMirror, useSessionActions } from '@/session';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { Notice } from '@/shared/ui/message/Notice';
 import styles from './ScoreSyncNotice.module.css';
@@ -24,16 +23,16 @@ const DIVERGED_NOTICES = {
 } as const;
 
 export function ScoreSyncNotice() {
-  const scoreSync = useSession((state) => state.project.scoreSync);
-  const headFromScore = useSession(
-    (state) => state.project.boot?.canonical.history.head.origin === 'scoreFile',
+  const scoreSync = useMirror((mirror) => mirror.scoreSync);
+  const headFromScore = useMirror(
+    (mirror) => selectCanonical(mirror)?.history.head.origin === 'scoreFile',
   );
-  const projectSwitching = useSession((state) => state.project.switching);
-  const rebuildScore = useSession((state) => state.project.rebuildScore);
-  const restoreScore = useSession((state) => state.project.restoreScore);
-  const openHistory = useSession((state) => state.workspace.openHistory);
-  const selectUnreflected = useSession((state) => state.history.selectUnreflected);
-  const hostConnected = useSession(selectHostReady);
+  const projectSwitching = useMirror((mirror) => mirror.projectSwitching);
+  const { project, workspace, history } = useSessionActions();
+  const { rebuildScore, restoreScore } = project;
+  const { openHistory } = workspace;
+  const { selectUnreflected } = history;
+  const hostConnected = useMirror(selectHostReady);
   const [working, setWorking] = useState(false);
   const [confirmingRebuild, setConfirmingRebuild] = useState(false);
   useEffect(() => {

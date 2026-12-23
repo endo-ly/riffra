@@ -22,7 +22,7 @@ describe('buildRevisionRows', () => {
       meta(5, 'agent'),
       meta(6, 'agent'),
     ];
-    const list: HistoryList = { entries, head: 6, scoreBase: entries[2] };
+    const list: HistoryList = { entries, head: 6, scoreBase: entries[2]! };
 
     // Act
     const rows = buildRevisionRows(list);
