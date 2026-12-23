@@ -17,7 +17,7 @@
     "typecheck": "tsc -b"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
+    "typescript": "^7.1.2",
     "vite": "^8.4.5",
     "vitest": "^4.1.10"
   },
