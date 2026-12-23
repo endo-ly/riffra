@@ -3445,7 +3445,7 @@ dependencies = [
 name = "riffra-api"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "jsonschema",
  "riffra-control",
  "riffra-core",
@@ -3462,7 +3462,7 @@ dependencies = [
 name = "riffra-catalog"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "riffra-api",
  "riffra-core",
  "riffra-host",
@@ -3567,7 +3567,7 @@ dependencies = [
 name = "riffra-host"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "libc",
  "riffra-core",
  "rusqlite",
@@ -3607,7 +3607,7 @@ dependencies = [
 name = "riffra-score"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "num-bigint",
  "num-rational",
  "num-traits",
