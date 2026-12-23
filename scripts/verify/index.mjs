@@ -21,6 +21,22 @@ function runCargoMachete() {
   run('cargo', ['machete']);
 }
 
+function runCargoAudit() {
+  const probe = tryRun('cargo-audit', ['--version'], { stdio: 'ignore' });
+  if (probe.error?.code === 'ENOENT') {
+    if (process.env.CI) {
+      throw new Error('cargo-audit is required in CI but is not installed.');
+    }
+    console.warn('cargo-audit is not installed; skipping cargo audit.');
+    return;
+  }
+  if (probe.error) throw probe.error;
+  if (probe.status !== 0) {
+    throw new Error(`cargo-audit --version exited with status ${probe.status ?? 'unknown'}`);
+  }
+  run('cargo', ['audit']);
+}
+
 function verifyContracts() {
   runStep('Verify contracts', () => {
     run(process.execPath, ['scripts/gen/contracts.mjs', '--check']);
@@ -33,6 +49,7 @@ function verifyRust() {
   });
   runStep('Check crate dependencies', verifyCrateDeps);
   runStep('cargo machete', runCargoMachete);
+  runStep('cargo audit', runCargoAudit);
   runStep('cargo clippy (workspace)', () => {
     run('cargo', [
       'clippy',
@@ -110,6 +127,9 @@ function verifyNode({ build }) {
   });
   runStep('test', () => {
     run(npm, ['run', 'test']);
+  });
+  runStep('npm audit', () => {
+    run(npm, ['audit']);
   });
   if (build) {
     runStep('build', () => {
