@@ -21,4 +21,4 @@ sha2 = "0.10"
 thiserror = "2"
 tracing = "0.1"
 uuid = { version = "1.23", features = ["v7"] }
-yaml-rust2 = "0.10"
+yaml-rust2 = "0.13"
