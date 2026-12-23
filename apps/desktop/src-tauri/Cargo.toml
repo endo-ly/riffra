@@ -25,7 +25,10 @@ serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
-tauri-plugin-updater = "2"
+# The `zip` feature is omitted: releases publish an NSIS installer, which
+# the updater installs without archive extraction, and the plugin's zip 4
+# dependency carries unpatched advisories.
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-window-state = "2"
 tracing = "0.1"
 ts-rs = "12"

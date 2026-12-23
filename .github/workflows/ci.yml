@@ -130,6 +130,8 @@ jobs:
 
       - uses: taiki-e/install-action@cargo-machete
 
+      - uses: taiki-e/install-action@cargo-audit
+
       - uses: Swatinem/rust-cache@v2
 
       - run: npm run verify:rust

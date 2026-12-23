@@ -285,7 +285,10 @@ pub fn import(db: &LibraryDb, path: &Path) -> Result<(CreativeSession, WorkState
         let entry = archive
             .by_index(index)
             .map_err(|error| format!("Project archive is invalid: {error}"))?;
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .map_err(|error| format!("Project archive is invalid: {error}"))?
+            .into_owned();
         resolve_packaged_path(Path::new("."), &name)?;
         if entry.size() > MAX_PACKAGE_ENTRY_BYTES {
             return Err(format!(
