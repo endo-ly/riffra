@@ -28,4 +28,4 @@ uuid = { version = "1.23", features = ["v7"] }
 
 [dev-dependencies]
 riffra-engine = { path = "../riffra-engine", features = ["test-support"] }
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
