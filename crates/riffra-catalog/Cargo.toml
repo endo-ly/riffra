@@ -10,7 +10,7 @@ rust-version = "1.88"
 riffra-api = { path = "../riffra-api" }
 riffra-core = { path = "../riffra-core" }
 riffra-host = { path = "../riffra-host" }
-base64 = "0.22"
+base64 = "0.23"
 roxmltree = "0.21"
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }

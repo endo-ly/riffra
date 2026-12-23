@@ -11,7 +11,7 @@ riffra-api = { path = "../riffra-api" }
 riffra-catalog = { path = "../riffra-catalog" }
 riffra-core = { path = "../riffra-core" }
 riffra-host = { path = "../riffra-host" }
-base64 = "0.22"
+base64 = "0.23"
 num-bigint = "0.4"
 num-rational = "0.4"
 num-traits = "0.2"
