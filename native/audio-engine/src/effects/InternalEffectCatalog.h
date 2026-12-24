@@ -313,7 +313,7 @@ inline constexpr std::array<InternalParameterSpec, 6> reverbPlateParameters {{
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
 
-/// Room Reverb parameters in projection index order.
+/// Reverb parameters in projection index order.
 inline constexpr std::array<InternalParameterSpec, 9> reverbRoomParameters {{
     {"pre_delay_ms", "Pre-Delay", ParameterUnit::ms, 0.0, 250.0, 0.0, ParameterCurve::linear, 0, {}, true},
     {"decay", "Decay", ParameterUnit::percent, 0.0, 100.0, 30.0, ParameterCurve::linear, 0, {}, true},
@@ -378,7 +378,7 @@ inline constexpr std::array<InternalEffectSpec, 21> internalEffectCatalog{{
     {{InternalEffectKind::saturator, InternalEffectMode::wavefold}, "saturator:wavefold", "Saturator", false, false, saturatorWavefoldParameters},
     {{InternalEffectKind::bitcrusher, InternalEffectMode::none}, "bitcrusher", "Bitcrusher", false, false, bitcrusherParameters},
     {{InternalEffectKind::reverb, InternalEffectMode::plate}, "reverb:plate", "Reverb", false, false, reverbPlateParameters},
-    {{InternalEffectKind::reverb, InternalEffectMode::room}, "reverb:room", "Room Reverb", false, false, reverbRoomParameters},
+    {{InternalEffectKind::reverb, InternalEffectMode::room}, "reverb:room", "Reverb", false, false, reverbRoomParameters},
     {{InternalEffectKind::reverb, InternalEffectMode::ambient}, "reverb:ambient", "Reverb", false, false, reverbAmbientParameters},
     {{InternalEffectKind::chorus, InternalEffectMode::none}, "chorus", "Chorus", false, false, chorusParameters},
 }};

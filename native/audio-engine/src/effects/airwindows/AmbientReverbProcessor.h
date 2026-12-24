@@ -35,7 +35,7 @@ public:
     [[nodiscard]] int latencySamples() const noexcept override { return 0; }
     [[nodiscard]] int tailSamples() const noexcept override { return tail; }
     [[nodiscard]] bool hasPendingActivity() const noexcept override {
-        const auto tankPending = bezSteps - lastLoudTankStep <= maxDelaySteps ||
+        const auto tankPending = activity.pendingWithin(maxDelaySteps) ||
                                  std::abs(bezSampL) > kTankLoudThreshold ||
                                  std::abs(bezSampR) > kTankLoudThreshold ||
                                  audioSamples - lastLoudVibSample <= 2 * delayVib;
@@ -134,8 +134,7 @@ private:
     double bezUnInR = 0.0;
     double bezSampL = 0.0;
     double bezSampR = 0.0;
-    std::int64_t bezSteps = 0;
-    std::int64_t lastLoudTankStep = -(std::int64_t{1} << 40);
+    TankActivity activity;
     std::int64_t audioSamples = 0;
     std::int64_t lastLoudVibSample = -(std::int64_t{1} << 40);
 };

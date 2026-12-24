@@ -13,17 +13,13 @@
 namespace riffra::effects {
 namespace {
 
-inline constexpr std::size_t kPreDelayMs = catalogIndex(reverbAmbientParameters, "pre_delay_ms");
+inline constexpr auto kWrapperIndices = reverbWrapperIndices(reverbAmbientParameters);
 inline constexpr std::size_t kDecay = catalogIndex(reverbAmbientParameters, "decay");
 inline constexpr std::size_t kFreeze = catalogIndex(reverbAmbientParameters, "freeze");
 inline constexpr std::size_t kBrightness = catalogIndex(reverbAmbientParameters, "brightness");
 inline constexpr std::size_t kDetune = catalogIndex(reverbAmbientParameters, "detune");
 inline constexpr std::size_t kLofi = catalogIndex(reverbAmbientParameters, "lofi");
 inline constexpr std::size_t kSize = catalogIndex(reverbAmbientParameters, "size");
-inline constexpr std::size_t kHpHz = catalogIndex(reverbAmbientParameters, "hp_hz");
-inline constexpr std::size_t kLpHz = catalogIndex(reverbAmbientParameters, "lp_hz");
-inline constexpr std::size_t kMix = catalogIndex(reverbAmbientParameters, "mix");
-inline constexpr std::size_t kOutputDb = catalogIndex(reverbAmbientParameters, "output_db");
 
 /// Tail the processor keeps producing signal for, in seconds.
 constexpr double kTailSeconds = 2.0;
@@ -97,19 +93,7 @@ void AmbientReverbProcessor::setParameterValues(const std::span<const double> va
     applyParameter(detune, values, kDetune, immediateMask);
     applyParameter(lofi, values, kLofi, immediateMask);
     applyParameter(size, values, kSize, immediateMask);
-    ReverbWrapperParams params;
-    params.preDelayMs = values[kPreDelayMs];
-    params.hpHz = values[kHpHz];
-    params.lpHz = values[kLpHz];
-    params.mixPercent = values[kMix];
-    params.outputDb = values[kOutputDb];
-    ReverbWrapperImmediate immediate;
-    immediate.preDelay = isImmediate(immediateMask, kPreDelayMs);
-    immediate.hp = isImmediate(immediateMask, kHpHz);
-    immediate.lp = isImmediate(immediateMask, kLpHz);
-    immediate.mix = isImmediate(immediateMask, kMix);
-    immediate.output = isImmediate(immediateMask, kOutputDb);
-    wrapper.setTargets(params, immediate);
+    wrapper.setTargets(values, kWrapperIndices, immediateMask);
 }
 
 void AmbientReverbProcessor::process(const InternalEffectBlock& block) noexcept {
@@ -210,12 +194,7 @@ void AmbientReverbProcessor::processTankSample(const double inputLeft, const dou
 }
 
 void AmbientReverbProcessor::runTankStep() noexcept {
-    ++bezSteps;
-    auto loud = false;
-    const auto trackLoud = [&loud](const double value) {
-        if (std::abs(value) > kTankLoudThreshold) loud = true;
-    };
-
+    activity.beginStep();
     const auto tankInL = bezSampL + bezUnInL;
     const auto tankInR = bezSampR + bezUnInR;
     const auto writeIL = tankInL + (feedbackAR * regen);
@@ -228,14 +207,14 @@ void AmbientReverbProcessor::runTankStep() noexcept {
     const auto writeKR = tankInR + (feedbackCL * regen);
     const auto writeLR = tankInR + (feedbackDL * regen);
     bezUnInR = bezSampR;
-    trackLoud(writeIL);
-    trackLoud(writeJL);
-    trackLoud(writeKL);
-    trackLoud(writeLL);
-    trackLoud(writeIR);
-    trackLoud(writeJR);
-    trackLoud(writeKR);
-    trackLoud(writeLR);
+    activity.track(writeIL);
+    activity.track(writeJL);
+    activity.track(writeKL);
+    activity.track(writeLL);
+    activity.track(writeIR);
+    activity.track(writeJR);
+    activity.track(writeKR);
+    activity.track(writeLR);
 
     const auto outI = combs[0].step(writeIL, writeIR, delays[0]);
     const auto outJ = combs[1].step(writeJL, writeJR, delays[1]);
@@ -244,14 +223,14 @@ void AmbientReverbProcessor::runTankStep() noexcept {
 
     const auto stageTwoL = householder4({outI[0], outJ[0], outK[0], outL[0]});
     const auto stageTwoR = householder4({outI[1], outJ[1], outK[1], outL[1]});
-    trackLoud(stageTwoL[0]);
-    trackLoud(stageTwoL[1]);
-    trackLoud(stageTwoL[2]);
-    trackLoud(stageTwoL[3]);
-    trackLoud(stageTwoR[0]);
-    trackLoud(stageTwoR[1]);
-    trackLoud(stageTwoR[2]);
-    trackLoud(stageTwoR[3]);
+    activity.track(stageTwoL[0]);
+    activity.track(stageTwoL[1]);
+    activity.track(stageTwoL[2]);
+    activity.track(stageTwoL[3]);
+    activity.track(stageTwoR[0]);
+    activity.track(stageTwoR[1]);
+    activity.track(stageTwoR[2]);
+    activity.track(stageTwoR[3]);
     const auto outA = combs[4].step(stageTwoL[0], stageTwoR[0], delays[4]);
     const auto outB = combs[5].step(stageTwoL[1], stageTwoR[1], delays[5]);
     const auto outC = combs[6].step(stageTwoL[2], stageTwoR[2], delays[6]);
@@ -259,14 +238,14 @@ void AmbientReverbProcessor::runTankStep() noexcept {
 
     const auto stageThreeL = householder4({outA[0], outB[0], outC[0], outD[0]});
     const auto stageThreeR = householder4({outA[1], outB[1], outC[1], outD[1]});
-    trackLoud(stageThreeL[0]);
-    trackLoud(stageThreeL[1]);
-    trackLoud(stageThreeL[2]);
-    trackLoud(stageThreeL[3]);
-    trackLoud(stageThreeR[0]);
-    trackLoud(stageThreeR[1]);
-    trackLoud(stageThreeR[2]);
-    trackLoud(stageThreeR[3]);
+    activity.track(stageThreeL[0]);
+    activity.track(stageThreeL[1]);
+    activity.track(stageThreeL[2]);
+    activity.track(stageThreeL[3]);
+    activity.track(stageThreeR[0]);
+    activity.track(stageThreeR[1]);
+    activity.track(stageThreeR[2]);
+    activity.track(stageThreeR[3]);
     const auto outE = combs[8].step(stageThreeL[0], stageThreeR[0], delays[8]);
     const auto outF = combs[9].step(stageThreeL[1], stageThreeR[1], delays[9]);
     const auto outG = combs[10].step(stageThreeL[2], stageThreeR[2], delays[10]);
@@ -293,7 +272,6 @@ void AmbientReverbProcessor::runTankStep() noexcept {
     bezBR = bezAR;
     bezAR = sumR;
     bezSampR = 0.0;
-    if (loud) lastLoudTankStep = bezSteps;
 }
 
 void AmbientReverbProcessor::advanceSilence(const int numSamples) noexcept {
@@ -344,8 +322,7 @@ void AmbientReverbProcessor::clearTankBuffers() noexcept {
     bezAL = bezAR = bezBL = bezBR = bezCL = bezCR = 0.0;
     bezInL = bezInR = bezUnInL = bezUnInR = 0.0;
     bezSampL = bezSampR = 0.0;
-    bezSteps = 0;
-    lastLoudTankStep = -(std::int64_t{1} << 40);
+    activity.reset();
     audioSamples = 0;
     lastLoudVibSample = -(std::int64_t{1} << 40);
 }

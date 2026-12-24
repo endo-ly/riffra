@@ -651,7 +651,7 @@ impl InternalEffectCatalog {
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Reverb(ReverbMode::Room),
-                    display_name: "Room Reverb",
+                    display_name: "Reverb",
                     supports_sidechain: false,
                     reports_gain_reduction: false,
                     parameters: reverb_room_parameters(),
@@ -2502,7 +2502,6 @@ mod tests {
             ),
             (InternalEffectType::Bitcrusher, "Bitcrusher"),
             (InternalEffectType::Reverb(ReverbMode::Plate), "Reverb"),
-            (InternalEffectType::Reverb(ReverbMode::Room), "Room Reverb"),
             (InternalEffectType::Chorus, "Chorus"),
         ] {
             assert_eq!(InternalEffectCatalog::display_name(effect_type), name);

@@ -109,15 +109,6 @@ private:
     Channel right;
 };
 
-/// Physical parameters of the reverb pre-delay, wet filter, mix, and trim.
-struct ReverbWrapperParams final {
-    double preDelayMs = 0.0;
-    double hpHz = 120.0;
-    double lpHz = 8000.0;
-    double mixPercent = 25.0;
-    double outputDb = 0.0;
-};
-
 /// Catalog indices of the reverb wrapper parameters.
 struct ReverbWrapperIndices final {
     std::size_t preDelayMs = 0;
@@ -135,15 +126,6 @@ consteval ReverbWrapperIndices reverbWrapperIndices(
             catalogIndex(parameters, "lp_hz"), catalogIndex(parameters, "mix"),
             catalogIndex(parameters, "output_db")};
 }
-
-/// Which reverb wrapper parameters snap instead of smoothing.
-struct ReverbWrapperImmediate final {
-    bool preDelay = false;
-    bool hp = false;
-    bool lp = false;
-    bool mix = false;
-    bool output = false;
-};
 
 /// Tracks how many tank steps ago a tank delay last took an audible value.
 class TankActivity final {
@@ -187,48 +169,16 @@ public:
         preDelayLine.prepare(static_cast<int>(std::ceil(kMaximumPreDelaySeconds * rate)));
         highPass.prepare();
         lowPass.prepare();
-        preDelayMs.snapTo(ReverbWrapperParams{}.preDelayMs);
-        hpHz.snapTo(ReverbWrapperParams{}.hpHz);
-        lpHz.snapTo(ReverbWrapperParams{}.lpHz);
-        mix.snapTo(ReverbWrapperParams{}.mixPercent);
-        preDelayRamp.snapTo(0.0);
-        mixAmount.snapTo(ReverbWrapperParams{}.mixPercent * 0.01);
-        highPass.snapTo(makeHighPass(hpHz.value(), rate, kButterworthQ));
-        lowPass.snapTo(makeLowPass(lpHz.value(), rate, kButterworthQ));
-        lastWetPeak = 0.0;
-    }
-
-    void setTargets(const ReverbWrapperParams& params,
-                    const ReverbWrapperImmediate& immediate) noexcept {
-        if (immediate.preDelay)
-            preDelayMs.snapTo(params.preDelayMs);
-        else
-            preDelayMs.setTarget(params.preDelayMs);
-        if (immediate.hp)
-            hpHz.snapTo(params.hpHz);
-        else
-            hpHz.setTarget(params.hpHz);
-        if (immediate.lp)
-            lpHz.snapTo(params.lpHz);
-        else
-            lpHz.setTarget(params.lpHz);
-        if (immediate.mix)
-            mix.snapTo(params.mixPercent);
-        else
-            mix.setTarget(params.mixPercent);
-        output.setTarget(params.outputDb, immediate.output);
     }
 
     /// Applies the wrapper parameters of one catalog projection.
     void setTargets(const std::span<const double> values, const ReverbWrapperIndices& indices,
                     const std::uint32_t immediateMask) noexcept {
-        setTargets(
-            {values[indices.preDelayMs], values[indices.hpHz], values[indices.lpHz],
-             values[indices.mix], values[indices.outputDb]},
-            {isImmediate(immediateMask, indices.preDelayMs),
-             isImmediate(immediateMask, indices.hpHz), isImmediate(immediateMask, indices.lpHz),
-             isImmediate(immediateMask, indices.mix),
-             isImmediate(immediateMask, indices.outputDb)});
+        applyParameter(preDelayMs, values, indices.preDelayMs, immediateMask);
+        applyParameter(hpHz, values, indices.hpHz, immediateMask);
+        applyParameter(lpHz, values, indices.lpHz, immediateMask);
+        applyParameter(mix, values, indices.mix, immediateMask);
+        output.setTarget(values[indices.outputDb], isImmediate(immediateMask, indices.outputDb));
     }
 
     /// Runs pre-delay, then `processTankSample`, then the wet filters, the
