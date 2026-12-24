@@ -2503,6 +2503,8 @@ pub enum AudioCommand {
     },
     /// Recover a lost or failed audio device; requires a running Riffra Host accessed with --attach and is unavailable in Safe Mode, which isolates external audio devices.
     Recover,
+    /// Reset the playing devices and release the mute engaged when the output exceeded +18 dBFS or was not a finite number; requires a running Riffra Host accessed with --attach.
+    ResetOutputOverload,
     /// Retry audio runtime startup after a failed start; requires a running Riffra Host accessed with --attach and is unavailable in Safe Mode, which isolates external audio devices.
     StartupRetry,
 }
@@ -4274,6 +4276,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 .into(),
             },
             AudioCommand::Recover => Runtime::AudioRecover(empty).into(),
+            AudioCommand::ResetOutputOverload => Runtime::OutputOverloadReset(empty).into(),
             AudioCommand::StartupRetry => Runtime::AudioStartupRetry(empty).into(),
         },
         CliCommand::Record { command } => match command {
