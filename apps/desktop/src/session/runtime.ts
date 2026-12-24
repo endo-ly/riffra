@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { shallow } from 'zustand/vanilla/shallow';
+import { isOutputOverloadActive } from '@/model/audio-status';
 import type { AudioStatus } from '@/model/generated';
 import { logNativeError } from '@/native/invoke';
 import { errorText } from '@/shared/errors';
@@ -48,6 +49,8 @@ export function bindSessionRuntime({ api, store, meters, queries, actions }: Ses
       notify.error('Feedback detected', {
         message: 'Output was muted to protect your hearing and speakers.',
       });
+    if (isOutputOverloadActive(status) && !isOutputOverloadActive(mirror().audioStatus))
+      notify.error('Output overload', { message: status.message });
     store.dispatchHostEvent({ type: 'audioStatusChanged', status });
   };
   const clearPendingAudio = () => {

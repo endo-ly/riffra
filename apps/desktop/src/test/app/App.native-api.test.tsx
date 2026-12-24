@@ -275,7 +275,7 @@ describe('App native boundary', () => {
     expect(screen.getByRole('button', { name: 'Reset feedback protection' })).toBeInTheDocument();
   });
 
-  it('names an output overload and releases it from the global safety control', async () => {
+  it('notifies an output overload and releases it from the global safety control', async () => {
     // Arrange
     const api = createFakeNativeApi();
     await renderApp(api);
@@ -292,6 +292,7 @@ describe('App native boundary', () => {
     );
 
     // Assert
+    expect(screen.getByText('Output overload')).toBeInTheDocument();
     expect(api.calls).toContain('resetOutputOverload');
     await waitFor(() =>
       expect(
