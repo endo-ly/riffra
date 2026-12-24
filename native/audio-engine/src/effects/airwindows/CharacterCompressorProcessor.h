@@ -34,8 +34,8 @@ private:
         double makeupGain = 1.0;
         double release = 0.0;
         double fastest = 0.0;
-        double mewinessRef = 0.0;
-        double pawsClaws = 0.0;
+        double holdAmount = 0.0;
+        double punchAmount = 0.0;
     };
 
     /// State of one channel of a fixed ultrasonic biquad.
@@ -51,8 +51,8 @@ private:
     double overallScale = 1.0;
     ParameterSmoother pressure;
     ParameterSmoother speed;
-    ParameterSmoother mewiness;
-    ParameterSmoother pawClaw;
+    ParameterSmoother hold;
+    ParameterSmoother punch;
     ParameterSmoother mix;
     SegmentRamp mixAmount;
     OutputTrim output;

@@ -127,8 +127,8 @@ inline constexpr std::array<InternalParameterSpec, 12> compressorCleanParameters
 inline constexpr std::array<InternalParameterSpec, 6> compressorCharacterParameters {{
     {"pressure", "Pressure", ParameterUnit::percent, 0.0, 100.0, 35.0, ParameterCurve::linear, 0, {}, true},
     {"speed", "Speed", ParameterUnit::percent, 0.0, 100.0, 25.0, ParameterCurve::linear, 0, {}, true},
-    {"mewiness", "Mewiness", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
-    {"paw_claw", "Paw Claw", ParameterUnit::percent, -100.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"hold", "Hold", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"punch", "Punch", ParameterUnit::percent, -100.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
     {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};

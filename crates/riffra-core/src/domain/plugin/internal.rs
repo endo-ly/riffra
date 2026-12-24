@@ -1722,16 +1722,16 @@ fn compressor_character_parameters() -> Vec<InternalParameterSpec> {
             ParameterCurve::Linear,
         ),
         number(
-            "mewiness",
-            "Mewiness",
+            "hold",
+            "Hold",
             ParameterUnit::Percent,
             (0.0, 100.0),
             100.0,
             ParameterCurve::Linear,
         ),
         number(
-            "paw_claw",
-            "Paw Claw",
+            "punch",
+            "Punch",
             ParameterUnit::Percent,
             (-100.0, 100.0),
             0.0,
@@ -2141,14 +2141,7 @@ mod tests {
         );
         assert_eq!(
             ids(InternalEffectType::Compressor(CompressorMode::Character)),
-            [
-                "pressure",
-                "speed",
-                "mewiness",
-                "paw_claw",
-                "mix",
-                "output_db"
-            ]
+            ["pressure", "speed", "hold", "punch", "mix", "output_db"]
         );
         assert_eq!(
             ids(InternalEffectType::Tremolo),

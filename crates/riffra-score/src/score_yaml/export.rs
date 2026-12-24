@@ -1467,7 +1467,7 @@ instruments:
         native:
           type: compressor
           mode: character
-          params: {pressure: 45, speed: 35, paw_claw: 20, mix: 75}
+          params: {pressure: 45, speed: 35, punch: 20, mix: 75}
       - id: vocal-crush
         native:
           type: bitcrusher

@@ -37,17 +37,17 @@ TEST(CharacterCompressorProcessorTest, CompressesALoudSignalAndReportsGainReduct
     EXPECT_EQ(effect->latencySamples(), 0);
 }
 
-TEST(CharacterCompressorProcessorTest, PawClawChangesTheTransientResponse) {
+TEST(CharacterCompressorProcessorTest, PunchChangesTheTransientResponse) {
     const auto input = test::whiteNoise(8192, 0.9, 4242U);
-    auto clawed = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
-                                    test::valuesWith(kType, {{"paw_claw", 100.0}}));
-    auto pawed = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
-                                   test::valuesWith(kType, {{"paw_claw", -100.0}}));
+    auto punched = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                     test::valuesWith(kType, {{"punch", 100.0}}));
+    auto softened = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                      test::valuesWith(kType, {{"punch", -100.0}}));
 
-    const auto clawedOutput = test::render(*clawed, input, 256);
-    const auto pawedOutput = test::render(*pawed, input, 256);
+    const auto punchedOutput = test::render(*punched, input, 256);
+    const auto softenedOutput = test::render(*softened, input, 256);
 
-    EXPECT_GT(test::maximumDifference(clawedOutput, pawedOutput), 0.01);
+    EXPECT_GT(test::maximumDifference(punchedOutput, softenedOutput), 0.01);
 }
 
 TEST(CharacterCompressorProcessorTest, KeepsTheStaticCurveMonotonic) {
@@ -68,15 +68,15 @@ TEST(CharacterCompressorProcessorTest, KeepsTheStaticCurveMonotonic) {
     };
 
     for (const auto pressure : {0.0, 35.0, 85.0, 100.0})
-        for (const auto mewiness : {0.0, 50.0, 100.0})
-            for (const auto pawClaw : {-100.0, 0.0, 100.0}) {
+        for (const auto hold : {0.0, 50.0, 100.0})
+            for (const auto punch : {-100.0, 0.0, 100.0}) {
                 SCOPED_TRACE(pressure);
-                SCOPED_TRACE(mewiness);
-                SCOPED_TRACE(pawClaw);
-                auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
-                                                test::valuesWith(kType, {{"pressure", pressure},
-                                                                         {"mewiness", mewiness},
-                                                                         {"paw_claw", pawClaw}}));
+                SCOPED_TRACE(hold);
+                SCOPED_TRACE(punch);
+                auto effect = test::makeRuntime(
+                    kType, kSampleRate, kMaximumBlockSize,
+                    test::valuesWith(kType,
+                                     {{"pressure", pressure}, {"hold", hold}, {"punch", punch}}));
 
                 // Act
                 const auto output = test::render(*effect, input, 256);
@@ -93,7 +93,7 @@ TEST(CharacterCompressorProcessorTest, KeepsTheStaticCurveMonotonic) {
         SCOPED_TRACE("speed 100");
         auto effect = test::makeRuntime(
             kType, kSampleRate, kMaximumBlockSize,
-            test::valuesWith(kType, {{"pressure", 100.0}, {"mewiness", 50.0}, {"speed", 100.0}}));
+            test::valuesWith(kType, {{"pressure", 100.0}, {"hold", 50.0}, {"speed", 100.0}}));
 
         // Act
         const auto output = test::render(*effect, input, 256);
