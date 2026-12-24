@@ -218,6 +218,27 @@ impl ProjectTimebase {
     }
 }
 
+/// Persisted loop selection. Disabled ranges retain their endpoints.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TimelineLoopRange {
+    pub enabled: bool,
+    #[ts(type = "number")]
+    pub start_tick: TimelineTick,
+    #[ts(type = "number")]
+    pub end_tick: TimelineTick,
+}
+
+/// Optional non-destructive punch recording range on the project timeline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TimelinePunchRange {
+    #[ts(type = "number")]
+    pub start_tick: TimelineTick,
+    #[ts(type = "number")]
+    pub end_tick: TimelineTick,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,25 +300,4 @@ mod tests {
                 .is_err()
         );
     }
-}
-
-/// Persisted loop selection. Disabled ranges retain their endpoints.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct TimelineLoopRange {
-    pub enabled: bool,
-    #[ts(type = "number")]
-    pub start_tick: TimelineTick,
-    #[ts(type = "number")]
-    pub end_tick: TimelineTick,
-}
-
-/// Optional non-destructive punch recording range on the project timeline.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct TimelinePunchRange {
-    #[ts(type = "number")]
-    pub start_tick: TimelineTick,
-    #[ts(type = "number")]
-    pub end_tick: TimelineTick,
 }

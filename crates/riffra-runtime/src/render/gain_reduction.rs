@@ -104,7 +104,7 @@ fn summarize_range(
         }
         total_frames += frames;
     }
-    (total_frames > 0).then(|| GainReductionSummary {
+    (total_frames > 0).then_some(GainReductionSummary {
         peak_db,
         average_db: weighted_db / total_frames as f64,
         active_ratio: active_frames as f64 / total_frames as f64,
