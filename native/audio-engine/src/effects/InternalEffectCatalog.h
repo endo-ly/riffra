@@ -16,6 +16,7 @@ namespace riffra::effects {
 enum class InternalEffectKind {
     eq,
     compressor,
+    gate,
     utility,
     transient_shaper,
     filter,
@@ -105,14 +106,16 @@ inline constexpr std::array<InternalParameterSpec, 32> eqParameters {{
 }};
 
 /// Compressor parameters in projection index order.
-inline constexpr std::array<InternalParameterSpec, 10> compressorCleanParameters {{
+inline constexpr std::array<InternalParameterSpec, 12> compressorCleanParameters {{
     {"detector", "Detector", ParameterUnit::discrete, 0.0, 1.0, 0.0, ParameterCurve::discrete, 2, {}, false},
     {"threshold_db", "Threshold", ParameterUnit::db, -60.0, 0.0, -18.0, ParameterCurve::linear, 0, {}, true},
     {"ratio", "Ratio", ParameterUnit::ratio, 1.0, 20.0, 2.0, ParameterCurve::log2, 0, {}, true},
     {"attack_ms", "Attack", ParameterUnit::ms, 0.1, 200.0, 10.0, ParameterCurve::log2, 0, {}, true},
     {"release_ms", "Release", ParameterUnit::ms, 5.0, 2000.0, 100.0, ParameterCurve::log2, 0, {}, true},
     {"knee_db", "Knee", ParameterUnit::db, 0.0, 24.0, 6.0, ParameterCurve::linear, 0, {}, true},
-    {"sc_hpf_hz", "Sidechain HPF", ParameterUnit::hz, 20.0, 500.0, 20.0, ParameterCurve::log2, 0, {}, true},
+    {"sc_mode", "Sidechain Filter", ParameterUnit::discrete, 0.0, 1.0, 0.0, ParameterCurve::discrete, 2, {}, false},
+    {"sc_freq_hz", "Sidechain Frequency", ParameterUnit::hz, 20.0, 16000.0, 20.0, ParameterCurve::log2, 0, {}, true},
+    {"sc_q", "Sidechain Q", ParameterUnit::q, 0.2, 16.0, 0.7071067811865476, ParameterCurve::log2, 0, {}, true},
     {"makeup_db", "Makeup", ParameterUnit::db, -12.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
     {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
@@ -125,6 +128,21 @@ inline constexpr std::array<InternalParameterSpec, 6> compressorCharacterParamet
     {"mewiness", "Mewiness", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
     {"paw_claw", "Paw Claw", ParameterUnit::percent, -100.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
     {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Gate parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 11> gateParameters {{
+    {"threshold_db", "Threshold", ParameterUnit::db, -80.0, 0.0, -40.0, ParameterCurve::linear, 0, {}, true},
+    {"hysteresis_db", "Hysteresis", ParameterUnit::db, 0.0, 24.0, 6.0, ParameterCurve::linear, 0, {}, true},
+    {"range_db", "Range", ParameterUnit::db, 0.0, 80.0, 80.0, ParameterCurve::linear, 0, {}, true},
+    {"ratio", "Ratio", ParameterUnit::ratio, 1.0, 20.0, 10.0, ParameterCurve::log2, 0, {}, true},
+    {"attack_ms", "Attack", ParameterUnit::ms, 0.05, 100.0, 1.0, ParameterCurve::log2, 0, {}, true},
+    {"hold_ms", "Hold", ParameterUnit::ms, 0.0, 500.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"release_ms", "Release", ParameterUnit::ms, 5.0, 4000.0, 150.0, ParameterCurve::log2, 0, {}, true},
+    {"sc_mode", "Sidechain Filter", ParameterUnit::discrete, 0.0, 1.0, 0.0, ParameterCurve::discrete, 2, {}, false},
+    {"sc_freq_hz", "Sidechain Frequency", ParameterUnit::hz, 20.0, 16000.0, 20.0, ParameterCurve::log2, 0, {}, true},
+    {"sc_q", "Sidechain Q", ParameterUnit::q, 0.2, 16.0, 0.7071067811865476, ParameterCurve::log2, 0, {}, true},
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
 
@@ -303,10 +321,11 @@ struct InternalEffectSpec final {
     std::span<const InternalParameterSpec> parameters;
 };
 
-inline constexpr std::array<InternalEffectSpec, 17> internalEffectCatalog{{
+inline constexpr std::array<InternalEffectSpec, 18> internalEffectCatalog{{
     {{InternalEffectKind::eq, InternalEffectMode::none}, "eq", "EQ", false, false, eqParameters},
     {{InternalEffectKind::compressor, InternalEffectMode::clean}, "compressor:clean", "Compressor", true, true, compressorCleanParameters},
     {{InternalEffectKind::compressor, InternalEffectMode::character}, "compressor:character", "Compressor", false, true, compressorCharacterParameters},
+    {{InternalEffectKind::gate, InternalEffectMode::none}, "gate", "Gate", true, true, gateParameters},
     {{InternalEffectKind::utility, InternalEffectMode::none}, "utility", "Utility", false, false, utilityParameters},
     {{InternalEffectKind::transient_shaper, InternalEffectMode::none}, "transient_shaper", "Transient Shaper", false, false, transientShaperParameters},
     {{InternalEffectKind::filter, InternalEffectMode::none}, "filter", "Filter", false, false, filterParameters},

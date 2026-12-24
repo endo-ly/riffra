@@ -31,6 +31,9 @@ namespace riffra::effects::test {
         case InternalEffectKind::compressor:
             projected.kind = InternalEffectKindSpec::compressor;
             break;
+        case InternalEffectKind::gate:
+            projected.kind = InternalEffectKindSpec::gate;
+            break;
         case InternalEffectKind::utility:
             projected.kind = InternalEffectKindSpec::utility;
             break;

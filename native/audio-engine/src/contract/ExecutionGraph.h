@@ -127,6 +127,7 @@ struct Vst3EffectSpec final {
 enum class InternalEffectKindSpec {
     eq,
     compressor,
+    gate,
     utility,
     transient_shaper,
     filter,
@@ -174,6 +175,8 @@ inline juce::String internalEffectKindName(const InternalEffectKindSpec kind) {
             return "eq";
         case InternalEffectKindSpec::compressor:
             return "compressor";
+        case InternalEffectKindSpec::gate:
+            return "gate";
         case InternalEffectKindSpec::utility:
             return "utility";
         case InternalEffectKindSpec::transient_shaper:

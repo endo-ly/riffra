@@ -399,6 +399,74 @@ private:
     int remaining = 0;
 };
 
+/// Second-order filter in front of a level detector.
+///
+/// A mode switch moves the coefficients across one control grid like any other
+/// frequency or quality change.
+class SidechainFilter final {
+public:
+    void prepare(const double value) noexcept {
+        sampleRate = std::max(1.0, value);
+        frequency.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
+        quality.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
+        stage.prepare();
+    }
+
+    /// Selects the band pass, normalized to 0 dB at its centre, instead of the
+    /// high pass.
+    void setBandPass(const bool selected) noexcept { bandPass = selected; }
+
+    void setFrequency(const double hz, const bool immediate) noexcept {
+        applyTarget(frequency, hz, immediate);
+    }
+
+    void setQuality(const double q, const bool immediate) noexcept {
+        applyTarget(quality, q, immediate);
+    }
+
+    void beginSegment(const int samples) noexcept {
+        frequency.advance(samples);
+        quality.advance(samples);
+        stage.moveTo(coefficients(), samples);
+    }
+
+    /// Filters one frame of both detector channels.
+    [[nodiscard]] std::array<double, 2> process(const double left, const double right) noexcept {
+        stage.advance();
+        return {stage.process(left, 0), stage.process(right, 1)};
+    }
+
+    /// Clears the filter state and settles a running coefficient move.
+    void clear() noexcept { stage.reset(); }
+
+    void reset() noexcept {
+        frequency.snapToTarget();
+        quality.snapToTarget();
+        stage.reset();
+        stage.snapTo(coefficients());
+    }
+
+private:
+    static void applyTarget(ParameterSmoother& smoother, const double value,
+                            const bool immediate) noexcept {
+        if (immediate)
+            smoother.snapTo(value);
+        else
+            smoother.setTarget(value);
+    }
+
+    [[nodiscard]] SvfCoefficients coefficients() const noexcept {
+        return bandPass ? makeBandPass(frequency.value(), sampleRate, quality.value())
+                        : makeHighPass(frequency.value(), sampleRate, quality.value());
+    }
+
+    double sampleRate = 48000.0;
+    ParameterSmoother frequency;
+    ParameterSmoother quality;
+    SvfStage stage;
+    bool bandPass = false;
+};
+
 /// Smoothed output trim every native effect applies after its dry/wet blend.
 class OutputTrim final {
 public:
@@ -530,6 +598,13 @@ private:
     double releaseExponent = 0.0;
     double level = 0.0;
 };
+
+/// One-pole coefficient reaching 63.2% of a step after `milliseconds`.
+[[nodiscard]] inline double timestepCoefficient(const double milliseconds,
+                                                const double sampleRate) noexcept {
+    const auto seconds = std::max(milliseconds, 1.0e-4) * 0.001;
+    return std::exp(-1.0 / (seconds * sampleRate));
+}
 
 /// Coefficient of a first-order all pass at `hz`.
 [[nodiscard]] inline double onePoleAllpassCoefficient(const double hz,

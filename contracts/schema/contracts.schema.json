@@ -2478,6 +2478,18 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "gate"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "utility"
             }
           },

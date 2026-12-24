@@ -37,6 +37,8 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
         case InternalEffectKindSpec::compressor:
             if (type.mode == InternalEffectModeSpec::character) return {"pressure", 80.0};
             return {"threshold_db", -36.0};
+        case InternalEffectKindSpec::gate:
+            return {"threshold_db", 0.0};
         case InternalEffectKindSpec::utility:
             return {"width", 0.0};
         case InternalEffectKindSpec::transient_shaper:

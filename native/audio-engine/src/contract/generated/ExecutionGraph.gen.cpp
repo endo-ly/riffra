@@ -220,6 +220,20 @@ static void encodeInline_InternalEffectType_Compressor(
     writer.set("mode", encodeCompressorMode(value.mode));
 }
 
+static bool decodeInline_InternalEffectType_Gate(const juce::var& value, const juce::String& path,
+                                                 InternalEffectType::Gate& output,
+                                                 juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"kind"}, error);
+}
+
+static void encodeInline_InternalEffectType_Gate(JsonObjectWriter& writer,
+                                                 const InternalEffectType::Gate& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
 static bool decodeInline_InternalEffectType_Utility(const juce::var& value,
                                                     const juce::String& path,
                                                     InternalEffectType::Utility& output,
@@ -1518,6 +1532,12 @@ bool decodeInternalEffectType(const juce::var& value, const juce::String& path,
         output.value = std::move(variant);
         return true;
     }
+    if (tag == "gate") {
+        InternalEffectType::Gate variant;
+        if (!decodeInline_InternalEffectType_Gate(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
     if (tag == "utility") {
         InternalEffectType::Utility variant;
         if (!decodeInline_InternalEffectType_Utility(value, path, variant, error)) return false;
@@ -1600,6 +1620,12 @@ juce::var encodeInternalEffectType(const InternalEffectType& value) {
                               JsonObjectWriter writer;
                               writer.set("kind", juce::var("compressor"));
                               encodeInline_InternalEffectType_Compressor(writer, variant);
+                              return writer.build();
+                          },
+                          [](const InternalEffectType::Gate& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("kind", juce::var("gate"));
+                              encodeInline_InternalEffectType_Gate(writer, variant);
                               return writer.build();
                           },
                           [](const InternalEffectType::Utility& variant) -> juce::var {

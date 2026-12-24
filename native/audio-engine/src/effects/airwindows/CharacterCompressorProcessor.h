@@ -70,9 +70,7 @@ private:
     double slewMax = 0.0;
     double lastSampleLeft = 0.0;
     double lastSampleRight = 0.0;
-    double peakReductionDb = 0.0;
-    double sumReductionDb = 0.0;
-    int measuredSamples = 0;
+    GainReductionMeter reductionMeter;
 };
 
 }  // namespace riffra::effects

@@ -43,6 +43,8 @@ function nativeEffectName(effectType: InternalEffectType): string {
       return 'EQ';
     case 'compressor':
       return 'Compressor';
+    case 'gate':
+      return 'Gate';
     case 'utility':
       return 'Utility';
     case 'transient_shaper':

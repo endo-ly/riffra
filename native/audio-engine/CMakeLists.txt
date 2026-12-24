@@ -139,6 +139,8 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/FilterProcessor.h
   src/effects/FlangerProcessor.cpp
   src/effects/FlangerProcessor.h
+  src/effects/GateProcessor.cpp
+  src/effects/GateProcessor.h
   src/effects/InternalDspPrimitives.h
   src/effects/InternalEffectCatalog.h
   src/effects/InternalEffectProcessor.h
@@ -577,6 +579,7 @@ if(BUILD_TESTING)
     tests/effects/EqProcessorTest.cpp
     tests/effects/FilterProcessorTest.cpp
     tests/effects/FlangerProcessorTest.cpp
+    tests/effects/GateProcessorTest.cpp
     tests/effects/InternalDspPrimitivesTest.cpp
     tests/effects/InternalEffectIntegrationTest.cpp
     tests/effects/InternalEffectSmokeTest.cpp

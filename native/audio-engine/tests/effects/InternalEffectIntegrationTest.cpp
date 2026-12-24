@@ -939,36 +939,45 @@ TEST(InternalEffectIntegrationTest, KeepsAReverbTailAcrossIdleSuspension) {
     }
 }
 
-TEST(InternalEffectIntegrationTest, ReportsGainReductionForACharacterCompressor) {
-    // Arrange: a character compressor under a loud steady input.
-    constexpr double kChainSampleRate = kSampleRate;
-    constexpr int kChainBlockSize = 64;
-    const auto type = effects::test::projectedType(
-        {effects::InternalEffectKind::compressor, effects::InternalEffectMode::character});
-    const auto values = effects::test::valuesWith(type, {{"pressure", 80.0}});
-    PluginChain chain;
-    juce::String error;
-    ASSERT_TRUE(chain.load({nativeEffect("fx:character", type, values)}, {}, kChainSampleRate,
-                           kChainBlockSize, PluginProcessingMode::realtime, error, "test"))
-        << error;
+TEST(InternalEffectIntegrationTest, ReportsGainReductionOfEveryEffectThatReducesTheLevel) {
+    using effects::InternalEffectKind;
+    using effects::InternalEffectMode;
+    const auto character = effects::test::projectedType(
+        {InternalEffectKind::compressor, InternalEffectMode::character});
+    const auto gate = effects::test::effectType(InternalEffectKind::gate);
+    const std::vector<std::pair<InternalEffectTypeSpec, std::vector<double>>> cases{
+        {character, effects::test::valuesWith(character, {{"pressure", 80.0}})},
+        {gate, effects::test::valuesWith(gate, {{"threshold_db", 0.0}})},
+    };
+    for (const auto& [type, values] : cases) {
+        SCOPED_TRACE(effects::test::effectName(type));
+        // Arrange: one effect under a loud steady input.
+        constexpr double kChainSampleRate = kSampleRate;
+        constexpr int kChainBlockSize = 64;
+        PluginChain chain;
+        juce::String error;
+        ASSERT_TRUE(chain.load({nativeEffect("fx:dynamics", type, values)}, {}, kChainSampleRate,
+                               kChainBlockSize, PluginProcessingMode::realtime, error, "test"))
+            << error;
 
-    // Act: render the loud sine until the meters report the settled reduction.
-    const auto input = effects::test::sine(kChainBlockSize, kChainSampleRate, 1000.0, 0.9);
-    std::array<float, kChainBlockSize> left{};
-    std::array<float, kChainBlockSize> right{};
-    const std::array<float*, 2> outputs{left.data(), right.data()};
-    std::vector<InternalEffectMeter> meters;
-    for (auto block = 0; block < 40; ++block) {
-        const std::array<const float*, 2> inputs{input.left.data(), input.right.data()};
-        chain.process(inputs.data(), 2, outputs.data(), 2, kChainBlockSize);
-        meters = chain.consumeInternalEffectMeters();
+        // Act: render the loud sine until the meters report the settled reduction.
+        const auto input = effects::test::sine(kChainBlockSize, kChainSampleRate, 1000.0, 0.9);
+        std::array<float, kChainBlockSize> left{};
+        std::array<float, kChainBlockSize> right{};
+        const std::array<float*, 2> outputs{left.data(), right.data()};
+        std::vector<InternalEffectMeter> meters;
+        for (auto block = 0; block < 40; ++block) {
+            const std::array<const float*, 2> inputs{input.left.data(), input.right.data()};
+            chain.process(inputs.data(), 2, outputs.data(), 2, kChainBlockSize);
+            meters = chain.consumeInternalEffectMeters();
+        }
+
+        // Assert: the meter carries negative peak and average reduction.
+        ASSERT_EQ(meters.size(), 1u);
+        EXPECT_EQ(meters.front().deviceId, juce::String("fx:dynamics"));
+        EXPECT_LT(meters.front().peakDb, 0.0f);
+        EXPECT_LT(meters.front().averageDb, 0.0f);
     }
-
-    // Assert: the meter carries negative peak and average reduction.
-    ASSERT_EQ(meters.size(), 1u);
-    EXPECT_EQ(meters.front().deviceId, juce::String("fx:character"));
-    EXPECT_LT(meters.front().peakDb, 0.0f);
-    EXPECT_LT(meters.front().averageDb, 0.0f);
 }
 
 }  // namespace

@@ -164,9 +164,7 @@ void CharacterCompressorProcessor::process(const InternalEffectBlock& block) noe
                 coefficient < 1.0 ? std::max(kGainReductionFloorDb,
                                              20.0 * std::log10(std::max(coefficient, 1.0e-6)))
                                   : 0.0;
-            peakReductionDb = std::min(peakReductionDb, reductionDb);
-            sumReductionDb += reductionDb;
-            ++measuredSamples;
+            reductionMeter.record(reductionDb);
 
             left *= coefficient;
             right *= coefficient;
@@ -225,21 +223,11 @@ void CharacterCompressorProcessor::reset() noexcept {
     slewMax = 0.0;
     lastSampleLeft = 0.0;
     lastSampleRight = 0.0;
-    peakReductionDb = 0.0;
-    sumReductionDb = 0.0;
-    measuredSamples = 0;
+    reductionMeter.reset();
 }
 
 InternalGainReduction CharacterCompressorProcessor::consumeGainReduction() noexcept {
-    InternalGainReduction reduction;
-    if (measuredSamples > 0) {
-        reduction.peakDb = static_cast<float>(peakReductionDb);
-        reduction.averageDb = static_cast<float>(sumReductionDb / measuredSamples);
-    }
-    peakReductionDb = 0.0;
-    sumReductionDb = 0.0;
-    measuredSamples = 0;
-    return reduction;
+    return reductionMeter.consume();
 }
 
 }  // namespace riffra::effects

@@ -148,6 +148,9 @@ inline InternalEffectTypeSpec projectInternalEffectType(const wire::InternalEffe
             } else if constexpr (std::is_same_v<T, wire::InternalEffectType::Compressor>) {
                 result.kind = InternalEffectKindSpec::compressor;
                 result.mode = projectCompressorMode(value.mode);
+            } else if constexpr (std::is_same_v<T, wire::InternalEffectType::Gate>) {
+                result.kind = InternalEffectKindSpec::gate;
+                result.mode = InternalEffectModeSpec::none;
             } else if constexpr (std::is_same_v<T, wire::InternalEffectType::Utility>) {
                 result.kind = InternalEffectKindSpec::utility;
                 result.mode = InternalEffectModeSpec::none;

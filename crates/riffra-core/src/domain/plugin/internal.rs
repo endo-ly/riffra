@@ -23,6 +23,7 @@ use ts_rs::TS;
 pub enum InternalEffectType {
     Eq,
     Compressor(CompressorMode),
+    Gate,
     Utility,
     TransientShaper,
     Filter,
@@ -138,6 +139,7 @@ impl InternalEffectType {
         match self {
             Self::Eq => "eq",
             Self::Compressor(_) => "compressor",
+            Self::Gate => "gate",
             Self::Utility => "utility",
             Self::TransientShaper => "transient_shaper",
             Self::Filter => "filter",
@@ -163,6 +165,7 @@ impl InternalEffectType {
             Self::Reverb(ReverbMode::Plate) => Some("plate"),
             Self::Reverb(ReverbMode::Ambient) => Some("ambient"),
             Self::Eq
+            | Self::Gate
             | Self::Utility
             | Self::TransientShaper
             | Self::Filter
@@ -186,6 +189,7 @@ impl InternalEffectType {
             Self::Reverb(ReverbMode::Plate) => "reverb:plate",
             Self::Reverb(ReverbMode::Ambient) => "reverb:ambient",
             Self::Eq
+            | Self::Gate
             | Self::Utility
             | Self::TransientShaper
             | Self::Filter
@@ -463,7 +467,7 @@ impl InternalEffect {
 
 /// The parameter tables of every native effect.
 pub struct InternalEffectCatalog {
-    specs: [InternalEffectSpec; 17],
+    specs: [InternalEffectSpec; 18],
 }
 
 static CATALOG: LazyLock<InternalEffectCatalog> = LazyLock::new(InternalEffectCatalog::build);
@@ -528,6 +532,13 @@ impl InternalEffectCatalog {
                     supports_sidechain: false,
                     reports_gain_reduction: true,
                     parameters: compressor_character_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Gate,
+                    display_name: "Gate",
+                    supports_sidechain: true,
+                    reports_gain_reduction: true,
+                    parameters: gate_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Utility,
@@ -789,8 +800,37 @@ fn eq_parameters() -> Vec<InternalParameterSpec> {
     parameters
 }
 
+/// Parameters of the filter in front of a level detector.
+fn sidechain_filter_parameters() -> [InternalParameterSpec; 3] {
+    [
+        choice(
+            "sc_mode",
+            "Sidechain Filter",
+            &["high_pass", "band_pass"],
+            "high_pass",
+            false,
+        ),
+        number(
+            "sc_freq_hz",
+            "Sidechain Frequency",
+            ParameterUnit::Hz,
+            (20.0, 16_000.0),
+            20.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "sc_q",
+            "Sidechain Q",
+            ParameterUnit::Q,
+            (0.2, 16.0),
+            std::f64::consts::FRAC_1_SQRT_2,
+            ParameterCurve::Log2,
+        ),
+    ]
+}
+
 fn compressor_clean_parameters() -> Vec<InternalParameterSpec> {
-    vec![
+    let mut parameters = vec![
         choice("detector", "Detector", &["peak", "rms"], "peak", false),
         number(
             "threshold_db",
@@ -832,14 +872,9 @@ fn compressor_clean_parameters() -> Vec<InternalParameterSpec> {
             6.0,
             ParameterCurve::Linear,
         ),
-        number(
-            "sc_hpf_hz",
-            "Sidechain HPF",
-            ParameterUnit::Hz,
-            (20.0, 500.0),
-            20.0,
-            ParameterCurve::Log2,
-        ),
+    ];
+    parameters.extend(sidechain_filter_parameters());
+    parameters.extend([
         number(
             "makeup_db",
             "Makeup",
@@ -864,7 +899,79 @@ fn compressor_clean_parameters() -> Vec<InternalParameterSpec> {
             0.0,
             ParameterCurve::Linear,
         ),
-    ]
+    ]);
+    parameters
+}
+
+fn gate_parameters() -> Vec<InternalParameterSpec> {
+    let mut parameters = vec![
+        number(
+            "threshold_db",
+            "Threshold",
+            ParameterUnit::Db,
+            (-80.0, 0.0),
+            -40.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "hysteresis_db",
+            "Hysteresis",
+            ParameterUnit::Db,
+            (0.0, 24.0),
+            6.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "range_db",
+            "Range",
+            ParameterUnit::Db,
+            (0.0, 80.0),
+            80.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "ratio",
+            "Ratio",
+            ParameterUnit::Ratio,
+            (1.0, 20.0),
+            10.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "attack_ms",
+            "Attack",
+            ParameterUnit::Ms,
+            (0.05, 100.0),
+            1.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "hold_ms",
+            "Hold",
+            ParameterUnit::Ms,
+            (0.0, 500.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "release_ms",
+            "Release",
+            ParameterUnit::Ms,
+            (5.0, 4_000.0),
+            150.0,
+            ParameterCurve::Log2,
+        ),
+    ];
+    parameters.extend(sidechain_filter_parameters());
+    parameters.push(number(
+        "output_db",
+        "Output",
+        ParameterUnit::Db,
+        (-24.0, 24.0),
+        0.0,
+        ParameterCurve::Linear,
+    ));
+    parameters
 }
 
 fn utility_parameters() -> Vec<InternalParameterSpec> {
@@ -1827,10 +1934,28 @@ mod tests {
                 "attack_ms",
                 "release_ms",
                 "knee_db",
-                "sc_hpf_hz",
+                "sc_mode",
+                "sc_freq_hz",
+                "sc_q",
                 "makeup_db",
                 "mix",
                 "output_db",
+            ]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Gate),
+            [
+                "threshold_db",
+                "hysteresis_db",
+                "range_db",
+                "ratio",
+                "attack_ms",
+                "hold_ms",
+                "release_ms",
+                "sc_mode",
+                "sc_freq_hz",
+                "sc_q",
+                "output_db"
             ]
         );
         assert_eq!(
@@ -2073,6 +2198,7 @@ mod tests {
                 InternalEffectType::Eq,
                 InternalEffectType::Compressor(CompressorMode::Clean),
                 InternalEffectType::Compressor(CompressorMode::Character),
+                InternalEffectType::Gate,
                 InternalEffectType::Utility,
                 InternalEffectType::TransientShaper,
                 InternalEffectType::Filter,
@@ -2092,7 +2218,7 @@ mod tests {
         assert_eq!(parameter_ids(InternalEffectType::Eq).len(), 32);
         assert_eq!(
             parameter_ids(InternalEffectType::Compressor(CompressorMode::Clean)).len(),
-            10
+            12
         );
         assert_eq!(parameter_ids(InternalEffectType::Utility).len(), 7);
         assert_eq!(parameter_ids(InternalEffectType::TransientShaper).len(), 6);
@@ -2100,9 +2226,12 @@ mod tests {
         assert_eq!(parameter_ids(InternalEffectType::Delay).len(), 11);
         assert_eq!(parameter_ids(InternalEffectType::Phaser).len(), 10);
         assert_eq!(parameter_ids(InternalEffectType::Flanger).len(), 9);
-        assert!(InternalEffectCatalog::supports_sidechain(
-            InternalEffectType::Compressor(CompressorMode::Clean)
-        ));
+        for effect_type in [
+            InternalEffectType::Compressor(CompressorMode::Clean),
+            InternalEffectType::Gate,
+        ] {
+            assert!(InternalEffectCatalog::supports_sidechain(effect_type));
+        }
         for effect_type in [
             InternalEffectType::Eq,
             InternalEffectType::Compressor(CompressorMode::Character),
@@ -2193,6 +2322,7 @@ mod tests {
         for kind in [
             "eq",
             "compressor",
+            "gate",
             "utility",
             "transient_shaper",
             "filter",
@@ -2373,6 +2503,7 @@ namespace riffra::effects {
 enum class InternalEffectKind {
     eq,
     compressor,
+    gate,
     utility,
     transient_shaper,
     filter,
@@ -2458,6 +2589,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
         match effect_type {
             InternalEffectType::Eq => "InternalEffectKind::eq",
             InternalEffectType::Compressor(_) => "InternalEffectKind::compressor",
+            InternalEffectType::Gate => "InternalEffectKind::gate",
             InternalEffectType::Utility => "InternalEffectKind::utility",
             InternalEffectType::TransientShaper => "InternalEffectKind::transient_shaper",
             InternalEffectType::Filter => "InternalEffectKind::filter",
@@ -2486,6 +2618,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             InternalEffectType::Reverb(ReverbMode::Plate) => "InternalEffectMode::plate",
             InternalEffectType::Reverb(ReverbMode::Ambient) => "InternalEffectMode::ambient",
             InternalEffectType::Eq
+            | InternalEffectType::Gate
             | InternalEffectType::Utility
             | InternalEffectType::TransientShaper
             | InternalEffectType::Filter
@@ -2540,6 +2673,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             InternalEffectType::Eq => "eq",
             InternalEffectType::Compressor(CompressorMode::Clean) => "compressorClean",
             InternalEffectType::Compressor(CompressorMode::Character) => "compressorCharacter",
+            InternalEffectType::Gate => "gate",
             InternalEffectType::Utility => "utility",
             InternalEffectType::TransientShaper => "transientShaper",
             InternalEffectType::Filter => "filter",
