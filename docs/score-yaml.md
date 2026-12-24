@@ -32,7 +32,7 @@ meta:
 - `reference_octave`: 音符 `1` が属する既定オクターブ（省略時 `4`、C4＝MIDI ノート 60、`-1..=9`）
 - `gate`: 生成音符の基本音価へ掛ける倍率（0 より大きく 1 以下、省略時 `1`）
 - `fade_out_seconds`: 楽曲全体のフェードアウト秒数（0 以上、省略時 `0`）
-- `master`: 記述する場合は `target_lufs`（`-70.0..=-5.0`）と `max_true_peak_db`（`-9.0..=0.0`）が必須。`target_lra_lu`（`>= 0.0`）は任意。これらは完成目標であり、`mix.master`（9 章）とは区別する
+- `master`: 記述する場合は `target_lufs`（`-70.0..=-5.0`）と `max_true_peak_db`（`-9.0..=0.0`）が必須。`target_lra_lu`（`>= 0.0`）は任意。書き出した音の測定値と比べる目標であり、音は変えない。音量や天井は `mix.master`（9 章）のゲインとエフェクトで決める
 - `sample_rate`、`block_size`、`tail_seconds`、出力先は実行条件であり楽譜には持たせない
 
 `form` の各項目は `{section, bars, tonic}` を必須とし、`scale`、`bpm`、`meter`、`last_bar_quarters`、`swing` を追加できる。テンポと拍子は曲頭で `meta` の値を採用し、`form` で変更した場合は後続セクションにも引き継ぐ。
@@ -614,7 +614,7 @@ instruments:
             attack_ms: 12
             release_ms: 120
             knee_db: 6
-            sc_hpf_hz: 100
+            sc_freq_hz: 100
             makeup_db: 2.0
             mix: 85
       - id: vocal-tape
@@ -625,13 +625,13 @@ instruments:
       - id: vocal-clip
         native:
           type: clipper
-          params: { boost_db: 4.5, ceiling_db: -0.3, clip_mode: normal }
+          params: { boost_db: 4.5, ceiling_db: -0.3, output_mode: normal }
 ```
 
 Bus と Master では `mix.buses.<id>.effects` と `mix.master.effects` に同じ形で並べる。
 
 - `vst3` と `native` の同時指定・両方省略はエラー。
-- `native` は `type`、任意の `mode`、任意の `params` を持つ。`type` は `eq`・`compressor`・`utility`・`transient_shaper`・`filter`・`delay`・`phaser`・`flanger`・`clipper`・`saturator`・`bitcrusher`・`reverb`・`chorus`。モードを持つのは `compressor`（`clean`／`character`、省略時 `clean`）・`saturator`（`tape`／`drive`／`wavefold`、省略時 `tape`）・`reverb`（`plate`／`ambient`、省略時 `plate`）だけで、モードを持たないエフェクトへの `mode` 指定はエラー。書き出しでは、モードを持つ3種には常に `mode` を明示する。
+- `native` は `type`、任意の `mode`、任意の `params` を持つ。`type` は `eq`・`compressor`・`gate`・`limiter`・`utility`・`transient_shaper`・`filter`・`delay`・`phaser`・`flanger`・`tremolo`・`clipper`・`saturator`・`bitcrusher`・`reverb`・`chorus`。モードを持つのは `compressor`（`clean`／`character`、省略時 `clean`）・`saturator`（`tape`／`drive`／`wavefold`、省略時 `tape`）・`reverb`（`plate`／`room`／`ambient`、省略時 `plate`）だけで、モードを持たないエフェクトへの `mode` 指定はエラー。書き出しでは、モードを持つ3種には常に `mode` を明示する。
 - `params` は安定パラメータ ID から物理値への対応。省略したパラメータはカタログの既定値になる（`eq` の既定値は完全なフラット）。未定義の ID、型不一致、非有限値、範囲外の数値、未登録の離散ラベルはエラー。
 - 内蔵エフェクトの値は物理単位（Hz・dB・ms・%・比率・Q・度）で書く。離散パラメータはラベル文字列で書き（`filter_type: low_pass`、`note_division: 1/8d`）、YAML 数値を書いた場合（`hpf_slope: 24`、`stages: 6`）は同じ表記のラベルとして照合する。
 - `delay` のルーティングは `mode` と区別するため `routing`（`stereo` / `ping_pong`）で指定する。
@@ -726,14 +726,18 @@ mix:
     room: { kind: return, effects: [{ id: reverb, vst3: { plugin: Example Reverb } }] }
   sidechain:
     - { from: drums, to: { instrument: bass, effect: duck }, level_db: 0, position: post }
-  master: { gain_db: -1, effects: [{ id: limiter, vst3: { plugin: Example Limiter } }] }
+  master:
+    {
+      gain_db: -1,
+      effects: [{ id: limiter, native: { type: limiter, params: { ceiling_db: -1 } } }],
+    }
 ```
 
 - `mix.tracks` のキーは通常楽器 ID、Audio Track の楽器 ID、または Kit ID。通常楽器と Audio Track の `gain_db` / `pan` は `instruments` 側が正本であり、`mix.tracks` での再指定はエラー。キット全体の `gain_db` / `pan` は `mix.tracks.<kit>` に置く。
 - `output` は既存の Group Bus または `master`（省略時 `master`）。
 - `sends` のキーは Return Bus。値は dB 数値（`post`、`enabled: true`）または `{level_db, position, enabled}`（`position: pre | post` 既定 `post`、`enabled` 既定 `true`）。
 - `mix.buses.<id>` は `{kind: group | return, gain_db: 0, pan: 0, effects: []}`。Bus の主出力は Master 固定（Bus→Bus、Group→Return、Bus からの Send は不可）。
-- `mix.sidechain[]` は `{from, to, level_db, position, enabled}`。`from` は楽器またはキット、`to` は `{instrument, effect}` / `{kit, effect}` / `{bus, effect}` / `{master: true, effect}`。宛先が sidechain 非対応、または送り元と宛先が同一トラックの場合はエラー。内蔵エフェクトを宛先にできるのは、補助入力を宣言する `compressor` だけである。sidechain は信号の配線で、それ自体は音量を下げない。キックに合わせて音量を下げるのはダッキングで書く。
+- `mix.sidechain[]` は `{from, to, level_db, position, enabled}`。`from` は楽器またはキット、`to` は `{instrument, effect}` / `{kit, effect}` / `{bus, effect}` / `{master: true, effect}`。宛先が sidechain 非対応、または送り元と宛先が同一トラックの場合はエラー。内蔵エフェクトを宛先にできるのは、補助入力を持つ `compressor` の `clean` と `gate` だけである。sidechain は信号の配線で、それ自体は音量を下げない。キックに合わせて音量を下げるのはダッキングで書く。
 - `mix.master.gain_db` は `-90..=0` dB。`mix.master.effects` はマスターのエフェクトチェイン。
 
 ### 9.2 オートメーション (`mix.automation`)
@@ -803,7 +807,7 @@ mix:
 | ルート                                                   | `meta,form,time_changes,sections,phrases,drums,instruments,kits,mix,notes,lyrics`                                                                                                                                | 全て定義済み、追加は禁止。`lyrics` は未実装拡張                                      |
 | `meta`                                                   | `title,bpm,meter,tuning,reference_octave,gate,swing,master,fade_out_seconds`                                                                                                                                     | `tuning` 省略時 `12edo`（`12edo` のみ受理）                                          |
 | `meta.swing` / `form[].swing` / `instruments.<id>.swing` | `subdivision,ratio`                                                                                                                                                                                              | グリッドのスウィング                                                                 |
-| `meta.master`                                            | `target_lufs,max_true_peak_db,target_lra_lu`                                                                                                                                                                     | 完成目標（`target_lufs`, `max_true_peak_db` 必須）                                   |
+| `meta.master`                                            | `target_lufs,max_true_peak_db,target_lra_lu`                                                                                                                                                                     | 書き出した音と比べる目標（`target_lufs`, `max_true_peak_db` 必須）                   |
 | `form[]`                                                 | `section,bars,tonic,scale,bpm,meter,last_bar_quarters,swing`                                                                                                                                                     | 曲中の出現と時間正本（`section,bars,tonic` 必須）                                    |
 | `time_changes[]`                                         | `at,bpm,over_quarters`                                                                                                                                                                                           | 曲中のテンポ変更と漸次変化（`at` はセクション相対または曲頭絶対小節）                |
 | `sections.<name>`                                        | `from,chords,parts,drums,audio_clips,events,velocity,notes`                                                                                                                                                      | 1 セクションの演奏・音声宣言                                                         |

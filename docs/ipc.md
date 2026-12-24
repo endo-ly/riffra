@@ -95,7 +95,7 @@ Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `runtime-startup-finished`  | ランタイム初期化完了(セーフモードでは即通知)                                                                                     |
 | `audio-status`              | デバイス・コールバック・安全ミュート理由・MIDI・Preview・音声診断の状態                                                          |
-| `audio-meters`              | Project ID・入出力ピーク・無効サンプル数・ミュート理由(Active Project と一致するフレームのみ採用)                                |
+| `audio-meters`              | Project ID・入出力ピーク・0 dBFS 超過サンプル数・無効サンプル数・ミュート理由(Active Project と一致するフレームのみ採用)         |
 | `transport-status`          | 再生状態・位置・audio clock・現役グラフの sample rate・適用済み命令番号・録音状態・instrument faults                             |
 | `runtime-projection-status` | 非同期の投影状態(`queued` / `preparing` / `active` / `failed`)、現役投影の診断、世代・音声環境リビジョン                         |
 | `runtime-restarted`         | サイドカー再起動(世代番号)。Rust が最新スナップショットを再投影する                                                              |
@@ -114,7 +114,7 @@ Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で
 
 ### 5.1 接続・プロトコル版・封筒
 
-`riffra-engine --serve` は JSON Lines(stdin/stdout)で通信し、起動完了時にプロトコル版(`SIDECAR_PROTOCOL_VERSION: 6`)と初期 `AudioStatus` を含む `ready` イベントを 1 回送る。両方向とも契約スキーマに厳密に従う JSON だけを受理し、欠けうる値は `null` でキーを保持する。
+`riffra-engine --serve` は JSON Lines(stdin/stdout)で通信し、起動完了時にプロトコル版(`SIDECAR_PROTOCOL_VERSION: 7`)と初期 `AudioStatus` を含む `ready` イベントを 1 回送る。両方向とも契約スキーマに厳密に従う JSON だけを受理し、欠けうる値は `null` でキーを保持する。
 
 ```jsonc
 // Rust → C++
@@ -137,7 +137,7 @@ Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で
 | `projection` | `prepareTimelineSnapshot`、`commitTimelineSnapshot`、`discardTimelineSnapshot`、`waitForTimelineIdle`、`openRig`、`closeRig`                                                                                                                                                                     | `timeline*Ack` / `rigAck`                                 |
 | `ephemeral`  | トランスポート(`playTimeline` 等)、MIDI(`*MidiListening`・`setLiveMidiTarget`・`*TrackMidi`)、一時値(`previewMasterGainDb`・`previewChannelMix`・`previewSendLevel`・`previewAutomationValue`・`setInternalEffectPreviewParams`・`previewDeviceParameter`)、エディタ開閉、試聴、録音、テイク比較 | `transportAccepted` / `mixAck` / `deviceAck` / 各対応応答 |
 | `query`      | `status`、`getDeviceStatus`、`getDeviceParameters`、`getDeviceParameterValueForText`、`getDeviceParameterDisplayValue`、`getDevicePrograms`、`getPluginState`                                                                                                                                    | 各対応応答                                                |
-| `lifecycle`  | `setEmergencyMute`、`setFeedbackProtection`、`setEngineTransitionMute`、`recoverAudioDevice`、`setAudioDriver`                                                                                                                                                                                   | `audioStatus`                                             |
+| `lifecycle`  | `setEmergencyMute`、`setFeedbackProtection`、`resetOutputOverload`、`setEngineTransitionMute`、`recoverAudioDevice`、`setAudioDriver`                                                                                                                                                            | `audioStatus`                                             |
 
 - `projection` は不変の版付き投影だけを運び、デバイスのパラメータ・バイパス・プログラム・状態はすべてこの経路で反映する。エディタ開閉・試聴と同じ直列キューで実行し、`query` は確定済みの現役グラフを読む
 - `ephemeral` の一時値は現役グラフへの適用に留め、正準状態は変えない([audio-engine.md](audio-engine.md)「ミキサーの一時値」)。リアルタイムの一時値はキューを待たず即座に適用する
@@ -166,10 +166,10 @@ Host のレンダリングジョブは要求ごとに `riffra-engine --render` �
 
 | 項目       | 契約                                                                                                                |
 | ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| 要求・応答 | stdin へ JSON 1 行(`renderTimelineOffline`・`protocolVersion: 6`)を送り、stdout から完了またはエラーを 1 行受け取る |
+| 要求・応答 | stdin へ JSON 1 行(`renderTimelineOffline`・`protocolVersion: 7`)を送り、stdout から完了またはエラーを 1 行受け取る |
 | 取消と異常 | Host は要求中 stdin を開き続け、クローズでキャンセルを伝える。異常終了や応答不一致時は途中出力の WAV を破棄する     |
 
-測定とマスタリングの規則は [audio-engine.md](audio-engine.md)「オフラインレンダリング」を参照。
+出力レベル・測定・ラウドネス目標の規則は [audio-engine.md](audio-engine.md)「オフラインレンダリング」を参照。
 
 ---
 

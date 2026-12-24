@@ -4,10 +4,11 @@
 
 Riffra's native effects `clipper`, `saturator` (modes `tape`, `drive`, and
 `wavefold`), `compressor` (mode `character`), `bitcrusher`, `reverb` (modes
-`plate` and `ambient`), and `chorus` incorporate algorithms from
+`plate`, `room`, and `ambient`), and `chorus` incorporate algorithms from
 [Airwindows](https://github.com/airwindows/airwindows), used under the MIT
 License. The incorporated algorithms are ADClip8, ToTape8, PurestDrive,
-Fracture2, Pressure5, DeRez3, kPlateA, Galactic3, and ChorusEnsemble.
+Fracture2, Pressure5, DeRez3, kPlateA, kWoodRoom, Galactic3, and
+ChorusEnsemble.
 
 MIT License
 

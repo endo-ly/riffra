@@ -123,14 +123,14 @@ Project は DataRoot 配下の `projects/<project-id>/` に保存する制作単
 
 ミキサーは Master のエフェクト列、Group バス、Return バス、Track から Return への並列 Send、Track から Effect Device への SidechainSend を管理する。Group は Track の主出力先(未指定時は Master)、Return は並列 Send の宛先として役割を分ける。
 
-| 項目               | 契約                                                                                                                                                     |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 音量・パンの値域   | Master は `-90.0..=0.0` dB、クリップ・Track・Bus・Send は `-90.0..=24.0` dB、Pan は `-1.0..=1.0` の有限値とする                                          |
-| 経路と一意性       | Send は既存 Track から既存 Return への 1 対 1 経路とし、SidechainSend も同一の送信元 Track と宛先 Device の組を 1 つに限る                               |
-| 非循環グラフ       | External Audio と SidechainSend は循環を持たない有向グラフ(DAG)を構成し、送信元と宛先には異なるトラックを指定する                                        |
-| SidechainSend 宛先 | 内蔵エフェクトは補助入力対応のもの(`compressor` の `clean`)に限り、VST3 は実行時に補助入力能力を検証する                                                 |
-| 削除と複製の整合   | 削除時は依存する Send・AutomationLane・SidechainSend を整理し、使用中 Bus の削除は参照元を示して拒否する。Track 複製時は接続と Lane を新 ID へ付け替える |
-| Mixdown と書き出し | 楽曲終端・フェード・Loudness 目標は曲の中身に持ち、Tail・Sample Rate・Block Size は作業状態に持つ                                                        |
+| 項目               | 契約                                                                                                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 音量・パンの値域   | Master は `-90.0..=0.0` dB、クリップ・Track・Bus・Send は `-90.0..=24.0` dB、Pan は `-1.0..=1.0` の有限値とする                                                                |
+| 経路と一意性       | Send は既存 Track から既存 Return への 1 対 1 経路とし、SidechainSend も同一の送信元 Track と宛先 Device の組を 1 つに限る                                                     |
+| 非循環グラフ       | External Audio と SidechainSend は循環を持たない有向グラフ(DAG)を構成し、送信元と宛先には異なるトラックを指定する                                                              |
+| SidechainSend 宛先 | 内蔵エフェクトは補助入力対応のもの(`compressor` の `clean` と `gate`)に限り、VST3 は実行時に補助入力能力を検証する                                                             |
+| 削除と複製の整合   | 削除時は依存する Send・AutomationLane・SidechainSend を整理し、使用中 Bus の削除は参照元を示して拒否する。Track 複製時は接続と Lane を新 ID へ付け替える                       |
+| Mixdown と書き出し | 楽曲終端・フェード・Loudness 目標(`mastering`)は曲の中身に持ち、Tail・Sample Rate・Block Size は作業状態に持つ。`mastering` は完成音の測定値と比べる値で、書き出す音を変えない |
 
 全体の書き出し長は楽曲終端設定とクリップ終端の大きい方へ Tail を加えた長さとし、最終 Mix へフェードを 1 回適用する。
 
