@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -84,6 +85,18 @@ bool normalizeFile(const juce::File& source, const juce::File& destination,
     }
     writer.reset();
     return true;
+}
+
+/// Raises `peak` over the range and returns the index of its first non-finite frame, if any.
+std::optional<int> scanOutput(const juce::AudioBuffer<float>& buffer, const int start,
+                              const int count, float& peak) noexcept {
+    const auto* const left = buffer.getReadPointer(0, start);
+    const auto* const right = buffer.getReadPointer(1, start);
+    for (int frame = 0; frame < count; ++frame) {
+        if (!std::isfinite(left[frame]) || !std::isfinite(right[frame])) return frame;
+        peak = std::max({peak, std::abs(left[frame]), std::abs(right[frame])});
+    }
+    return std::nullopt;
 }
 
 bool hostsPlugins(const ExecutionGraph& graph) noexcept {
@@ -413,9 +426,14 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
                     const auto& source = master || (plan.stems.empty() && plan.captures.empty())
                                              ? buffer
                                              : engine->captureBuffer(i);
-                    for (int channel = 0; channel < 2; ++channel)
-                        output.peak = std::max(
-                            output.peak, source.getMagnitude(channel, offsetInBlock, writeCount));
+                    if (const auto invalid =
+                            scanOutput(source, offsetInBlock, writeCount, output.peak)) {
+                        const auto frame = static_cast<double>(writtenFrames) + *invalid;
+                        error = "Offline Render produced a non-finite sample at " +
+                                juce::String(frame / plan.sampleRate, 3) +
+                                " s: " + output.destination.getFullPathName();
+                        return false;
+                    }
                     if (!output.writer->writeFromAudioSampleBuffer(source, offsetInBlock,
                                                                    writeCount)) {
                         error = "Offline Render WAV could not be written: " +
