@@ -46,7 +46,7 @@ public:
     [[nodiscard]] std::shared_ptr<LivePluginRack> findRack(const juce::String& deviceId);
     [[nodiscard]] juce::String rigId();
     [[nodiscard]] std::uint64_t revision();
-    /// Returns the gain reduction meters of any native compressor in the active rig.
+    /// Returns the gain reduction meters of the native effects in the active rig.
     [[nodiscard]] std::vector<InternalEffectMeter> consumeInternalEffectMeters() const;
 
     // Audio thread only.

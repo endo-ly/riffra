@@ -33,7 +33,7 @@
 | `gate`        | `Gate`         | `true`               | `true`                   |
 | `limiter`     | `Limiter`      | `false`              | `true`                   |
 | `tremolo`     | `Tremolo`      | `false`              | `false`                  |
-| `reverb:room` | `Room Reverb`  | `false`              | `false`                  |
+| `reverb:room` | `Reverb`       | `false`              | `false`                  |
 
 - `InternalEffectSpec` に `reports_gain_reduction: bool` を加える。`true` は `compressor` の 2 モード・`gate`・`limiter` だけとする。
 - `mode_name()` 末尾の `_ => None` は、モードを持たない種別をすべて列挙する形へ変える。
@@ -201,7 +201,7 @@ EARLY = 0,3,8,11,12,15,27,30,30,33,68,96,100,109,154,169,169,173,
 - 段 `s`、線 `j` の要素番号は、左が `3s + j`、右が `3j + (2 − s)`
 - 段の間は `h[i]·3 − 2·Σh`、最終段の先頭の線に同じ混合をした値へ `−0.0625` を掛けて初期反射 `er` とする
 - 後段の入力は `in − er`
-- `distance` が変わったら、もう一方の遅延網を消去して新しい長さで動かし、100 ms の直線で `er` を入れ替える。途中で再び変わった場合は、完了後に最新の値へもう一度入れ替える
+- `distance` が変わったら、もう一方の遅延網を消去して新しい長さで動かし、その網が満ちるまで待ってから、100 ms の直線で `er` を入れ替える。途中で再び変わった場合は、完了後に最新の値へもう一度入れ替える
 
 **後部残響**：6 線 6 段。
 
@@ -214,7 +214,7 @@ T0 = 154,832,109,685,33,12, 27,30,339,499,296,169, 169,831,15,411,238,68,
 - 段の間は `h[i]·3 − Σh`
 - 先頭段の線 `j` へ、反対チャンネルの帰還 `feedback[(j + 1) mod 6]·g` を加える。`g = (1 − (1 − decay)^1.618033988749895)·0.00130208333333`
 - 帰還は 1 次の低域通過を通す。遮断周波数は `20000·(1000/20000)^damping` Hz、上限は残響網の速度の 0.49 倍。`damping` が 0 のときは通さない
-- 網の出力は `最終段の先頭/512·0.5 + er·early_level²`
+- 帰還と網の出力には、最終段にも段の間と同じ混合をした値を使う。網の出力は `先頭の線/512·0.5 + er·early_level²`
 
 **出力の復元**：網の直近 3 出力を新しい順に `A, B, C`、`X = k/N`（`k` は段を進めてからのサンプル数）として、`cb = C(1−X) + B·X`、`ba = B(1−X) + A·X`、`wet = −0.1577·(B + cb(1−X) + ba·X)`。係数は、既定値での 200 Hz 〜 5 kHz の Wet の電力を入力と同じにする値である。
 
@@ -278,7 +278,7 @@ T0 = 154,832,109,685,33,12, 27,30,339,499,296,169, 169,831,15,411,238,68,
 3. `OutputOverload` を立て、`resetGainOnNextCallback` を真にする
 4. 試聴とタイムラインのパニックを、フィードバック検知と同じ手順で行う
 
-3 と 4 はフィードバック検知の分岐と共通の非公開関数 `tripProtection(MuteReason)` にまとめる。プラグイン試聴とリグは、ミュート中は処理されないので、ここでは触らず解除時に初期化する。
+遅延補正の線に残った非有限値が解除後に再び出ないよう、タイムラインのパニックは再生の遅延線も消去する。3 と 4 はフィードバック検知の分岐と共通の非公開関数 `tripProtection(MuteReason)` にまとめる。プラグイン試聴とリグは、ミュート中は処理されないので、ここでは触らず解除時に初期化する。
 
 `AudioMetrics::recordSilencedBlock` は出力ピークを 0 に戻さない。止めた瞬間のピークを、次のメーター送信まで残すためである。
 
@@ -294,6 +294,8 @@ T0 = 154,832,109,685,33,12, 27,30,339,499,296,169, 169,831,15,411,238,68,
 2. `juce::MessageManager::callSync` で、`TimelineEngine::resetPluginDevices()`、`RigEngine::resetDevices()`、`PluginAudition::resetDevice()` を呼ぶ。`callSync` が失敗したら、コード `audio.resetUnavailable`、文言 `The audio devices could not be reset; the mute remains on.` を返し、ミュートを保つ
 3. `AudioRenderPipeline::clearOutputOverload()` で `OutputOverload` だけを下ろす
 4. `audioStatus` を返す
+
+`OutputOverload` が立っていなければ、音声スレッドがデバイスを処理しているので、手順 1〜3 を行わず状態だけを返す。
 
 `RigEngine::resetDevices()` は公開中のチェーンを、`PluginAudition::resetDevice()` は設置中のラックを `Use` で保持して `reset()` する。どちらも無ければ何もしない。手順 1 の完了後は、`OutputOverload` が立っている限り音声スレッドがこれらを処理しないので、初期化と競合しない。
 
@@ -326,7 +328,7 @@ Offline Render produced a non-finite sample at <秒、小数 3 桁> s: <出力�
 
 - `mastering::master()` と `mastering/dsp.rs`、`master()` だけが使う型・関数・テストを削除する。これにより呼び出し元が無くなる `analysis/measurement.rs` の関数・型も削除する。残る `measure_output` は `render/measurement.rs` へ移し、`mastering.rs` を無くす
 - `PlanOutput` から `mastering` を削除する。`render_plan_output` の戻り値は警告の `Vec<String>` だけにする
-- `measure_output(path, sample_rate, target, section_plan, cancelled)` は `(AudioMeasurements, Option<Box<MasteringReport>>, Vec<String>)` を返す。目標があり、測定できたときだけ `MasteringReport` を作る
+- `measure_output(path, sample_rate, target, section_plan, cancelled)` は 測定値・`Option<Box<MasteringReport>>`・警告を持つ `MeasuredOutput` を返す。目標があり、測定できたときだけ `MasteringReport` を作る
 - `MasteringReport` は `target` と `deviation` だけにする
 - 目標があっても、無音のように測定できないときは失敗させず、警告 `loudness target could not be checked: <理由>` を足す
 - 目標との差の警告 3 種は文言・しきい値とも変えない。`true peak measurement required output gain correction` は削除する
@@ -355,6 +357,7 @@ Offline Render produced a non-finite sample at <秒、小数 3 桁> s: <出力�
 - `AudioDiagnosticsOutput` と `AudioDiagnostics` は `clipped_samples` を持ち、リミッターの 2 項目を持たない
 - CLI の診断表示は、Safety に `Output Overload`、Output に `Clipped Samples` を出し、`Pre-Limiter Peak`・`Limiter Reduction`・`Hard Clips` を削除する
 - MCP `audio_safety` に `action("output_overload_reset", "audio.output-overload.reset")` を加え、説明を `Engage emergency mute, or reset feedback or output overload protection.` にする
+- CLI に `riffra audio reset-output-overload` を加える
 - `--normalize` のヘルプは `applies peak normalization to 0.98 of full scale` とする
 
 ### 6.3 Desktop
@@ -366,7 +369,7 @@ Offline Render produced a non-finite sample at <秒、小数 3 桁> s: <出力�
 | `app/layout/GlobalControlBar`  | `isOutputOverloadActive` のとき、`Reset overload` ボタン（`aria-label` は `Reset output overload protection`）を出す。フィードバックの解除ボタンとは独立に表示する                                                                              |
 | `session/commands/actions.ts`  | `resetOutputOverload` を加える。失敗時の見出しは `Overload reset failed`                                                                                                                                                                        |
 | `MixerMasterChannelStrip.tsx`  | `PRE`・`GR` の 2 行を `PEAK` の 1 行（`outputPeak`）にする。警告は `CLIP`（`clippedSamples` の増加）、`FEEDBACK`、`OVERLOAD` の 3 種とする                                                                                                      |
-| `AudioMonitor.tsx`             | 出力バーへ渡す値だけ `Math.min(100, …)` で止める                                                                                                                                                                                                |
+| `AudioMonitor.tsx`             | 変更しない。出力バーの上限は `Meter` が止める                                                                                                                                                                                                   |
 | `session/audio-meters.ts` ほか | 削除・改名した項目に追従する。`audio-meters.ts` の比較関数も同じ項目にする                                                                                                                                                                      |
 | `MixdownDialog.tsx`            | 見出しを `Loudness Target`、説明を `The finished file is measured against this target. The audio is not changed; use a Limiter on the Master to set the level.` にする。Stem の説明から `loudness mastering` を外し、ゲイン補正の表示を削除する |
 | `change-label.ts`              | `mastering` の表示名を `Loudness target` にする                                                                                                                                                                                                 |
@@ -382,7 +385,7 @@ Offline Render produced a non-finite sample at <秒、小数 3 桁> s: <出力�
 | 対象                           | 確かめること                                                                                                                                                                                                |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `internal.rs` の既存テスト     | 並び、範囲、種別の解析、Sidechain 対応を新しいカタログに合わせる                                                                                                                                            |
-| `InternalEffectSmokeTest`      | 新しい 4 エントリを通す。`audibleChange` は `gate: range_db 0`、`limiter: boost_db 12`、`tremolo: depth 100`、`reverb:room: decay 90`、`reverb:ambient: size 20`。`reverb` は 3 モードを列挙する            |
+| `InternalEffectSmokeTest`      | 新しい 4 エントリを通す。`audibleChange` は `gate: threshold_db 0`、`limiter: boost_db 12`、`tremolo: depth 100`、`reverb:room: decay 90`、`reverb:ambient: size 20`。`reverb` は 3 モードを列挙する        |
 | `GateProcessorTest`            | しきい値の間で開閉を繰り返さない。`hold_ms` の間は開いたまま。閉時の減衰が `range_db` を超えない。外部 Sidechain で開く。`advanceSilence` と無音処理の後の出力が一致する                                    |
 | `LimiterProcessorTest`         | 44.1・48・96・192 kHz で、`fs/4` の 45 度ずれ正弦波、白色雑音、交互に反転する短いバースト、矩形波を +12 dB で入れ、`3.3` の補間で測ったピークが `ceiling_db` 以下。天井未満の入力は遅延だけ。左右の比を保つ |
 | `TremoloProcessorTest`         | 周期の先頭で最大。位相差 180 度で左右のゲインの和が一定。テンポ同期で拍に合う                                                                                                                               |

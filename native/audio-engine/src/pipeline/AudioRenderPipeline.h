@@ -24,7 +24,7 @@ enum class MuteReason : std::uint32_t {
     OutputOverload = 1u << 4,
 };
 
-/// Owns the ordered realtime render and safety processing path.
+/// Owns the ordered realtime render path and its output protection.
 class AudioRenderPipeline final {
 public:
     explicit AudioRenderPipeline(TimelineEngine& timeline);
