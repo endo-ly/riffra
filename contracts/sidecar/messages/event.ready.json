@@ -2,7 +2,7 @@
   "kind": "event",
   "event": {
     "type": "ready",
-    "protocolVersion": 6,
+    "protocolVersion": 7,
     "status": {
       "state": "muted",
       "message": "Native audio is connected and muted.",
@@ -108,9 +108,7 @@
             "maximumProcessingUs": 450
           }
         ],
-        "preLimiterPeak": 0.75,
-        "limiterGainReductionDb": 1.5,
-        "hardClipSamples": 4,
+        "clippedSamples": 4,
         "liveMidiDrops": 1,
         "graphRevision": 7,
         "graphPublishCount": 3,

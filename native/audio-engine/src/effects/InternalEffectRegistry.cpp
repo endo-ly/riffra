@@ -3,21 +3,25 @@
 #include <algorithm>
 #include <cmath>
 
+#include "ClipperProcessor.h"
 #include "CompressorProcessor.h"
 #include "DelayProcessor.h"
 #include "EqProcessor.h"
 #include "FilterProcessor.h"
 #include "FlangerProcessor.h"
+#include "GateProcessor.h"
+#include "LimiterProcessor.h"
 #include "PhaserProcessor.h"
 #include "TransientShaperProcessor.h"
+#include "TremoloProcessor.h"
 #include "UtilityProcessor.h"
 #include "airwindows/AmbientReverbProcessor.h"
 #include "airwindows/BitcrusherProcessor.h"
 #include "airwindows/CharacterCompressorProcessor.h"
 #include "airwindows/ChorusProcessor.h"
-#include "airwindows/ClipperProcessor.h"
 #include "airwindows/DriveSaturatorProcessor.h"
 #include "airwindows/PlateReverbProcessor.h"
+#include "airwindows/RoomReverbProcessor.h"
 #include "airwindows/TapeSaturatorProcessor.h"
 #include "airwindows/WavefoldSaturatorProcessor.h"
 
@@ -32,6 +36,12 @@ namespace {
             break;
         case InternalEffectKindSpec::compressor:
             result.kind = InternalEffectKind::compressor;
+            break;
+        case InternalEffectKindSpec::gate:
+            result.kind = InternalEffectKind::gate;
+            break;
+        case InternalEffectKindSpec::limiter:
+            result.kind = InternalEffectKind::limiter;
             break;
         case InternalEffectKindSpec::utility:
             result.kind = InternalEffectKind::utility;
@@ -50,6 +60,9 @@ namespace {
             break;
         case InternalEffectKindSpec::flanger:
             result.kind = InternalEffectKind::flanger;
+            break;
+        case InternalEffectKindSpec::tremolo:
+            result.kind = InternalEffectKind::tremolo;
             break;
         case InternalEffectKindSpec::clipper:
             result.kind = InternalEffectKind::clipper;
@@ -89,6 +102,9 @@ namespace {
         case InternalEffectModeSpec::plate:
             result.mode = InternalEffectMode::plate;
             break;
+        case InternalEffectModeSpec::room:
+            result.mode = InternalEffectMode::room;
+            break;
         case InternalEffectModeSpec::ambient:
             result.mode = InternalEffectMode::ambient;
             break;
@@ -116,6 +132,10 @@ std::unique_ptr<InternalEffectProcessor> createProcessor(const InternalEffectSpe
                     break;
             }
             break;
+        case InternalEffectKind::gate:
+            return std::make_unique<GateProcessor>();
+        case InternalEffectKind::limiter:
+            return std::make_unique<LimiterProcessor>();
         case InternalEffectKind::utility:
             return std::make_unique<UtilityProcessor>();
         case InternalEffectKind::transient_shaper:
@@ -128,6 +148,8 @@ std::unique_ptr<InternalEffectProcessor> createProcessor(const InternalEffectSpe
             return std::make_unique<PhaserProcessor>();
         case InternalEffectKind::flanger:
             return std::make_unique<FlangerProcessor>();
+        case InternalEffectKind::tremolo:
+            return std::make_unique<TremoloProcessor>();
         case InternalEffectKind::clipper:
             return std::make_unique<ClipperProcessor>();
         case InternalEffectKind::saturator:
@@ -148,6 +170,8 @@ std::unique_ptr<InternalEffectProcessor> createProcessor(const InternalEffectSpe
             switch (spec.type.mode) {
                 case InternalEffectMode::plate:
                     return std::make_unique<PlateReverbProcessor>();
+                case InternalEffectMode::room:
+                    return std::make_unique<RoomReverbProcessor>();
                 case InternalEffectMode::ambient:
                     return std::make_unique<AmbientReverbProcessor>();
                 default:

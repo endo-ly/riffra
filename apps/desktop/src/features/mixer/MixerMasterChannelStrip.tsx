@@ -1,6 +1,7 @@
 import { MASTER_GAIN_DB } from '@/model/mix';
 import type { CreativeSession } from '@/model/generated';
-import { useAudioMeters, useMasterGainValue } from '@/session';
+import { useAudioMeters, useMasterGainValue, useMirror } from '@/session';
+import { isOutputOverloadActive } from '@/model/audio-status';
 import { formatMeterLevel } from '@/features/mixer/model/meter-level';
 import { formatGainDb } from '@/model/mix';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
@@ -31,23 +32,23 @@ export function MixerMasterChannelStrip(props: MixerMasterChannelStripProps) {
       return undefined;
     }
     if (previousClipCount.current === null) {
-      previousClipCount.current = meters.hardClipSamples;
+      previousClipCount.current = meters.clippedSamples;
       return undefined;
     }
-    if (meters.hardClipSamples > previousClipCount.current) {
+    if (meters.clippedSamples > previousClipCount.current) {
       setClipLatched(true);
       const timer = window.setTimeout(() => setClipLatched(false), 1_500);
-      previousClipCount.current = meters.hardClipSamples;
+      previousClipCount.current = meters.clippedSamples;
       return () => window.clearTimeout(timer);
     }
-    if (meters.hardClipSamples < previousClipCount.current) setClipLatched(false);
-    previousClipCount.current = meters.hardClipSamples;
+    if (meters.clippedSamples < previousClipCount.current) setClipLatched(false);
+    previousClipCount.current = meters.clippedSamples;
     return undefined;
-  }, [meters.available, meters.hardClipSamples]);
+  }, [meters.available, meters.clippedSamples]);
   const master = useMasterGainValue(props.session, { disabled: props.disabled });
-  const safetyWarning =
-    meters.available &&
-    (meters.feedbackSuspected || clipLatched || meters.limiterGainReductionDb > 0);
+  const overloaded = useMirror((mirror) => isOutputOverloadActive(mirror.audioStatus));
+  const feedbackSuspected = meters.available && meters.feedbackSuspected;
+  const safetyWarning = clipLatched || feedbackSuspected || overloaded;
 
   return (
     <aside className={styles.masterChannel} aria-label="Master mixer channel">
@@ -102,18 +103,15 @@ export function MixerMasterChannelStrip(props: MixerMasterChannelStripProps) {
       <section className={`${styles.safety} ${safetyWarning ? styles.safetyWarning : ''}`}>
         <dl className={styles.diagnostics}>
           <div>
-            <dt>PRE</dt>
-            <dd>{meters.available ? `${formatMeterLevel(meters.preLimiterPeak)} dB` : '—'}</dd>
-          </div>
-          <div>
-            <dt>GR</dt>
-            <dd>{meters.available ? `${meters.limiterGainReductionDb.toFixed(1)} dB` : '—'}</dd>
+            <dt>PEAK</dt>
+            <dd>{meters.available ? `${formatMeterLevel(meters.outputPeak)} dB` : '—'}</dd>
           </div>
         </dl>
-        {(clipLatched || (meters.available && meters.feedbackSuspected)) && (
+        {safetyWarning && (
           <div className={styles.safetyAlerts}>
             {clipLatched && <span>CLIP</span>}
-            {meters.available && meters.feedbackSuspected && <span>FEEDBACK</span>}
+            {feedbackSuspected && <span>FEEDBACK</span>}
+            {overloaded && <span>OVERLOAD</span>}
           </div>
         )}
       </section>

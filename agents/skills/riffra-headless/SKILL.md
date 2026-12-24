@@ -287,7 +287,7 @@ riffra --data-root ./riffra-data music harmony realize --clip-id midi-clip:01j..
 
 EffectとDeviceのOwnerは `--track-id`、`--bus-id`、`--master` のいずれか1つで指定する。Master・BusにはEffectsだけを追加できる。
 
-VST3 Effectの候補は `plugin catalog list` で確認し、`effect add` でEffect Chainの末尾へ追加する。内蔵エフェクトは `effect add --native-type <kind>`（任意で `--native-mode`・`--native-name`）で追加し、`kind` は `eq`・`compressor`・`utility`・`transient_shaper`・`filter`・`delay`・`phaser`・`flanger`・`clipper`・`saturator`・`bitcrusher`・`reverb`・`chorus`。モード付きは `compressor`（`clean`／`character`）・`saturator`（`tape`／`drive`／`wavefold`）・`reverb`（`plate`／`ambient`）で、`--native-mode` を省略した場合は `clean`／`tape`／`plate`。物理単位での一括編集は `effect native set --device-id <d> --params-json '{...}'`（または `session apply` の `effect.native.set`）で行う。新しいDevice IDは応答の `createdEntityIds.devices` に入る。Chain内の順序・Bypass・公開Presetは `effect reorder`、`device bypass`、`plugin preset` で扱う。
+VST3 Effectの候補は `plugin catalog list` で確認し、`effect add` でEffect Chainの末尾へ追加する。内蔵エフェクトは `effect add --native-type <kind>`（任意で `--native-mode`・`--native-name`）で追加し、`kind` は `eq`・`compressor`・`gate`・`limiter`・`utility`・`transient_shaper`・`filter`・`delay`・`phaser`・`flanger`・`tremolo`・`clipper`・`saturator`・`bitcrusher`・`reverb`・`chorus`。モード付きは `compressor`（`clean`／`character`）・`saturator`（`tape`／`drive`／`wavefold`）・`reverb`（`plate`／`room`／`ambient`）で、`--native-mode` を省略した場合は `clean`／`tape`／`plate`。物理単位での一括編集は `effect native set --device-id <d> --params-json '{...}'`（または `session apply` の `effect.native.set`）で行う。パラメータのID・単位・範囲・選択肢は `device parameter list` の `parameterId`・`unit`・`min`・`max`・`choices` で確認する。新しいDevice IDは応答の `createdEntityIds.devices` に入る。Chain内の順序・Bypass・公開Presetは `effect reorder`、`device bypass`、`plugin preset` で扱う。
 
 `--plugin-id` は現在のDataRootのCatalogにあるValidated・Role一致のPluginへ解決され、解決後のパスがProjectへ保存される。IDはインストールパスに依存するため、別PCへ持ち運べる識別子ではない。Standaloneではパスだけを登録し、実体のロードはRuntimeが行う。
 
@@ -391,6 +391,17 @@ Deviceの `value` には正規化数値またはPluginの表示文字列(例:`"2
 
 transport / audition / audio / midi 送信 / record / render / job / asset / plugin 実体の操作 / device parameter set は Live Host(`serve`)+ `--attach` が必要で、Standaloneでは引数の内容にかかわらず `runtimeUnavailable` になる。
 
+### 出力の停止と復帰
+
+再生の最終段は音量を加工せず、0 dBFS を超える音もそのまま出す。出力が +18 dBFS を超えるか非有限値になると、保護のためにミュートし、解除するまで無音を保つ。
+
+```powershell
+riffra --attach audio diagnostics
+riffra --attach audio reset-output-overload
+```
+
+`audio diagnostics` の Safety にある `Output Overload` が停止の有無、Output にある `Output Peak`・`Clipped Samples`・`Invalid Samples` が原因の手がかりになる。`reset-output-overload` は鳴らしていたデバイスを初期化して解除する。原因が残っていれば再び止まるため、先に過大なゲインやエフェクトを直す。
+
 ### 録音
 
 録音にはarm済み(`track update --armed true`)のTrackが少なくとも1つ必要である。キャプチャはDataRootの `recordings/` 配下に置かれ、`record promote` で正準セッションへ反映する。
@@ -434,7 +445,7 @@ riffra --attach render stems --all-tracks --section walk --occurrence 2 --wait
 
 ミックスの往復（音量を少し変えて測り直す）は、書き出し済みの stems から、その結果の `renderId` を使って `render remix --from <render-id> --track <track-id>=<dB> [--pan <track-id>=<値>] --wait` で行う。ステムを元のトラックの代わりに置いて、プラグインを読み込まずオフラインで書き出し、通常のRenderとして履歴に残る（測定は `render start` と同じ）。`--track <id>=0` はステムそのままで、dB は stems に含まれるゲインへの差分である。プリフェーダーのSend・パンの変更（既にパンされたステムへのバランス）・Sidechainの検出元は近似になる。stems を書き出し直すと基準が変わる。
 
-各パートの比較は `render stems` でTrack別WAVを作る。全WAVで開始Tick、終了Tick、Sample Rate、フレーム数が揃い、個別の正規化とMasteringは行われない。CLIとMCPの結果には各Stemのファイル全体の測定だけが入り、セクションごとの測定は結果の `directory` の `render.json` に残る。共有する非線形Effectでは、Stemの合計と全体Mixが一致しない場合がある。StemとMasteringの設計上の扱いは[音声エンジンの設計](../../../docs/audio-engine.md)を参照。
+各パートの比較は `render stems` でTrack別WAVを作る。全WAVで開始Tick、終了Tick、Sample Rate、フレーム数が揃い、個別の正規化は行われない。CLIとMCPの結果には各Stemのファイル全体の測定だけが入り、セクションごとの測定は結果の `directory` の `render.json` に残る。共有する非線形Effectでは、Stemの合計と全体Mixが一致しない場合がある。Stemの設計上の扱いは[音声エンジンの設計](../../../docs/audio-engine.md)を参照。
 
 現在のミックス経路を変えずに複数の出力を同時に取得するのは `render capture` である。Track・Group・Return・Masterを選んで同時に取得し、結果の `renderId` を `analysis levels` へ渡すと、各出力のRMSとSample Peakを同じ音楽座標で比較できる。`--wait` はRenderとCaptureの両方のJobで使える。Captureの外部コピーは `--output-directory`、保存済みCaptureの一括取り出しは `render export` で行う。
 
@@ -453,7 +464,7 @@ ScoreにリンクしたProjectでは `measurements.scoreSections` も返る。`n
 
 区間の切り分けは書き出し時点の正準Markerで決まる。`measurements.sectionLoudnessState.state` が `measured` なら無音・短区間の値が `null` でも測定は正常に完了しており、`unavailable` なら `reason` を確認する。
 
-通常Renderで測定器を利用できない場合は、成功結果のラウドネス測定に `unavailable` と理由が返る。Masteringを要求したJobでの測定失敗はJob失敗になる。全体と区間のラウドネスは独立して測定され、区間の測定が失敗してもWAVと帯域値は保持される。
+通常Renderで測定器を利用できない場合は、成功結果のラウドネス測定に `unavailable` と理由が返る。ラウドネス目標を設定していても、測定できないときは目標との差を省いて `warnings` に理由を残し、Jobは成功する。全体と区間のラウドネスは独立して測定され、区間の測定が失敗してもWAVと帯域値は保持される。
 
 区間や比較対象だけを変えて測定し直すときは、Renderの `renderId`（Jobの結果に入る。過去のものは `render list`）または保存済み・外部WAVを `analysis measure` へ渡す。測定対象は書き出し済みのWAVであるため、音源・Note・ミックスを変更した音の評価は、新しいWAVを書き出してから行う。
 
@@ -476,13 +487,19 @@ riffra --attach job wait --id job:analysis-measure:0
 
 待機には開始応答のJob IDを使い、結果の `sources` のパス・Track情報を比較対象と照合する。区間True Peakの位置はWAV先頭からの秒数である。帯域値・測定状態の読み方はRenderと共通である。
 
-Mixdown設定は `render settings get` / `render settings set --settings-json` で参照・更新する。`set` は渡した項目だけを変え、`null` は `mastering`・`sampleRate`・`blockSize` を外す。Scoreに紐づくProjectでは `musicalEndTick`・`fadeOutSeconds`・`mastering` をScoreが持つため、食い違う値はその項目名を示すエラーになる。Masteringは目標ラウドネスへMix全体を一定のゲインで合わせ、True Peak上限を超えるときは上限に合わせてゲインを下げる。
-
-`mastering.deviation.integratedLufs` は最終ラウドネス − 目標で、負のときは目標に届いていない。`mastering.truePeakCorrectionDb` はTrue Peak上限のために下げたゲインで、0より大きいときは上限で止まったことを示す。
+Mixdown設定は `render settings get` / `render settings set --settings-json` で参照・更新する。`set` は渡した項目だけを変え、`null` は `mastering`・`sampleRate`・`blockSize` を外す。Scoreに紐づくProjectでは `musicalEndTick`・`fadeOutSeconds`・`mastering` をScoreが持つため、食い違う値はその項目名を示すエラーになる。`mastering` は完成したMixの測定値と比べる目標で、音量は変えない。
 
 ```powershell
 riffra --attach render settings set --settings-json '{"musicalEndTick":0,"tailSeconds":2,"fadeOutSeconds":0.5,"mastering":{"integratedLufs":-14,"truePeakDb":-1,"loudnessRangeLu":11},"sampleRate":48000,"blockSize":1024}'
 ```
+
+Job結果の `mastering.deviation` は測定値 − 目標である。`integratedLufs` が負なら目標より小さく、`truePeakDb` が正ならTrue Peakの上限を超えている。許容範囲を外れた項目は `warnings` にも出る。
+
+目標の音量に仕上げるには、Masterのエフェクト列の最後に内蔵の `limiter` を置く。
+
+1. `limiter` の `ceiling_db` をTrue Peakの上限に合わせる
+2. 書き出して `mastering.deviation.integratedLufs` を読み、負ならその分だけ `boost_db` を上げ、正なら下げる。`boost_db` は 0 が下限なので、それでも大きいときはMasterのゲインを下げる
+3. もう一度書き出し、差が残っていれば2を繰り返す。`boost_db` を上げても差が縮まらなければリミッターで稼げる音量の限界なので、ミックスか目標を見直す
 
 ### Asset・解析・Preview
 

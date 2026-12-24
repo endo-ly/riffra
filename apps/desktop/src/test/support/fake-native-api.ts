@@ -43,6 +43,10 @@ function nativeEffectName(effectType: InternalEffectType): string {
       return 'EQ';
     case 'compressor':
       return 'Compressor';
+    case 'gate':
+      return 'Gate';
+    case 'limiter':
+      return 'Limiter';
     case 'utility':
       return 'Utility';
     case 'transient_shaper':
@@ -55,6 +59,8 @@ function nativeEffectName(effectType: InternalEffectType): string {
       return 'Phaser';
     case 'flanger':
       return 'Flanger';
+    case 'tremolo':
+      return 'Tremolo';
     case 'clipper':
       return 'Clipper';
     case 'saturator':
@@ -150,9 +156,7 @@ export function fakeAudioStatus(overrides: Partial<AudioStatus> = {}): AudioStat
         },
       },
       trackLoads: [],
-      preLimiterPeak: 0,
-      limiterGainReductionDb: 0,
-      hardClipSamples: 0,
+      clippedSamples: 0,
       liveMidiDrops: 0,
       graphRevision: 0,
       graphPublishCount: 0,
@@ -166,7 +170,7 @@ export function fakeAudioStatus(overrides: Partial<AudioStatus> = {}): AudioStat
       protocolErrors: 0,
       instrumentFaults: [],
     },
-    message: 'Fake audio supervisor is ready through the safety limiter.',
+    message: 'Fake audio supervisor is ready.',
     ...overrides,
   };
 }
@@ -973,6 +977,15 @@ class FakeNativeControls {
       case 'resetFeedbackProtection':
         this.audio = { ...this.audio, feedbackSuspected: false, state: 'ready' };
         return Promise.resolve(this.audio);
+      case 'resetOutputOverload': {
+        const muteReasons = this.audio.muteReasons & ~16;
+        this.audio = {
+          ...this.audio,
+          muteReasons,
+          state: muteReasons !== 0 ? 'muted' : 'ready',
+        };
+        return Promise.resolve(this.audio);
+      }
       case 'startScanJob':
         return Promise.resolve(this.completedJob('scan', { plugins: this.plugins, issues: [] }));
       case 'startAudition': {
@@ -1171,6 +1184,7 @@ const audioStatusCommandNames = new Set<keyof NativeApi>([
   'setAudioDriver',
   'setEmergencyMute',
   'resetFeedbackProtection',
+  'resetOutputOverload',
   'previewAsset',
   'stopPreview',
   'previewInstrument',

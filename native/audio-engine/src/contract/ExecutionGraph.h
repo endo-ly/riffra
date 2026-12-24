@@ -127,12 +127,15 @@ struct Vst3EffectSpec final {
 enum class InternalEffectKindSpec {
     eq,
     compressor,
+    gate,
+    limiter,
     utility,
     transient_shaper,
     filter,
     delay,
     phaser,
     flanger,
+    tremolo,
     clipper,
     saturator,
     bitcrusher,
@@ -141,7 +144,17 @@ enum class InternalEffectKindSpec {
 };
 
 /// Mode of a mode-carrying family; `none` for a family without modes.
-enum class InternalEffectModeSpec { none, clean, character, tape, drive, wavefold, plate, ambient };
+enum class InternalEffectModeSpec {
+    none,
+    clean,
+    character,
+    tape,
+    drive,
+    wavefold,
+    plate,
+    room,
+    ambient
+};
 
 /// Catalog identity of one native effect, including the mode that selects its
 /// parameter table.
@@ -174,6 +187,10 @@ inline juce::String internalEffectKindName(const InternalEffectKindSpec kind) {
             return "eq";
         case InternalEffectKindSpec::compressor:
             return "compressor";
+        case InternalEffectKindSpec::gate:
+            return "gate";
+        case InternalEffectKindSpec::limiter:
+            return "limiter";
         case InternalEffectKindSpec::utility:
             return "utility";
         case InternalEffectKindSpec::transient_shaper:
@@ -186,6 +203,8 @@ inline juce::String internalEffectKindName(const InternalEffectKindSpec kind) {
             return "phaser";
         case InternalEffectKindSpec::flanger:
             return "flanger";
+        case InternalEffectKindSpec::tremolo:
+            return "tremolo";
         case InternalEffectKindSpec::clipper:
             return "clipper";
         case InternalEffectKindSpec::saturator:
@@ -217,6 +236,8 @@ inline juce::String internalEffectModeName(const InternalEffectModeSpec mode) {
             return "wavefold";
         case InternalEffectModeSpec::plate:
             return "plate";
+        case InternalEffectModeSpec::room:
+            return "room";
         case InternalEffectModeSpec::ambient:
             return "ambient";
     }

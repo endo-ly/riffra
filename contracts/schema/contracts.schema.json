@@ -2478,6 +2478,30 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "gate"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "limiter"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "utility"
             }
           },
@@ -2539,6 +2563,18 @@
             "kind": {
               "type": "string",
               "const": "flanger"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tremolo"
             }
           },
           "required": [
@@ -2659,6 +2695,19 @@
             "type",
             "active"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "resetOutputOverload"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
         },
         {
           "type": "object",
@@ -3405,10 +3454,6 @@
               "format": "uint32",
               "minimum": 0
             },
-            "limiterCeiling": {
-              "type": "number",
-              "format": "double"
-            },
             "type": {
               "type": "string",
               "const": "audioDeviceProbe"
@@ -3419,8 +3464,7 @@
             "drivers",
             "refreshedAtMs",
             "message",
-            "muteReasons",
-            "limiterCeiling"
+            "muteReasons"
           ]
         },
         {
@@ -3845,6 +3889,7 @@
       "type": "string",
       "enum": [
         "plate",
+        "room",
         "ambient"
       ],
       "description": "Room law of the native reverb."
@@ -4389,15 +4434,7 @@
               "format": "uint64",
               "minimum": 0
             },
-            "preLimiterPeak": {
-              "type": "number",
-              "format": "double"
-            },
-            "limiterGainReductionDb": {
-              "type": "number",
-              "format": "double"
-            },
-            "hardClipSamples": {
+            "clippedSamples": {
               "type": "integer",
               "format": "uint64",
               "minimum": 0
@@ -4441,9 +4478,7 @@
             "outputPeakLeft",
             "outputPeakRight",
             "invalidSamples",
-            "preLimiterPeak",
-            "limiterGainReductionDb",
-            "hardClipSamples",
+            "clippedSamples",
             "muteReasons",
             "feedbackSuspected",
             "previewing",
@@ -5309,15 +5344,7 @@
             "$ref": "#/$defs/AudioTrackLoad"
           }
         },
-        "preLimiterPeak": {
-          "type": "number",
-          "format": "double"
-        },
-        "limiterGainReductionDb": {
-          "type": "number",
-          "format": "double"
-        },
-        "hardClipSamples": {
+        "clippedSamples": {
           "type": "integer",
           "format": "uint64",
           "minimum": 0
@@ -5373,9 +5400,7 @@
       "required": [
         "realtime",
         "trackLoads",
-        "preLimiterPeak",
-        "limiterGainReductionDb",
-        "hardClipSamples",
+        "clippedSamples",
         "liveMidiDrops",
         "graphRevision",
         "graphPublishCount",
@@ -5394,7 +5419,7 @@
         "muted",
         "faulted"
       ],
-      "description": "Output state computed by the native safety chain."
+      "description": "Output state derived by the native engine from its faults and mute reasons."
     },
     "WireAudioStatus": {
       "type": "object",

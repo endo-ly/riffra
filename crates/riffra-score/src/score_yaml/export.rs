@@ -1448,7 +1448,7 @@ instruments:
       - id: drum-clip
         native:
           type: clipper
-          params: {boost_db: 4.5, ceiling_db: -0.3, clip_mode: gain_matched}
+          params: {boost_db: 4.5, ceiling_db: -0.3, output_mode: gain_matched}
       - id: bus-tape
         native:
           type: saturator
@@ -1467,7 +1467,7 @@ instruments:
         native:
           type: compressor
           mode: character
-          params: {pressure: 45, speed: 35, paw_claw: 20, mix: 75}
+          params: {pressure: 45, speed: 35, punch: 20, mix: 75}
       - id: vocal-crush
         native:
           type: bitcrusher
@@ -1480,7 +1480,7 @@ instruments:
         native:
           type: reverb
           mode: ambient
-          params: {replace: 30, derez: 60, bigness: 90, mix: 35}
+          params: {decay: 70, lofi: 40, size: 90, mix: 35}
       - id: keys-chorus
         native:
           type: chorus
@@ -1626,7 +1626,7 @@ mix:
             clipper.get("mode").is_none(),
             "a kind without modes declares no mode"
         );
-        assert_eq!(clipper["params"]["clip_mode"], "gain_matched");
+        assert_eq!(clipper["params"]["output_mode"], "gain_matched");
         assert_eq!(
             declarations[9]["native"]["mode"], "tape",
             "a modeful kind always declares its mode, even the default"

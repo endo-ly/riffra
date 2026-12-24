@@ -56,7 +56,7 @@ const FIELD_SPECS: Record<string, FieldSpec> = {
   durationTicks: { label: 'Duration' },
   fadeOutSeconds: { label: 'Fade out', unit: 's' },
   musicalEndTick: { label: 'Mixdown end' },
-  mastering: { label: 'Mastering' },
+  mastering: { label: 'Loudness target' },
   scoreInstrument: { label: 'Score instrument' },
   ppq: { label: 'PPQ' },
   interpolation: { label: 'Interpolation' },

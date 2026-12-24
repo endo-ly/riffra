@@ -16,7 +16,7 @@
 namespace riffra {
 
 /// Version announced by `ready` and required by every `riffra-engine --render` request.
-inline constexpr std::uint32_t kSidecarProtocolVersion = 6;
+inline constexpr std::uint32_t kSidecarProtocolVersion = 7;
 
 enum class AudioStateSpec { ready, muted, faulted };
 enum class RecoveryStatusSpec { clean, partial };
@@ -49,7 +49,6 @@ struct AudioDeviceProbeSpec final {
     std::uint64_t refreshedAtMs = 0;
     juce::String message;
     std::uint32_t muteReasons = 0;
-    double limiterCeiling = 0.98;
 };
 
 struct DeviceChannelsSpec final {
@@ -178,9 +177,7 @@ struct TrackLoadSpec final {
 struct AudioDiagnosticsSpec final {
     RealtimeDiagnosticsSpec realtime;
     std::vector<TrackLoadSpec> trackLoads;
-    double preLimiterPeak = 0.0;
-    double limiterGainReductionDb = 0.0;
-    std::uint64_t hardClipSamples = 0;
+    std::uint64_t clippedSamples = 0;
     std::uint64_t liveMidiDrops = 0;
     std::uint64_t graphRevision = 0;
     std::uint64_t graphPublishCount = 0;
@@ -192,7 +189,7 @@ struct AudioDiagnosticsSpec final {
     std::vector<InstrumentFaultSpec> instrumentFaults;
 };
 
-/// Gain reduction of one native compressor in the active graph.
+/// Gain reduction of one native effect in the active graph.
 struct InternalEffectMeterSpec final {
     juce::String deviceId;
     double grDbPeak = 0.0;
@@ -254,9 +251,7 @@ struct AudioMetersSpec final {
     double outputPeakLeft = 0.0;
     double outputPeakRight = 0.0;
     std::uint64_t invalidSamples = 0;
-    double preLimiterPeak = 0.0;
-    double limiterGainReductionDb = 0.0;
-    std::uint64_t hardClipSamples = 0;
+    std::uint64_t clippedSamples = 0;
     std::uint32_t muteReasons = 0;
     bool feedbackSuspected = false;
     bool previewing = false;
@@ -626,9 +621,7 @@ inline wire::WireAudioDiagnostics toWireAudioDiagnostics(const AudioDiagnosticsS
         entry.maximumProcessingUs = load.maximumProcessingUs;
         result.trackLoads.push_back(std::move(entry));
     }
-    result.preLimiterPeak = diagnostics.preLimiterPeak;
-    result.limiterGainReductionDb = diagnostics.limiterGainReductionDb;
-    result.hardClipSamples = diagnostics.hardClipSamples;
+    result.clippedSamples = diagnostics.clippedSamples;
     result.liveMidiDrops = diagnostics.liveMidiDrops;
     result.graphRevision = diagnostics.graphRevision;
     result.graphPublishCount = diagnostics.graphPublishCount;
@@ -710,9 +703,7 @@ inline wire::SidecarEvent::AudioMeters toWireAudioMeters(const AudioMetersSpec& 
     result.outputPeakLeft = meters.outputPeakLeft;
     result.outputPeakRight = meters.outputPeakRight;
     result.invalidSamples = meters.invalidSamples;
-    result.preLimiterPeak = meters.preLimiterPeak;
-    result.limiterGainReductionDb = meters.limiterGainReductionDb;
-    result.hardClipSamples = meters.hardClipSamples;
+    result.clippedSamples = meters.clippedSamples;
     result.muteReasons = meters.muteReasons;
     result.feedbackSuspected = meters.feedbackSuspected;
     result.previewing = meters.previewing;
@@ -1069,7 +1060,6 @@ inline juce::var encodeAudioDeviceProbe(const AudioDeviceProbeSpec& probe) {
     payload.refreshedAtMs = probe.refreshedAtMs;
     payload.message = probe.message;
     payload.muteReasons = probe.muteReasons;
-    payload.limiterCeiling = probe.limiterCeiling;
     message.value = std::move(payload);
     return wire::encodeProbeMessage(message);
 }

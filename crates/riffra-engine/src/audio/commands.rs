@@ -601,7 +601,7 @@ impl AudioSupervisor {
                 gain: gain.clamp(0.0, 2.0),
                 looped,
             }),
-            "Sample preview queued through the safety limiter; output remains muted until unmuted.",
+            "Sample preview queued; output remains muted until unmuted.",
             COMMAND_ACK_TIMEOUT,
         )
     }
@@ -916,7 +916,7 @@ impl AudioSupervisor {
             if muted {
                 "User mute is engaged; saved and recorded data is unaffected."
             } else {
-                "User mute was released through the safety limiter."
+                "User mute was released."
             },
             COMMAND_ACK_TIMEOUT,
         )?;
@@ -936,6 +936,16 @@ impl AudioSupervisor {
         self.request_status(
             SidecarCommand::Lifecycle(LifecycleCommand::SetFeedbackProtection { active: false }),
             "Feedback protection was released through the safety control.",
+            COMMAND_ACK_TIMEOUT,
+        )
+    }
+
+    /// Resets the playing devices and releases the output overload mute while
+    /// preserving every other mute owner.
+    pub(crate) fn reset_output_overload(&self) -> NativeAudioResult<AudioStatus> {
+        self.request_status(
+            SidecarCommand::Lifecycle(LifecycleCommand::ResetOutputOverload),
+            "Output overload protection was reset.",
             COMMAND_ACK_TIMEOUT,
         )
     }

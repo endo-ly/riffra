@@ -68,12 +68,17 @@ AudioStatusSpec AudioStatusBuilder::currentStatus(juce::AudioDeviceManager& mana
         status.state = AudioStateSpec::faulted;
         status.message =
             "Audio device disconnected; output is muted and any captured take is preserved.";
+    } else if (pipeline.hasMuteReason(MuteReason::OutputOverload)) {
+        status.state = AudioStateSpec::muted;
+        status.message =
+            "Output exceeded +18 dBFS or was not a finite number; it stays muted until the "
+            "protection is reset.";
     } else if (status.muteReasons != 0) {
         status.state = AudioStateSpec::muted;
         status.message = "Native audio is connected and muted.";
     } else {
         status.state = AudioStateSpec::ready;
-        status.message = "Native audio is ready through the safety chain.";
+        status.message = "Native audio is ready.";
     }
 
     const auto projectIdentity = timeline.activeProjectMeterIdentity();
@@ -97,9 +102,7 @@ AudioStatusSpec AudioStatusBuilder::currentStatus(juce::AudioDeviceManager& mana
     diagnostics.realtime.window = {1000, window.callbackCount, window.overruns,
                                    window.averageCallbackDurationUs,
                                    window.maximumCallbackDurationUs};
-    diagnostics.preLimiterPeak = transientMeters.preLimiterPeak;
-    diagnostics.limiterGainReductionDb = transientMeters.limiterGainReductionDb;
-    diagnostics.hardClipSamples = pipeline.getHardClipSamples();
+    diagnostics.clippedSamples = pipeline.getClippedSamples();
     const auto timelineStatus = timeline.status();
     diagnostics.graphPublishCount = timelineStatus.frame.graphPublishCount;
     if (const auto& graph = timelineStatus.graph) {
@@ -121,8 +124,6 @@ AudioStatusSpec AudioStatusBuilder::currentStatus(juce::AudioDeviceManager& mana
         status.inputPeak = 0.0;
         status.outputPeak = 0.0;
         status.internalEffectMeters.clear();
-        diagnostics.preLimiterPeak = 0.0;
-        diagnostics.limiterGainReductionDb = 0.0;
     }
     for (const auto& meter : pipeline.rig().consumeInternalEffectMeters()) {
         status.internalEffectMeters.push_back({meter.deviceId, static_cast<double>(meter.peakDb),
@@ -173,9 +174,7 @@ AudioMetersSpec AudioStatusBuilder::currentMeters(const AudioRenderPipeline& pip
     meters.outputPeakLeft = stableMeters.outputPeakLeft;
     meters.outputPeakRight = stableMeters.outputPeakRight;
     meters.invalidSamples = pipeline.getInvalidSampleCount();
-    meters.preLimiterPeak = stableMeters.preLimiterPeak;
-    meters.limiterGainReductionDb = stableMeters.limiterGainReductionDb;
-    meters.hardClipSamples = pipeline.getHardClipSamples();
+    meters.clippedSamples = pipeline.getClippedSamples();
     meters.muteReasons = pipeline.getMuteReasons();
     meters.feedbackSuspected = pipeline.isFeedbackSuspected();
     meters.previewing = pipeline.isPreviewing();

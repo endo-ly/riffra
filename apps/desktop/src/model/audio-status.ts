@@ -9,6 +9,8 @@ import type { AudioStatus } from './generated';
 const USER_EMERGENCY_MUTE = 1 << 0;
 /** Native safety bit owned by startup and audio-device transitions. */
 const ENGINE_TRANSITION_MUTE = 1 << 1;
+/** Native safety bit engaged when the output exceeded the overload level or was not finite. */
+const OUTPUT_OVERLOAD_MUTE = 1 << 4;
 
 /**
  * Returns true when the audio engine can continue running commands.
@@ -25,6 +27,11 @@ export function isEmergencyMuteActive(audio: Pick<AudioStatus, 'muteReasons'>): 
 /** Returns whether a startup or audio-device transition still mutes the output. */
 export function isEngineTransitionMuteActive(audio: Pick<AudioStatus, 'muteReasons'>): boolean {
   return (audio.muteReasons & ENGINE_TRANSITION_MUTE) !== 0;
+}
+
+/** Returns whether the output overload protection currently mutes the output. */
+export function isOutputOverloadActive(audio: Pick<AudioStatus, 'muteReasons'>): boolean {
+  return (audio.muteReasons & OUTPUT_OVERLOAD_MUTE) !== 0;
 }
 
 /**

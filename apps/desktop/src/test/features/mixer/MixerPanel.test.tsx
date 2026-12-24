@@ -3,8 +3,12 @@ import { asTrackId, asDeviceId, asSendId } from '@/model/ids';
 import type { MixBus } from '@/model/generated';
 import { DEFAULT_BUS_WORK } from '@/model/work';
 import { defaultSession, defaultWork } from '@/native/preview/fixtures';
-import { createFakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSession, TestSessionProvider } from '@/test/support/session-provider';
+import { createFakeNativeApi, fakeAudioStatus } from '@/test/support/fake-native-api';
+import {
+  createTestSession,
+  renderWithSession,
+  TestSessionProvider,
+} from '@/test/support/session-provider';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -222,4 +226,18 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
   expect(testSession.store.getState().view.workspace.automation.mixerTarget).toEqual({
     kind: 'masterGain',
   });
+});
+
+it('shows on the Master that an output overload mutes the output', () => {
+  const api = createFakeNativeApi({
+    audio: fakeAudioStatus({ state: 'muted', muteReasons: 16 }),
+  });
+
+  renderWithSession(<MixerPanel onOpenMixdown={() => undefined} />, { api });
+
+  expect(
+    within(screen.getByRole('complementary', { name: 'Master mixer channel' })).getByText(
+      'OVERLOAD',
+    ),
+  ).toBeInTheDocument();
 });

@@ -383,6 +383,31 @@ TimelineSnapshotSpec makeAudioTrackSnapshot(const int trackCount, const bool mon
     return snapshot;
 }
 
+bool writeFloatWave(const juce::File& file, const std::vector<float>& samples) {
+    std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+    if (stream == nullptr) return false;
+    juce::WavAudioFormat wav;
+    const auto writer = wav.createWriterFor(
+        stream, juce::AudioFormatWriterOptions{}
+                    .withSampleRate(48'000.0)
+                    .withNumChannels(2)
+                    .withBitsPerSample(32)
+                    .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+    if (writer == nullptr) return false;
+    const std::array<const float*, 2> channels{samples.data(), samples.data()};
+    return writer->writeFromFloatArrays(channels.data(), 2, static_cast<int>(samples.size()));
+}
+
+TimelineSnapshotSpec makeAudioClipSnapshot(const juce::File& file, const std::uint64_t frames) {
+    auto snapshot = makeTestSnapshot();
+    auto track = makeAudioTrack("track:audio");
+    track.audioClips.push_back(AudioClipSpec{
+        "clip:audio", file.getFullPathName(), 48'000, 0, frames, frames, 48'000, 0, 0, 0,
+        FadeShapeSpec::equalPower, 0.0, 0.0, TakeVariantSpec::processed, false, false});
+    snapshot.graph.tracks.push_back(std::move(track));
+    return snapshot;
+}
+
 TimelineSnapshotSpec makeRawAndProcessedClipSnapshot(const juce::File& rawFile,
                                                      const juce::File& processedFile,
                                                      const std::uint64_t sourceFrames = 32) {

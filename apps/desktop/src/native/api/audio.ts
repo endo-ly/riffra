@@ -31,6 +31,7 @@ export interface AudioApi {
   getAudioStatus(): Promise<AudioStatus>;
   setEmergencyMute(muted: boolean): Promise<AudioStatus>;
   resetFeedbackProtection(): Promise<AudioStatus>;
+  resetOutputOverload(): Promise<AudioStatus>;
   recoverAudioDevice(): Promise<AudioStatus>;
   retryStartupRuntime(): Promise<AudioStatus>;
   setAudioDriver(config: AudioDriverConfig): Promise<AudioStatus>;
@@ -98,6 +99,10 @@ export function createAudioApi(bridge: HostBridge): AudioApi {
     return bridge.dispatchControl({ command: 'audio.feedback-protection.reset', params: {} });
   }
 
+  async function resetOutputOverload(): Promise<AudioStatus> {
+    return bridge.dispatchControl({ command: 'audio.output-overload.reset', params: {} });
+  }
+
   function recoverAudioDevice(): Promise<AudioStatus> {
     return bridge.dispatchControl({ command: 'audio.recover', params: {} });
   }
@@ -141,6 +146,7 @@ export function createAudioApi(bridge: HostBridge): AudioApi {
     getAudioStatus,
     setEmergencyMute,
     resetFeedbackProtection,
+    resetOutputOverload,
     recoverAudioDevice,
     retryStartupRuntime,
     setAudioDriver,

@@ -219,6 +219,26 @@ void AudioCommandDispatcher::handle(const SetFeedbackProtectionCommand& command,
     responder.respond(currentStatus());
 }
 
+void AudioCommandDispatcher::handle(const ResetOutputOverloadCommand&, CommandResponder responder) {
+    // Without this mute the audio thread still processes the devices, so there is nothing to reset.
+    if (context.pipeline.hasMuteReason(MuteReason::OutputOverload)) {
+        if (!ensureSafeUnmute(MuteReason::OutputOverload, responder, "audio.outputOverload"))
+            return;
+        if (!juce::MessageManager::callSync([this] {
+                context.timelineEngine.resetPluginDevices();
+                context.pipeline.rig().resetDevices();
+                context.pipeline.audition().resetDevice();
+            })) {
+            responder.fail("audio.resetUnavailable",
+                           "The audio devices could not be reset; the mute remains on.",
+                           "audio.outputOverload");
+            return;
+        }
+        context.pipeline.clearOutputOverload();
+    }
+    responder.respond(currentStatus());
+}
+
 void AudioCommandDispatcher::handle(const SetEngineTransitionMuteCommand& command,
                                     CommandResponder responder) {
     if (command.active) {

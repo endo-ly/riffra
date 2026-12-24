@@ -2,12 +2,11 @@
 
 #include <JuceHeader.h>
 
-#include <array>
 #include <atomic>
 #include <cstdint>
 
 #include "AudioMetrics.h"
-#include "AudioSafetyDsp.h"
+#include "FeedbackDetector.h"
 #include "RecordingController.h"
 #include "preview/PluginAudition.h"
 #include "preview/PreviewEngine.h"
@@ -22,9 +21,10 @@ enum class MuteReason : std::uint32_t {
     EngineTransition = 1u << 1,
     DeviceFault = 1u << 2,
     FeedbackProtection = 1u << 3,
+    OutputOverload = 1u << 4,
 };
 
-/// Owns the ordered realtime render and safety processing path.
+/// Owns the ordered realtime render path and its output protection.
 class AudioRenderPipeline final {
 public:
     explicit AudioRenderPipeline(TimelineEngine& timeline);
@@ -40,6 +40,8 @@ public:
     void setEngineTransitionMute(bool active) noexcept;
     // Control side; the realtime detector applies protection on the audio owner.
     void setFeedbackProtection(bool active) noexcept;
+    /// Control side. Only the realtime output check engages this mute.
+    void clearOutputOverload() noexcept;
     [[nodiscard]] std::uint32_t getMuteReasons() const noexcept;
     [[nodiscard]] bool isMuted() const noexcept;
     [[nodiscard]] bool hasMuteReason(MuteReason reason) const noexcept;
@@ -73,8 +75,8 @@ public:
     [[nodiscard]] std::uint64_t getCallbackOverruns() const noexcept {
         return audioMetrics.callbackOverruns();
     }
-    [[nodiscard]] std::uint64_t getHardClipSamples() const noexcept {
-        return audioMetrics.hardClipSamples();
+    [[nodiscard]] std::uint64_t getClippedSamples() const noexcept {
+        return audioMetrics.clippedSamples();
     }
     [[nodiscard]] bool isFeedbackSuspected() const noexcept {
         return feedbackSuspected.load(std::memory_order_acquire);
@@ -117,11 +119,14 @@ private:
 
     static constexpr float kMinimumGainDb = -90.0f;
     static constexpr float kMaximumGainDb = 0.0f;
-    static constexpr float kLimiterCeiling = 0.98f;
+    /// +18 dBFS.
+    static constexpr float kOutputOverloadPeak = 7.9432823f;
     static constexpr double kFadeInSeconds = 0.05;
 
     static std::uint32_t muteReasonBit(MuteReason reason) noexcept;
     void setMuteReason(MuteReason reason, bool active) noexcept;
+    /// Audio thread only. Engages `reason` and silences every sounding voice.
+    void tripProtection(MuteReason reason) noexcept;
     void silenceAndCommit(float* const* outputChannelData, int numOutputChannels, int numSamples,
                           float rawInputPeak, std::uint64_t projectEpoch) noexcept;
 
@@ -141,11 +146,7 @@ private:
     std::atomic<int> activeBlockSize{0};
     float currentGainLinear = 0.0f;
     float fadeStep = 0.0f;
-    DCBlocker dcBlocker;
     FeedbackDetector feedbackDetector;
-    juce::dsp::Limiter<float> limiter;
-    std::array<float*, 64> limiterChannels{};
-    bool limiterPrepared = false;
 };
 
 }  // namespace riffra

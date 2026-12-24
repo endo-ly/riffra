@@ -2503,6 +2503,8 @@ pub enum AudioCommand {
     },
     /// Recover a lost or failed audio device; requires a running Riffra Host accessed with --attach and is unavailable in Safe Mode, which isolates external audio devices.
     Recover,
+    /// Reset the playing devices and release the mute engaged when the output exceeded +18 dBFS or was not a finite number; requires a running Riffra Host accessed with --attach.
+    ResetOutputOverload,
     /// Retry audio runtime startup after a failed start; requires a running Riffra Host accessed with --attach and is unavailable in Safe Mode, which isolates external audio devices.
     StartupRetry,
 }
@@ -2992,9 +2994,9 @@ pub enum RenderCommand {
     /// --range selects `entire-arrangement` (default) or `loop-range`. Supplying --start and --end
     /// together performs a time-selection render of that arrangement-absolute musical range and
     /// cannot be combined with `loop-range`; --start and --end must be provided together. --track-id
-    /// renders only that Track as a stem. --normalize applies peak normalization. Success returns
-    /// a Job; use --wait to return its terminal state, or `job wait` to follow it later. `job wait`
-    /// without --timeout-ms waits until a terminal state.
+    /// renders only that Track as a stem. --normalize applies peak normalization to 0.98 of full
+    /// scale. Success returns a Job; use --wait to return its terminal state, or `job wait` to
+    /// follow it later. `job wait` without --timeout-ms waits until a terminal state.
     /// --output-path copies the completed WAV to an absolute path without replacing an existing file.
     /// --render-mode overrides the Project's Mixdown setting for this Job only.
     Start(RenderStartArgs),
@@ -3008,11 +3010,11 @@ pub enum RenderCommand {
     ///
     /// Each stem of --from replaces its Track as audio, and the Track keeps its Group Bus, Sends,
     /// Sidechain routes, and the Buses and Master keep their processing, so the result is
-    /// measured and mastered like `render start` and appears in the Render history. Gain and pan
-    /// are applied on top of what the stem already contains, so `--track ID=0` reproduces the
-    /// stem as rendered. The remix is an approximation of a full render: a Send taken before the
-    /// fader follows the changed gain, a changed pan acts as a balance on the already panned
-    /// stem, and Sidechain sources are the post-fader stems. Nothing is saved to the Project.
+    /// measured like `render start` and appears in the Render history. Gain and pan are applied on
+    /// top of what the stem already contains, so `--track ID=0` reproduces the stem as rendered.
+    /// The remix is an approximation of a full render: a Send taken before the fader follows the
+    /// changed gain, a changed pan acts as a balance on the already panned stem, and Sidechain
+    /// sources are the post-fader stems. Nothing is saved to the Project.
     Remix(RenderRemixArgs),
     /// Capture selected Track, Bus and Master outputs together without changing routing.
     Capture(RenderCaptureArgs),
@@ -3044,7 +3046,7 @@ pub struct RenderStartArgs {
     /// One-based occurrence of --section among Score regions with the same name.
     #[arg(long)]
     pub occurrence: Option<u32>,
-    /// Apply peak normalization to the rendered audio; defaults to false when omitted.
+    /// Peak-normalize the rendered audio to 0.98 of full scale; defaults to false when omitted.
     #[arg(long)]
     pub normalize: Option<bool>,
     /// Force the pacing for inspection. Without it Riffra decides from the plugins the rendered signal path loads: real-time (1.0x, with the longest warm-up) when the plugin catalog marks one of them as synthesizing in wall-clock time (`plugin catalog realtime`), otherwise as fast as possible. `offline` on such a path is rejected; the result's `pacing` reports the mode, warm-up, and plugins.
@@ -4274,6 +4276,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 .into(),
             },
             AudioCommand::Recover => Runtime::AudioRecover(empty).into(),
+            AudioCommand::ResetOutputOverload => Runtime::OutputOverloadReset(empty).into(),
             AudioCommand::StartupRetry => Runtime::AudioStartupRetry(empty).into(),
         },
         CliCommand::Record { command } => match command {
@@ -5382,7 +5385,7 @@ mod tests {
                 "--native-mode",
                 "ambient",
                 "--params-json",
-                r#"{"bigness":90,"mix":35}"#,
+                r#"{"size":90,"mix":35}"#,
             ])
             .unwrap(),
         );
@@ -5418,7 +5421,7 @@ mod tests {
         );
         assert_eq!(
             ambient_set.params["params"],
-            json!({"bigness": 90.0, "mix": 35.0})
+            json!({"size": 90.0, "mix": 35.0})
         );
         assert!(matches!(unsupported_mode, Err(RequestError::Usage(_))));
     }

@@ -88,6 +88,34 @@ struct InternalGainReduction final {
     float averageDb = 0.0f;
 };
 
+/// Collects the gain reduction of the samples between two meter publications.
+class GainReductionMeter final {
+public:
+    void record(const double reductionDb) noexcept {
+        peakDb = std::min(peakDb, reductionDb);
+        sumDb += reductionDb;
+        ++samples;
+    }
+
+    /// Returns the collected reduction and starts the next measurement.
+    [[nodiscard]] InternalGainReduction consume() noexcept {
+        InternalGainReduction reduction;
+        if (samples > 0) {
+            reduction.peakDb = static_cast<float>(peakDb);
+            reduction.averageDb = static_cast<float>(sumDb / samples);
+        }
+        reset();
+        return reduction;
+    }
+
+    void reset() noexcept { *this = {}; }
+
+private:
+    double peakDb = 0.0;
+    double sumDb = 0.0;
+    int samples = 0;
+};
+
 /// Prepared digital signal processor of one native effect.
 ///
 /// The owner creates, configures, and destroys a processor on its worker

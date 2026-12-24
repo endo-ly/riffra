@@ -13,12 +13,8 @@
 namespace riffra::effects {
 namespace {
 
-inline constexpr std::size_t kPreDelayMs = catalogIndex(reverbPlateParameters, "pre_delay_ms");
+inline constexpr auto kWrapperIndices = reverbWrapperIndices(reverbPlateParameters);
 inline constexpr std::size_t kDecay = catalogIndex(reverbPlateParameters, "decay");
-inline constexpr std::size_t kHpHz = catalogIndex(reverbPlateParameters, "hp_hz");
-inline constexpr std::size_t kLpHz = catalogIndex(reverbPlateParameters, "lp_hz");
-inline constexpr std::size_t kMix = catalogIndex(reverbPlateParameters, "mix");
-inline constexpr std::size_t kOutputDb = catalogIndex(reverbPlateParameters, "output_db");
 
 /// Tail the processor keeps producing signal for, in seconds.
 constexpr double kTailSeconds = 2.0;
@@ -82,19 +78,7 @@ void PlateReverbProcessor::setParameterValues(const std::span<const double> valu
                                               const std::uint32_t immediateMask) noexcept {
     if (values.size() < reverbPlateParameters.size()) return;
     applyParameter(decay, values, kDecay, immediateMask);
-    ReverbWrapperParams params;
-    params.preDelayMs = values[kPreDelayMs];
-    params.hpHz = values[kHpHz];
-    params.lpHz = values[kLpHz];
-    params.mixPercent = values[kMix];
-    params.outputDb = values[kOutputDb];
-    ReverbWrapperImmediate immediate;
-    immediate.preDelay = isImmediate(immediateMask, kPreDelayMs);
-    immediate.hp = isImmediate(immediateMask, kHpHz);
-    immediate.lp = isImmediate(immediateMask, kLpHz);
-    immediate.mix = isImmediate(immediateMask, kMix);
-    immediate.output = isImmediate(immediateMask, kOutputDb);
-    wrapper.setTargets(params, immediate);
+    wrapper.setTargets(values, kWrapperIndices, immediateMask);
 }
 
 void PlateReverbProcessor::process(const InternalEffectBlock& block) noexcept {
@@ -122,8 +106,7 @@ void PlateReverbProcessor::processTankSample(const double inputLeft, const doubl
 }
 
 void PlateReverbProcessor::runTankStep(double& inputLeft, double& inputRight) noexcept {
-    ++tankSteps;
-    stepLoud = false;
+    activity.beginStep();
     const auto regen = (((currentDecay * 0.01 * 0.415) + 0.16) * 0.0001) + 0.00024;
 
     auto averageIn = [](double sample, double& previous) {
@@ -176,8 +159,8 @@ void PlateReverbProcessor::runTankStep(double& inputLeft, double& inputRight) no
 
     inputLeft = (oeGL + oeHL + oeIL) * 0.25;
     inputRight = (oeAR + oeDR + oeGR) * 0.25;
-    if (std::abs(inputLeft) > kTankLoudThreshold || std::abs(inputRight) > kTankLoudThreshold)
-        stepLoud = true;
+    activity.track(inputLeft);
+    activity.track(inputRight);
 
     auto outAL = stepComb(inputLeft + (feedbackAL * regen), aAL, countAL, kDelayA);
     auto outBL = stepComb(inputLeft + (feedbackBL * regen), aBL, countBL, kDelayB);
@@ -328,7 +311,6 @@ void PlateReverbProcessor::runTankStep(double& inputLeft, double& inputRight) no
         lastRefR[0] = inputRight;
     }
     cycle = 0;
-    if (stepLoud) lastLoudTankStep = tankSteps;
 }
 
 double PlateReverbProcessor::stepAllpass(const double input, const std::span<double> buffer,
@@ -336,7 +318,7 @@ double PlateReverbProcessor::stepAllpass(const double input, const std::span<dou
     const auto ahead = count + 1 > length ? 0 : count + 1;
     auto output = input - (buffer[static_cast<std::size_t>(ahead)] * 0.5);
     buffer[static_cast<std::size_t>(count)] = output;
-    if (std::abs(output) > kTankLoudThreshold) stepLoud = true;
+    activity.track(output);
     output *= 0.5;
     ++count;
     if (count < 0 || count > length) count = 0;
@@ -347,7 +329,7 @@ double PlateReverbProcessor::stepAllpass(const double input, const std::span<dou
 double PlateReverbProcessor::stepComb(const double value, const std::span<double> buffer,
                                       int& count, const int length) noexcept {
     buffer[static_cast<std::size_t>(count)] = value;
-    if (std::abs(value) > kTankLoudThreshold) stepLoud = true;
+    activity.track(value);
     ++count;
     if (count < 0 || count > length) count = 0;
     return buffer[static_cast<std::size_t>(count)];
@@ -480,9 +462,7 @@ void PlateReverbProcessor::clearTank() noexcept {
     countKR = countLR = countMR = countNR = countOR = 1;
     countPR = countQR = countRR = countSR = countTR = 1;
     countUR = countVR = countWR = countXR = countYR = 1;
-    tankSteps = 0;
-    lastLoudTankStep = -(std::int64_t{1} << 40);
-    stepLoud = false;
+    activity.reset();
 }
 
 }  // namespace riffra::effects

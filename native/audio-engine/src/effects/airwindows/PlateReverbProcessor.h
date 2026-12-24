@@ -32,7 +32,7 @@ public:
     [[nodiscard]] int latencySamples() const noexcept override { return 0; }
     [[nodiscard]] int tailSamples() const noexcept override { return tail; }
     [[nodiscard]] bool hasPendingActivity() const noexcept override {
-        return wrapper.hasPendingActivity(tankSteps - lastLoudTankStep <= kMaximumTankDelaySteps);
+        return wrapper.hasPendingActivity(activity.pendingWithin(kMaximumTankDelaySteps));
     }
 
 private:
@@ -72,8 +72,6 @@ private:
     static constexpr int kDelayY = 181;
     /// Longest tank delay, in tank steps; the longest early delay is shorter.
     static constexpr int kMaximumTankDelaySteps = kDelayU;
-    /// Magnitude above which a tank write keeps the processor awake.
-    static constexpr double kTankLoudThreshold = 1.0e-6;
 
     /// Fixed-frequency stereo band-pass of the tank matrix.
     struct FixedBiquad final {
@@ -159,9 +157,7 @@ private:
     double feedbackYR = 0.0;
     std::array<double, 7> lastRefL{};
     std::array<double, 7> lastRefR{};
-    std::int64_t tankSteps = 0;
-    std::int64_t lastLoudTankStep = -(std::int64_t{1} << 40);
-    bool stepLoud = false;
+    TankActivity activity;
 
     std::array<double, kEarlyA + 5> eAL{};
     std::array<double, kEarlyB + 5> eBL{};

@@ -16,12 +16,15 @@ namespace riffra::effects {
 enum class InternalEffectKind {
     eq,
     compressor,
+    gate,
+    limiter,
     utility,
     transient_shaper,
     filter,
     delay,
     phaser,
     flanger,
+    tremolo,
     clipper,
     saturator,
     bitcrusher,
@@ -30,7 +33,7 @@ enum class InternalEffectKind {
 };
 
 /// Mode of a mode-carrying family; `none` for a family without modes.
-enum class InternalEffectMode { none, clean, character, tape, drive, wavefold, plate, ambient };
+enum class InternalEffectMode { none, clean, character, tape, drive, wavefold, plate, room, ambient };
 
 /// Catalog identity of one internal effect. A mode selects a catalog whose
 /// parameters differ from its siblings.
@@ -105,14 +108,16 @@ inline constexpr std::array<InternalParameterSpec, 32> eqParameters {{
 }};
 
 /// Compressor parameters in projection index order.
-inline constexpr std::array<InternalParameterSpec, 10> compressorCleanParameters {{
+inline constexpr std::array<InternalParameterSpec, 12> compressorCleanParameters {{
     {"detector", "Detector", ParameterUnit::discrete, 0.0, 1.0, 0.0, ParameterCurve::discrete, 2, {}, false},
     {"threshold_db", "Threshold", ParameterUnit::db, -60.0, 0.0, -18.0, ParameterCurve::linear, 0, {}, true},
     {"ratio", "Ratio", ParameterUnit::ratio, 1.0, 20.0, 2.0, ParameterCurve::log2, 0, {}, true},
     {"attack_ms", "Attack", ParameterUnit::ms, 0.1, 200.0, 10.0, ParameterCurve::log2, 0, {}, true},
     {"release_ms", "Release", ParameterUnit::ms, 5.0, 2000.0, 100.0, ParameterCurve::log2, 0, {}, true},
     {"knee_db", "Knee", ParameterUnit::db, 0.0, 24.0, 6.0, ParameterCurve::linear, 0, {}, true},
-    {"sc_hpf_hz", "Sidechain HPF", ParameterUnit::hz, 20.0, 500.0, 20.0, ParameterCurve::log2, 0, {}, true},
+    {"sc_mode", "Sidechain Filter", ParameterUnit::discrete, 0.0, 1.0, 0.0, ParameterCurve::discrete, 2, {}, false},
+    {"sc_freq_hz", "Sidechain Frequency", ParameterUnit::hz, 20.0, 16000.0, 20.0, ParameterCurve::log2, 0, {}, true},
+    {"sc_q", "Sidechain Q", ParameterUnit::q, 0.2, 16.0, 0.7071067811865476, ParameterCurve::log2, 0, {}, true},
     {"makeup_db", "Makeup", ParameterUnit::db, -12.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
     {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
@@ -122,10 +127,32 @@ inline constexpr std::array<InternalParameterSpec, 10> compressorCleanParameters
 inline constexpr std::array<InternalParameterSpec, 6> compressorCharacterParameters {{
     {"pressure", "Pressure", ParameterUnit::percent, 0.0, 100.0, 35.0, ParameterCurve::linear, 0, {}, true},
     {"speed", "Speed", ParameterUnit::percent, 0.0, 100.0, 25.0, ParameterCurve::linear, 0, {}, true},
-    {"mewiness", "Mewiness", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
-    {"paw_claw", "Paw Claw", ParameterUnit::percent, -100.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"hold", "Hold", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"punch", "Punch", ParameterUnit::percent, -100.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
     {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Gate parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 11> gateParameters {{
+    {"threshold_db", "Threshold", ParameterUnit::db, -80.0, 0.0, -40.0, ParameterCurve::linear, 0, {}, true},
+    {"hysteresis_db", "Hysteresis", ParameterUnit::db, 0.0, 24.0, 6.0, ParameterCurve::linear, 0, {}, true},
+    {"range_db", "Range", ParameterUnit::db, 0.0, 80.0, 80.0, ParameterCurve::linear, 0, {}, true},
+    {"ratio", "Ratio", ParameterUnit::ratio, 1.0, 20.0, 10.0, ParameterCurve::log2, 0, {}, true},
+    {"attack_ms", "Attack", ParameterUnit::ms, 0.05, 100.0, 1.0, ParameterCurve::log2, 0, {}, true},
+    {"hold_ms", "Hold", ParameterUnit::ms, 0.0, 500.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"release_ms", "Release", ParameterUnit::ms, 5.0, 4000.0, 150.0, ParameterCurve::log2, 0, {}, true},
+    {"sc_mode", "Sidechain Filter", ParameterUnit::discrete, 0.0, 1.0, 0.0, ParameterCurve::discrete, 2, {}, false},
+    {"sc_freq_hz", "Sidechain Frequency", ParameterUnit::hz, 20.0, 16000.0, 20.0, ParameterCurve::log2, 0, {}, true},
+    {"sc_q", "Sidechain Q", ParameterUnit::q, 0.2, 16.0, 0.7071067811865476, ParameterCurve::log2, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Limiter parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 3> limiterParameters {{
+    {"boost_db", "Boost", ParameterUnit::db, 0.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"ceiling_db", "Ceiling", ParameterUnit::db, -12.0, 0.0, -1.0, ParameterCurve::linear, 0, {}, true},
+    {"release_ms", "Release", ParameterUnit::ms, 10.0, 1000.0, 100.0, ParameterCurve::log2, 0, {}, true},
 }};
 
 /// Utility parameters in projection index order.
@@ -212,11 +239,26 @@ inline constexpr std::array<InternalParameterSpec, 9> flangerParameters {{
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
 
+/// Tremolo Note Division in label order.
+inline constexpr std::array<double, 12> tremoloNoteDivisionChoiceValues {{16.0, 8.0, 4.0, 3.0, 2.0, 1.3333333333333333, 1.5, 1.0, 0.6666666666666666, 0.75, 0.5, 0.25}};
+/// Tremolo parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 6> tremoloParameters {{
+    {"sync", "Sync", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, {}, false},
+    {"rate_hz", "Rate", ParameterUnit::hz, 0.05, 20.0, 4.0, ParameterCurve::log2, 0, {}, true},
+    {"note_division", "Note Division", ParameterUnit::discrete, 0.0, 11.0, 10.0, ParameterCurve::discrete, 12, tremoloNoteDivisionChoiceValues, false},
+    {"depth", "Depth", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"stereo_phase_deg", "Stereo Phase", ParameterUnit::degrees, 0.0, 180.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Clipper Stages in label order.
+inline constexpr std::array<double, 6> clipperStagesChoiceValues {{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}};
 /// Clipper parameters in projection index order.
-inline constexpr std::array<InternalParameterSpec, 5> clipperParameters {{
+inline constexpr std::array<InternalParameterSpec, 6> clipperParameters {{
     {"boost_db", "Boost", ParameterUnit::db, 0.0, 18.0, 0.0, ParameterCurve::linear, 0, {}, true},
     {"ceiling_db", "Ceiling", ParameterUnit::db, -12.0, 0.0, -0.5, ParameterCurve::linear, 0, {}, true},
-    {"clip_mode", "Clip Mode", ParameterUnit::discrete, 0.0, 7.0, 0.0, ParameterCurve::discrete, 8, {}, false},
+    {"output_mode", "Output Mode", ParameterUnit::discrete, 0.0, 2.0, 0.0, ParameterCurve::discrete, 3, {}, false},
+    {"stages", "Stages", ParameterUnit::discrete, 0.0, 5.0, 0.0, ParameterCurve::discrete, 6, clipperStagesChoiceValues, false},
     {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
@@ -272,13 +314,27 @@ inline constexpr std::array<InternalParameterSpec, 6> reverbPlateParameters {{
 }};
 
 /// Reverb parameters in projection index order.
-inline constexpr std::array<InternalParameterSpec, 10> reverbAmbientParameters {{
+inline constexpr std::array<InternalParameterSpec, 9> reverbRoomParameters {{
+    {"pre_delay_ms", "Pre-Delay", ParameterUnit::ms, 0.0, 250.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"decay", "Decay", ParameterUnit::percent, 0.0, 100.0, 30.0, ParameterCurve::linear, 0, {}, true},
+    {"damping", "Damping", ParameterUnit::percent, 0.0, 100.0, 40.0, ParameterCurve::linear, 0, {}, true},
+    {"distance", "Distance", ParameterUnit::percent, 0.0, 100.0, 40.0, ParameterCurve::linear, 0, {}, false},
+    {"early_level", "Early Level", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"hp_hz", "HPF", ParameterUnit::hz, 20.0, 2000.0, 100.0, ParameterCurve::log2, 0, {}, true},
+    {"lp_hz", "LPF", ParameterUnit::hz, 500.0, 20000.0, 12000.0, ParameterCurve::log2, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 20.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Reverb parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 11> reverbAmbientParameters {{
     {"pre_delay_ms", "Pre-Delay", ParameterUnit::ms, 0.0, 250.0, 20.0, ParameterCurve::linear, 0, {}, true},
-    {"replace", "Replace", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"decay", "Decay", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"freeze", "Freeze", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, {}, true},
     {"brightness", "Brightness", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
     {"detune", "Detune", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
-    {"derez", "Derez", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
-    {"bigness", "Bigness", ParameterUnit::percent, 0.0, 100.0, 80.0, ParameterCurve::linear, 0, {}, true},
+    {"lofi", "Lo-Fi", ParameterUnit::percent, 0.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"size", "Size", ParameterUnit::percent, 0.0, 100.0, 80.0, ParameterCurve::linear, 0, {}, true},
     {"hp_hz", "HPF", ParameterUnit::hz, 20.0, 2000.0, 120.0, ParameterCurve::log2, 0, {}, true},
     {"lp_hz", "LPF", ParameterUnit::hz, 500.0, 20000.0, 8000.0, ParameterCurve::log2, 0, {}, true},
     {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 30.0, ParameterCurve::linear, 0, {}, true},
@@ -299,27 +355,32 @@ struct InternalEffectSpec final {
     std::string_view identifier;
     std::string_view displayName;
     bool supportsSidechain = false;
+    bool reportsGainReduction = false;
     std::span<const InternalParameterSpec> parameters;
 };
 
-inline constexpr std::array<InternalEffectSpec, 17> internalEffectCatalog{{
-    {{InternalEffectKind::eq, InternalEffectMode::none}, "eq", "EQ", false, eqParameters},
-    {{InternalEffectKind::compressor, InternalEffectMode::clean}, "compressor:clean", "Compressor", true, compressorCleanParameters},
-    {{InternalEffectKind::compressor, InternalEffectMode::character}, "compressor:character", "Compressor", false, compressorCharacterParameters},
-    {{InternalEffectKind::utility, InternalEffectMode::none}, "utility", "Utility", false, utilityParameters},
-    {{InternalEffectKind::transient_shaper, InternalEffectMode::none}, "transient_shaper", "Transient Shaper", false, transientShaperParameters},
-    {{InternalEffectKind::filter, InternalEffectMode::none}, "filter", "Filter", false, filterParameters},
-    {{InternalEffectKind::delay, InternalEffectMode::none}, "delay", "Delay", false, delayParameters},
-    {{InternalEffectKind::phaser, InternalEffectMode::none}, "phaser", "Phaser", false, phaserParameters},
-    {{InternalEffectKind::flanger, InternalEffectMode::none}, "flanger", "Flanger", false, flangerParameters},
-    {{InternalEffectKind::clipper, InternalEffectMode::none}, "clipper", "Clipper", false, clipperParameters},
-    {{InternalEffectKind::saturator, InternalEffectMode::tape}, "saturator:tape", "Saturator", false, saturatorTapeParameters},
-    {{InternalEffectKind::saturator, InternalEffectMode::drive}, "saturator:drive", "Saturator", false, saturatorDriveParameters},
-    {{InternalEffectKind::saturator, InternalEffectMode::wavefold}, "saturator:wavefold", "Saturator", false, saturatorWavefoldParameters},
-    {{InternalEffectKind::bitcrusher, InternalEffectMode::none}, "bitcrusher", "Bitcrusher", false, bitcrusherParameters},
-    {{InternalEffectKind::reverb, InternalEffectMode::plate}, "reverb:plate", "Reverb", false, reverbPlateParameters},
-    {{InternalEffectKind::reverb, InternalEffectMode::ambient}, "reverb:ambient", "Reverb", false, reverbAmbientParameters},
-    {{InternalEffectKind::chorus, InternalEffectMode::none}, "chorus", "Chorus", false, chorusParameters},
+inline constexpr std::array<InternalEffectSpec, 21> internalEffectCatalog{{
+    {{InternalEffectKind::eq, InternalEffectMode::none}, "eq", "EQ", false, false, eqParameters},
+    {{InternalEffectKind::compressor, InternalEffectMode::clean}, "compressor:clean", "Compressor", true, true, compressorCleanParameters},
+    {{InternalEffectKind::compressor, InternalEffectMode::character}, "compressor:character", "Compressor", false, true, compressorCharacterParameters},
+    {{InternalEffectKind::gate, InternalEffectMode::none}, "gate", "Gate", true, true, gateParameters},
+    {{InternalEffectKind::limiter, InternalEffectMode::none}, "limiter", "Limiter", false, true, limiterParameters},
+    {{InternalEffectKind::utility, InternalEffectMode::none}, "utility", "Utility", false, false, utilityParameters},
+    {{InternalEffectKind::transient_shaper, InternalEffectMode::none}, "transient_shaper", "Transient Shaper", false, false, transientShaperParameters},
+    {{InternalEffectKind::filter, InternalEffectMode::none}, "filter", "Filter", false, false, filterParameters},
+    {{InternalEffectKind::delay, InternalEffectMode::none}, "delay", "Delay", false, false, delayParameters},
+    {{InternalEffectKind::phaser, InternalEffectMode::none}, "phaser", "Phaser", false, false, phaserParameters},
+    {{InternalEffectKind::flanger, InternalEffectMode::none}, "flanger", "Flanger", false, false, flangerParameters},
+    {{InternalEffectKind::tremolo, InternalEffectMode::none}, "tremolo", "Tremolo", false, false, tremoloParameters},
+    {{InternalEffectKind::clipper, InternalEffectMode::none}, "clipper", "Clipper", false, false, clipperParameters},
+    {{InternalEffectKind::saturator, InternalEffectMode::tape}, "saturator:tape", "Saturator", false, false, saturatorTapeParameters},
+    {{InternalEffectKind::saturator, InternalEffectMode::drive}, "saturator:drive", "Saturator", false, false, saturatorDriveParameters},
+    {{InternalEffectKind::saturator, InternalEffectMode::wavefold}, "saturator:wavefold", "Saturator", false, false, saturatorWavefoldParameters},
+    {{InternalEffectKind::bitcrusher, InternalEffectMode::none}, "bitcrusher", "Bitcrusher", false, false, bitcrusherParameters},
+    {{InternalEffectKind::reverb, InternalEffectMode::plate}, "reverb:plate", "Reverb", false, false, reverbPlateParameters},
+    {{InternalEffectKind::reverb, InternalEffectMode::room}, "reverb:room", "Reverb", false, false, reverbRoomParameters},
+    {{InternalEffectKind::reverb, InternalEffectMode::ambient}, "reverb:ambient", "Reverb", false, false, reverbAmbientParameters},
+    {{InternalEffectKind::chorus, InternalEffectMode::none}, "chorus", "Chorus", false, false, chorusParameters},
 }};
 
 /// Returns the catalog entry of one effect identity, or `nullptr` when the

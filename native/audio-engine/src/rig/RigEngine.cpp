@@ -149,6 +149,11 @@ std::shared_ptr<LivePluginRack> RigEngine::findRack(const juce::String& deviceId
     return std::shared_ptr<LivePluginRack>(std::move(chain), rack);
 }
 
+void RigEngine::resetDevices() noexcept {
+    const Use use(*this);
+    if (auto* current = use.get()) current->chain->reset();
+}
+
 std::uint64_t RigEngine::revision() {
     const Use use(*this);
     const auto* current = use.get();

@@ -91,7 +91,7 @@ describe('PluginPicker', () => {
     expect(onSelectNativeEffect).toHaveBeenCalledTimes(1);
   });
 
-  it('offers all thirteen native effects with their default modes', () => {
+  it('offers every native effect with its default mode', () => {
     const onSelectNativeEffect = vi.fn();
     render(
       <TestSessionProvider api={createFakeNativeApi()}>
@@ -107,7 +107,9 @@ describe('PluginPicker', () => {
       </TestSessionProvider>,
     );
 
-    expect(screen.getAllByRole('button', { name: /— Native effect$/ })).toHaveLength(13);
+    expect(screen.getAllByRole('button', { name: /— Native effect$/ })).toHaveLength(
+      NATIVE_EFFECTS.length,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Clipper — Native effect' }));
     expect(onSelectNativeEffect).toHaveBeenLastCalledWith({ kind: 'clipper' });
     fireEvent.click(screen.getByRole('button', { name: 'Saturator — Native effect' }));

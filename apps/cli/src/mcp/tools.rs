@@ -706,13 +706,14 @@ pub(crate) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "audio_safety",
-        description: "Engage emergency mute or reset feedback protection.",
+        description: "Engage emergency mute, or reset feedback or output overload protection.",
         actions: &[
             action("emergency_mute", "audio.emergency-mute"),
             action(
                 "feedback_protection_reset",
                 "audio.feedback-protection.reset",
             ),
+            action("output_overload_reset", "audio.output-overload.reset"),
         ],
         read_only: false,
         destructive: false,

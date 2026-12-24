@@ -1,6 +1,6 @@
 use riffra_api::output::{
-    MasteringReport, ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderPacing,
-    RenderResult, RenderStem, RenderStemsResult,
+    ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderPacing, RenderResult,
+    RenderStem, RenderStemsResult,
 };
 use riffra_api::params::{CaptureTarget, RenderOptions, RenderRange};
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
@@ -17,7 +17,7 @@ use std::{
 mod audition;
 mod history;
 mod instrument_cache;
-mod mastering;
+mod measurement;
 mod remix;
 mod sections;
 mod worker;
@@ -248,17 +248,16 @@ struct PlanOutput<'a> {
     file: &'a Path,
     include_end_events: bool,
     normalize: bool,
-    mastering: Option<&'a riffra_core::LoudnessMastering>,
     cancelled: Option<&'a AtomicBool>,
 }
 
-/// Runs the worker for `plan`, checks its output, and masters the file. Shared
-/// by timeline renders and rendered auditions.
+/// Runs the worker for `plan` and checks that it produced its output. Shared by
+/// timeline renders and rendered auditions.
 fn render_plan_output(
     plan: &RenderPlan,
     output: PlanOutput<'_>,
     render: impl FnOnce(OfflineRenderRequest) -> Result<Vec<String>, String>,
-) -> Result<(Vec<String>, Option<Box<MasteringReport>>), String> {
+) -> Result<Vec<String>, String> {
     let warnings = render(OfflineRenderRequest {
         include_end_events: output.include_end_events,
         tail_seconds: plan.tail_seconds,
@@ -275,16 +274,7 @@ fn render_plan_output(
     if !output.file.is_file() {
         return Err("Native Offline Render completed without producing its WAV output.".into());
     }
-    let mastering = match output.mastering {
-        Some(target) => Some(Box::new(mastering::master(
-            output.file,
-            target,
-            plan.sample_rate,
-            output.cancelled,
-        )?)),
-        None => None,
-    };
-    Ok((warnings, mastering))
+    Ok(warnings)
 }
 
 fn ensure_render_not_cancelled(cancelled: Option<&AtomicBool>) -> Result<(), String> {
@@ -381,13 +371,12 @@ fn render_timeline_pending(
         committed: false,
     };
 
-    let (mut automation_warnings, mastering) = render_plan_output(
+    let mut automation_warnings = render_plan_output(
         &plan,
         PlanOutput {
             file: &plan.output_path,
             include_end_events: matches!(options.range, RenderRange::EntireArrangement),
-            normalize: options.normalize && session.settings.mixdown.mastering.is_none(),
-            mastering: session.settings.mixdown.mastering.as_ref(),
+            normalize: options.normalize,
             cancelled,
         },
         render,
@@ -404,10 +393,13 @@ fn render_timeline_pending(
         plan.end_tick,
         rendered_frames as f64 / f64::from(plan.sample_rate),
     )?;
-    let (measurements, mut warnings) = mastering::measure_output(
+    let measurement::MeasuredOutput {
+        measurements,
+        mastering,
+        mut warnings,
+    } = measurement::measure_output(
         &plan.output_path,
         plan.sample_rate,
-        mastering.as_deref(),
         session.settings.mixdown.mastering.as_ref(),
         &section_plan,
         cancelled,
@@ -485,7 +477,7 @@ fn render_timeline_pending(
         range_kind: range_kind.to_owned(),
         range_start_ms,
         range_end_ms,
-        normalized: options.normalize && session.settings.mixdown.mastering.is_none(),
+        normalized: options.normalize,
         track_id: options.track_id,
         section_name,
         section_occurrence,
@@ -937,8 +929,11 @@ fn render_capture_pending(
             index as f32 / params.targets.len() as f32,
             format!("measuring capture {}: {name}", index + 1),
         );
-        let (measurements, mut warnings) =
-            mastering::measure_output(&path, rate, None, None, &section_plan, cancelled)?;
+        let measurement::MeasuredOutput {
+            measurements,
+            mut warnings,
+            mastering: _,
+        } = measurement::measure_output(&path, rate, None, &section_plan, cancelled)?;
         warnings.extend(plan.dependency_warnings.iter().cloned());
         warnings.extend(automation_warnings.iter().cloned());
         let parameters = serde_json::Map::from_iter([
@@ -1243,15 +1238,12 @@ fn render_stems_pending(
                 track.id
             ),
         );
-        let (measurements, mut warnings) = mastering::measure_output(
-            output_path,
-            sample_rate,
-            None,
-            None,
-            section_plan,
-            cancelled,
-        )
-        .map_err(|e| format!("stem {} ({}) measurement failed: {e}", track.name, track.id))?;
+        let measurement::MeasuredOutput {
+            measurements,
+            mut warnings,
+            mastering: _,
+        } = measurement::measure_output(output_path, sample_rate, None, section_plan, cancelled)
+            .map_err(|e| format!("stem {} ({}) measurement failed: {e}", track.name, track.id))?;
         warnings.extend(plan.dependency_warnings.iter().cloned());
         warnings.extend(automation_warnings.iter().cloned());
         completed.push((

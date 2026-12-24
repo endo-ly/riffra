@@ -59,7 +59,7 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
               "runtime-state/blobs/master.vststate");
     EXPECT_EQ(full.graph.tracks[1].instrument->index(), 1u);
     const auto& internalEffects = full.graph.tracks[2].effects;
-    ASSERT_EQ(internalEffects.size(), 16u);
+    ASSERT_EQ(internalEffects.size(), 20u);
     const auto internalKind = [&internalEffects](const std::size_t index) {
         return std::get<NativeEffectSpec>(internalEffects[index]).effectType.kind;
     };
@@ -69,7 +69,7 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     EXPECT_EQ(internalKind(1), InternalEffectKindSpec::compressor);
     EXPECT_EQ(internalMode(1), InternalEffectModeSpec::clean);
     EXPECT_TRUE(std::get<NativeEffectSpec>(internalEffects[1]).bypassed);
-    EXPECT_EQ(std::get<NativeEffectSpec>(internalEffects[1]).parameterValues.size(), 10u);
+    EXPECT_EQ(std::get<NativeEffectSpec>(internalEffects[1]).parameterValues.size(), 12u);
     EXPECT_EQ(internalKind(2), InternalEffectKindSpec::transient_shaper);
     EXPECT_EQ(internalKind(3), InternalEffectKindSpec::filter);
     EXPECT_EQ(internalKind(4), InternalEffectKindSpec::delay);
@@ -91,6 +91,11 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     EXPECT_EQ(internalKind(14), InternalEffectKindSpec::reverb);
     EXPECT_EQ(internalMode(14), InternalEffectModeSpec::ambient);
     EXPECT_EQ(internalKind(15), InternalEffectKindSpec::chorus);
+    EXPECT_EQ(internalKind(16), InternalEffectKindSpec::gate);
+    EXPECT_EQ(internalKind(17), InternalEffectKindSpec::limiter);
+    EXPECT_EQ(internalKind(18), InternalEffectKindSpec::tremolo);
+    EXPECT_EQ(internalKind(19), InternalEffectKindSpec::reverb);
+    EXPECT_EQ(internalMode(19), InternalEffectModeSpec::room);
     EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[4]), "internal:delay");
     EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[1]), "internal:compressor:clean");
     EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[7]), "internal:compressor:character");

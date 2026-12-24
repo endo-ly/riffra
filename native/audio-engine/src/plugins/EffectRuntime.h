@@ -45,13 +45,13 @@ public:
     [[nodiscard]] virtual int latencySamples() const noexcept = 0;
     [[nodiscard]] virtual int tailSamples() const noexcept = 0;
     [[nodiscard]] virtual bool hasPendingActivity() const noexcept = 0;
-    /// Auxiliary input support; a native compressor accepts both layouts.
+    /// Auxiliary input support; a native effect that takes a sidechain accepts both layouts.
     [[nodiscard]] virtual PluginSidechainCapability sidechainCapability() const noexcept {
         return {};
     }
     /// Whether this runtime publishes gain reduction meters.
     [[nodiscard]] virtual bool reportsGainReduction() const noexcept { return false; }
-    /// Gain reduction of the last processed block of a native compressor.
+    /// Gain reduction of the last processed block of a native effect.
     [[nodiscard]] virtual effects::InternalGainReduction consumeGainReduction() noexcept {
         return {};
     }

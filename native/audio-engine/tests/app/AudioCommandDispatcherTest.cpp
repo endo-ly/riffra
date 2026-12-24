@@ -479,6 +479,7 @@ TEST(AudioCommandDispatcherTest, QueueFullDoesNotPreventSafetyMutes) {
 
 TEST(AudioCommandDispatcherTest, PanicMustApplyBeforeASafetyMuteCanBeReleased) {
     // Arrange
+    juce::ScopedJuceInitialiser_GUI initialiser;
     juce::AudioFormatManager formats;
     TimelineEngine timeline;
     AudioRenderPipeline pipeline(timeline);
@@ -504,19 +505,23 @@ TEST(AudioCommandDispatcherTest, PanicMustApplyBeforeASafetyMuteCanBeReleased) {
         lifecycleCommand(SetFeedbackProtectionCommand{true}),
         lifecycleCommand(SetEngineTransitionMuteCommand{true}),
     };
-    const std::array<SidecarCommandSpec, 3> releaseCommands{
+    const std::array<SidecarCommandSpec, 4> releaseCommands{
         lifecycleCommand(SetEmergencyMuteCommand{false}),
         lifecycleCommand(SetFeedbackProtectionCommand{false}),
+        lifecycleCommand(ResetOutputOverloadCommand{}),
         lifecycleCommand(SetEngineTransitionMuteCommand{false}),
     };
-    const std::array<MuteReason, 3> reasons{
-        MuteReason::UserEmergency, MuteReason::FeedbackProtection, MuteReason::EngineTransition};
-    const std::array<juce::String, 3> operations{"audio.emergencyMute", "audio.feedbackProtection",
+    const std::array<MuteReason, 4> reasons{
+        MuteReason::UserEmergency, MuteReason::FeedbackProtection, MuteReason::OutputOverload,
+        MuteReason::EngineTransition};
+    const std::array<juce::String, 4> operations{"audio.emergencyMute", "audio.feedbackProtection",
+                                                 "audio.outputOverload",
                                                  "audio.engineTransitionMute"};
 
     // Act / Assert
     for (const auto& command : muteCommands)
         EXPECT_NE(send(command).getProperty("kind", {}).toString(), "error");
+    AudioRenderPipelineTestPeer::tripOutputOverload(pipeline);
     for (std::size_t index = 0; index < releaseCommands.size(); ++index) {
         const auto delayedRelease = send(releaseCommands[index]);
         EXPECT_EQ(delayedRelease.getProperty("kind", {}).toString(), "error");
@@ -533,6 +538,52 @@ TEST(AudioCommandDispatcherTest, PanicMustApplyBeforeASafetyMuteCanBeReleased) {
         for (std::size_t remaining = index + 1; remaining < reasons.size(); ++remaining)
             EXPECT_TRUE(pipeline.hasMuteReason(reasons[remaining]));
     }
+}
+
+TEST(AudioCommandDispatcherTest, ResetsThePlayingDevicesOnlyWhileTheOverloadMutesThem) {
+    // Arrange
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    juce::AudioFormatManager formats;
+    TimelineEngine timeline;
+    AudioRenderPipeline pipeline(timeline);
+    AudioDeviceController deviceController(pipeline);
+    MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
+    RuntimeLifecycleExecutor runtimeLifecycle;
+    ProtocolOutput protocolOutput;
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, deviceController, midiInputs,
+                                       runtimeLifecycle, protocolOutput});
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(timeline, makeInstrumentSnapshot("track:reset"), formats, 48'000.0,
+                                 32, error))
+        << error;
+    ProcessorTrace trackTrace;
+    ASSERT_TRUE(TimelineEngineTestPeer::installTrackChainDevice(
+        timeline, "track:reset", "effect:track", std::make_unique<TestProcessor>(trackTrace),
+        48'000.0, 32, error))
+        << error;
+    ProcessorTrace auditionTrace;
+    auto rack = PluginRackTestPeer::install(std::make_unique<TestProcessor>(auditionTrace),
+                                            48'000.0, 32, error);
+    ASSERT_NE(rack, nullptr) << error;
+    pipeline.audition().install(std::move(rack), 48'000.0, 32);
+    const auto resetOverload = [&] {
+        dispatcher.dispatch({1, lifecycleCommand(ResetOutputOverloadCommand{})},
+                            CommandResponder(1, [](const juce::var&) {}));
+    };
+    const auto trackResets = trackTrace.resetCount;
+    const auto auditionResets = auditionTrace.resetCount;
+
+    // Act / Assert: devices the audio thread is still processing stay untouched.
+    resetOverload();
+    EXPECT_EQ(trackTrace.resetCount, trackResets);
+    EXPECT_EQ(auditionTrace.resetCount, auditionResets);
+
+    // Act / Assert
+    AudioRenderPipelineTestPeer::tripOutputOverload(pipeline);
+    resetOverload();
+    EXPECT_EQ(trackTrace.resetCount, trackResets + 1);
+    EXPECT_EQ(auditionTrace.resetCount, auditionResets + 1);
+    EXPECT_FALSE(pipeline.isMuted());
 }
 
 TEST(AudioCommandDispatcherTest, StopWaitDoesNotBlockFurtherCommandDispatch) {

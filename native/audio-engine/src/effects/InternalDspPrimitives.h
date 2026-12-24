@@ -399,6 +399,74 @@ private:
     int remaining = 0;
 };
 
+/// Second-order filter in front of a level detector.
+///
+/// A mode switch moves the coefficients across one control grid like any other
+/// frequency or quality change.
+class SidechainFilter final {
+public:
+    void prepare(const double value) noexcept {
+        sampleRate = std::max(1.0, value);
+        frequency.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
+        quality.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
+        stage.prepare();
+    }
+
+    /// Selects the band pass, normalized to 0 dB at its centre, instead of the
+    /// high pass.
+    void setBandPass(const bool selected) noexcept { bandPass = selected; }
+
+    void setFrequency(const double hz, const bool immediate) noexcept {
+        applyTarget(frequency, hz, immediate);
+    }
+
+    void setQuality(const double q, const bool immediate) noexcept {
+        applyTarget(quality, q, immediate);
+    }
+
+    void beginSegment(const int samples) noexcept {
+        frequency.advance(samples);
+        quality.advance(samples);
+        stage.moveTo(coefficients(), samples);
+    }
+
+    /// Filters one frame of both detector channels.
+    [[nodiscard]] std::array<double, 2> process(const double left, const double right) noexcept {
+        stage.advance();
+        return {stage.process(left, 0), stage.process(right, 1)};
+    }
+
+    /// Clears the filter state and settles a running coefficient move.
+    void clear() noexcept { stage.reset(); }
+
+    void reset() noexcept {
+        frequency.snapToTarget();
+        quality.snapToTarget();
+        stage.reset();
+        stage.snapTo(coefficients());
+    }
+
+private:
+    static void applyTarget(ParameterSmoother& smoother, const double value,
+                            const bool immediate) noexcept {
+        if (immediate)
+            smoother.snapTo(value);
+        else
+            smoother.setTarget(value);
+    }
+
+    [[nodiscard]] SvfCoefficients coefficients() const noexcept {
+        return bandPass ? makeBandPass(frequency.value(), sampleRate, quality.value())
+                        : makeHighPass(frequency.value(), sampleRate, quality.value());
+    }
+
+    double sampleRate = 48000.0;
+    ParameterSmoother frequency;
+    ParameterSmoother quality;
+    SvfStage stage;
+    bool bandPass = false;
+};
+
 /// Smoothed output trim every native effect applies after its dry/wet blend.
 class OutputTrim final {
 public:
@@ -483,6 +551,39 @@ private:
     int maximumDelay = 0;
 };
 
+/// Maximum of the most recent samples, over a window fixed by `prepare`.
+class PeakHold final {
+public:
+    void prepare(int windowSamples);
+    void reset() noexcept;
+    [[nodiscard]] int windowSamples() const noexcept { return window; }
+    [[nodiscard]] double process(double input) noexcept;
+
+private:
+    std::vector<double> recent;
+    std::vector<std::int64_t> queue;
+    std::int64_t written = 0;
+    int head = 0;
+    int size = 0;
+    int window = 1;
+};
+
+/// Mean of the most recent gains. The running sum is replaced by a freshly
+/// accumulated one on every lap, so rounding never builds up.
+class MovingAverage final {
+public:
+    void prepare(int windowSamples);
+    /// Fills the window with unity gain.
+    void reset() noexcept;
+    [[nodiscard]] double process(double input) noexcept;
+
+private:
+    std::vector<double> recent;
+    std::size_t index = 0;
+    double sum = 0.0;
+    double lapSum = 0.0;
+};
+
 /// Peak envelope follower with independent attack and release time constants.
 ///
 /// Each time constant is the 63.2% reach time of a step, so a detector window in
@@ -530,6 +631,13 @@ private:
     double releaseExponent = 0.0;
     double level = 0.0;
 };
+
+/// One-pole coefficient reaching 63.2% of a step after `milliseconds`.
+[[nodiscard]] inline double timestepCoefficient(const double milliseconds,
+                                                const double sampleRate) noexcept {
+    const auto seconds = std::max(milliseconds, 1.0e-4) * 0.001;
+    return std::exp(-1.0 / (seconds * sampleRate));
+}
 
 /// Coefficient of a first-order all pass at `hz`.
 [[nodiscard]] inline double onePoleAllpassCoefficient(const double hz,
@@ -677,10 +785,14 @@ public:
         snapWithoutCrossfade = true;
     }
 
+    /// Position of one channel inside its cycle, in `[0, 1)`.
+    [[nodiscard]] double cyclePosition(const int channel) const noexcept {
+        return cycleFraction(phase + (channel == 0 ? 0.0 : stereoPhase));
+    }
+
     /// Sine value of one channel at the current phase, in `-1..=1`.
     [[nodiscard]] double value(const int channel) const noexcept {
-        return std::sin(2.0 * std::numbers::pi *
-                        cycleFraction(phase + (channel == 0 ? 0.0 : stereoPhase)));
+        return std::sin(2.0 * std::numbers::pi * cyclePosition(channel));
     }
 
     /// Whether the last control grid snapped the phase onto the transport.
@@ -761,6 +873,65 @@ inline bool FractionalDelayLine::hasPendingActivity() const noexcept {
     for (const auto last : lastLoudFrame)
         if (last >= 0 && written - 1 - last <= maximumDelay) return true;
     return false;
+}
+
+inline void PeakHold::prepare(const int windowSamples) {
+    window = std::max(1, windowSamples);
+    recent.assign(static_cast<std::size_t>(window), 0.0);
+    queue.assign(static_cast<std::size_t>(window), 0);
+    reset();
+}
+
+inline void PeakHold::reset() noexcept {
+    std::fill(recent.begin(), recent.end(), 0.0);
+    written = 0;
+    head = 0;
+    size = 0;
+}
+
+inline double PeakHold::process(const double input) noexcept {
+    const auto index = written++;
+    recent[static_cast<std::size_t>(index % window)] = input;
+    while (size > 0) {
+        const auto front = queue[static_cast<std::size_t>(head)];
+        if (front > index - window) break;
+        head = head + 1 == window ? 0 : head + 1;
+        --size;
+    }
+    while (size > 0) {
+        const auto last = (head + size - 1) % window;
+        if (recent[static_cast<std::size_t>(queue[static_cast<std::size_t>(last)] % window)] >
+            input)
+            break;
+        --size;
+    }
+    queue[static_cast<std::size_t>((head + size) % window)] = index;
+    ++size;
+    return recent[static_cast<std::size_t>(queue[static_cast<std::size_t>(head)] % window)];
+}
+
+inline void MovingAverage::prepare(const int windowSamples) {
+    recent.resize(static_cast<std::size_t>(windowSamples));
+    reset();
+}
+
+inline void MovingAverage::reset() noexcept {
+    std::fill(recent.begin(), recent.end(), 1.0);
+    index = 0;
+    sum = static_cast<double>(recent.size());
+    lapSum = 0.0;
+}
+
+inline double MovingAverage::process(const double input) noexcept {
+    sum += input - recent[index];
+    lapSum += input;
+    recent[index] = input;
+    if (++index == recent.size()) {
+        index = 0;
+        sum = lapSum;
+        lapSum = 0.0;
+    }
+    return sum / static_cast<double>(recent.size());
 }
 
 }  // namespace riffra::effects

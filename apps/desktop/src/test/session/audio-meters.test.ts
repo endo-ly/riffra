@@ -22,9 +22,7 @@ const frame: AudioMeterFrame = {
   outputPeak: 0.2,
   outputPeakLeft: 0.15,
   outputPeakRight: 0.2,
-  preLimiterPeak: 0.25,
-  limiterGainReductionDb: 1.5,
-  hardClipSamples: 4,
+  clippedSamples: 4,
   invalidSamples: 0,
   feedbackSuspected: false,
   busMeters: [],
@@ -134,12 +132,12 @@ describe('audio meter availability', () => {
 
     act(() => meters.publish(frame, frame.projectId));
     await waitFor(() => expect(result.current.available).toBe(true));
-    expect(result.current.hardClipSamples).toBe(4);
+    expect(result.current.clippedSamples).toBe(4);
     expect(result.current.trackMeters).toHaveLength(1);
 
     act(() => meters.markUnavailable());
     await waitFor(() => expect(result.current.available).toBe(false));
-    expect(result.current.hardClipSamples).toBe(0);
+    expect(result.current.clippedSamples).toBe(0);
     expect(result.current.trackMeters).toHaveLength(0);
   });
 });

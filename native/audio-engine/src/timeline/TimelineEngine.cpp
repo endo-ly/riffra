@@ -557,6 +557,7 @@ RealtimeBlock TimelineEngine::beginBlock(const int sampleCount) noexcept {
 
 void TimelineEngine::panicActiveGraph() noexcept {
     if (realtime.graph == nullptr) return;
+    clearPlaybackTrackState(*realtime.graph);
     for (auto& track : realtime.graph->tracks) track->runtime->panic();
 }
 

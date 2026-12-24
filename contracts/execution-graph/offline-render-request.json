@@ -224,7 +224,9 @@
               10.0,
               100.0,
               6.0,
+              0.0,
               20.0,
+              0.7071067811865476,
               0.0,
               100.0,
               0.0
@@ -469,6 +471,76 @@
               0.4,
               3.5,
               50.0,
+              0.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-gate",
+            "effectType": {
+              "kind": "gate"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              -40.0,
+              6.0,
+              80.0,
+              10.0,
+              1.0,
+              50.0,
+              150.0,
+              0.0,
+              20.0,
+              0.7071067811865476,
+              0.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-limiter",
+            "effectType": {
+              "kind": "limiter"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              0.0,
+              -1.0,
+              100.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-tremolo",
+            "effectType": {
+              "kind": "tremolo"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              0.0,
+              4.0,
+              10.0,
+              50.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-reverb-room",
+            "effectType": {
+              "kind": "reverb",
+              "mode": "room"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              0.0,
+              30.0,
+              40.0,
+              40.0,
+              50.0,
+              100.0,
+              12000.0,
+              20.0,
               0.0
             ]
           }

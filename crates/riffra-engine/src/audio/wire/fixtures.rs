@@ -64,6 +64,7 @@ fn command_samples() -> Vec<SidecarCommand> {
         SidecarCommand::Query(QueryCommand::Status),
         SidecarCommand::Lifecycle(LifecycleCommand::SetEmergencyMute { muted: true }),
         SidecarCommand::Lifecycle(LifecycleCommand::SetFeedbackProtection { active: false }),
+        SidecarCommand::Lifecycle(LifecycleCommand::ResetOutputOverload),
         SidecarCommand::Lifecycle(LifecycleCommand::SetEngineTransitionMute { active: true }),
         SidecarCommand::Ephemeral(EphemeralCommand::PreviewMasterGainDb { gain_db: -6.0 }),
         SidecarCommand::Projection(ProjectionCommand::PrepareTimelineSnapshot {

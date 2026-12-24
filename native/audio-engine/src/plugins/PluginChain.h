@@ -49,7 +49,7 @@ private:
     int totalDelaySamples = 0;
 };
 
-/// Gain reduction of one native compressor of a prepared chain.
+/// Gain reduction of one native effect of a prepared chain.
 struct InternalEffectMeter final {
     juce::String deviceId;
     float peakDb = 0.0f;

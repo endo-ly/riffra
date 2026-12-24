@@ -220,6 +220,35 @@ static void encodeInline_InternalEffectType_Compressor(
     writer.set("mode", encodeCompressorMode(value.mode));
 }
 
+static bool decodeInline_InternalEffectType_Gate(const juce::var& value, const juce::String& path,
+                                                 InternalEffectType::Gate& output,
+                                                 juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"kind"}, error);
+}
+
+static void encodeInline_InternalEffectType_Gate(JsonObjectWriter& writer,
+                                                 const InternalEffectType::Gate& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_InternalEffectType_Limiter(const juce::var& value,
+                                                    const juce::String& path,
+                                                    InternalEffectType::Limiter& output,
+                                                    juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"kind"}, error);
+}
+
+static void encodeInline_InternalEffectType_Limiter(JsonObjectWriter& writer,
+                                                    const InternalEffectType::Limiter& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
 static bool decodeInline_InternalEffectType_Utility(const juce::var& value,
                                                     const juce::String& path,
                                                     InternalEffectType::Utility& output,
@@ -302,6 +331,21 @@ static bool decodeInline_InternalEffectType_Flanger(const juce::var& value,
 
 static void encodeInline_InternalEffectType_Flanger(JsonObjectWriter& writer,
                                                     const InternalEffectType::Flanger& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_InternalEffectType_Tremolo(const juce::var& value,
+                                                    const juce::String& path,
+                                                    InternalEffectType::Tremolo& output,
+                                                    juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"kind"}, error);
+}
+
+static void encodeInline_InternalEffectType_Tremolo(JsonObjectWriter& writer,
+                                                    const InternalEffectType::Tremolo& value) {
     static_cast<void>(writer);
     static_cast<void>(value);
 }
@@ -1451,6 +1495,10 @@ bool decodeReverbMode(const juce::var& value, const juce::String& path, ReverbMo
         output = ReverbMode::plate;
         return true;
     }
+    if (text == "room") {
+        output = ReverbMode::room;
+        return true;
+    }
     if (text == "ambient") {
         output = ReverbMode::ambient;
         return true;
@@ -1462,6 +1510,8 @@ juce::var encodeReverbMode(const ReverbMode& value) {
     switch (value) {
         case ReverbMode::plate:
             return juce::var("plate");
+        case ReverbMode::room:
+            return juce::var("room");
         case ReverbMode::ambient:
             return juce::var("ambient");
     }
@@ -1518,6 +1568,18 @@ bool decodeInternalEffectType(const juce::var& value, const juce::String& path,
         output.value = std::move(variant);
         return true;
     }
+    if (tag == "gate") {
+        InternalEffectType::Gate variant;
+        if (!decodeInline_InternalEffectType_Gate(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "limiter") {
+        InternalEffectType::Limiter variant;
+        if (!decodeInline_InternalEffectType_Limiter(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
     if (tag == "utility") {
         InternalEffectType::Utility variant;
         if (!decodeInline_InternalEffectType_Utility(value, path, variant, error)) return false;
@@ -1552,6 +1614,12 @@ bool decodeInternalEffectType(const juce::var& value, const juce::String& path,
     if (tag == "flanger") {
         InternalEffectType::Flanger variant;
         if (!decodeInline_InternalEffectType_Flanger(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "tremolo") {
+        InternalEffectType::Tremolo variant;
+        if (!decodeInline_InternalEffectType_Tremolo(value, path, variant, error)) return false;
         output.value = std::move(variant);
         return true;
     }
@@ -1602,6 +1670,18 @@ juce::var encodeInternalEffectType(const InternalEffectType& value) {
                               encodeInline_InternalEffectType_Compressor(writer, variant);
                               return writer.build();
                           },
+                          [](const InternalEffectType::Gate& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("kind", juce::var("gate"));
+                              encodeInline_InternalEffectType_Gate(writer, variant);
+                              return writer.build();
+                          },
+                          [](const InternalEffectType::Limiter& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("kind", juce::var("limiter"));
+                              encodeInline_InternalEffectType_Limiter(writer, variant);
+                              return writer.build();
+                          },
                           [](const InternalEffectType::Utility& variant) -> juce::var {
                               JsonObjectWriter writer;
                               writer.set("kind", juce::var("utility"));
@@ -1636,6 +1716,12 @@ juce::var encodeInternalEffectType(const InternalEffectType& value) {
                               JsonObjectWriter writer;
                               writer.set("kind", juce::var("flanger"));
                               encodeInline_InternalEffectType_Flanger(writer, variant);
+                              return writer.build();
+                          },
+                          [](const InternalEffectType::Tremolo& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("kind", juce::var("tremolo"));
+                              encodeInline_InternalEffectType_Tremolo(writer, variant);
                               return writer.build();
                           },
                           [](const InternalEffectType::Clipper& variant) -> juce::var {

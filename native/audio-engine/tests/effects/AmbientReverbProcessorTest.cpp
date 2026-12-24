@@ -85,37 +85,89 @@ TEST(AmbientReverbProcessorTest, FiltersTheWetSignalAtBothBandEdges) {
     EXPECT_LT(wetGain(10'000.0, "lp_hz", 500.0), wetGain(10'000.0, "lp_hz", 20'000.0) - 10.0);
 }
 
-TEST(AmbientReverbProcessorTest, LengthensTheTailWithBignessAndFreezesAtZeroReplace) {
-    const auto small = impulseResponse(test::valuesWith(kType, {{"bigness", 20.0}}));
-    const auto large = impulseResponse(test::valuesWith(kType, {{"bigness", 100.0}}));
+TEST(AmbientReverbProcessorTest, LengthensTheTailWithSize) {
+    const auto small = impulseResponse(test::valuesWith(kType, {{"size", 20.0}}));
+    const auto large = impulseResponse(test::valuesWith(kType, {{"size", 100.0}}));
 
     // The larger tank circulates more slowly, so it still rings near the end
     // of the render where the small one has faded.
     const auto begin = static_cast<std::size_t>(1.4 * kSampleRate);
     const auto end = static_cast<std::size_t>(1.95 * kSampleRate);
     EXPECT_GT(windowEnergy(large.left, begin, end), 2.0 * windowEnergy(small.left, begin, end));
+}
 
-    // Charge the tank, then drop replace to zero: the input closes and the
-    // feedback rises to the freeze point, so the tail stops decaying.
-    const auto chargedTail = [](const bool freeze) {
-        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
-                                        test::valuesWith(kType, {{"replace", 50.0}}));
-        static_cast<void>(test::render(*effect, test::unitImpulse(8192), 256));
-        if (freeze) effect->applyPreviewValues(test::valuesWith(kType, {{"replace", 0.0}}));
-        return test::render(*effect, test::silence(168'000), 256);
+TEST(AmbientReverbProcessorTest, HoldsTheTailAndIgnoresNewInputWhileFrozen) {
+    // Arrange: charge the tank, then freeze it.
+    constexpr std::size_t kSecond = 48'000;
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                    test::valuesWith(kType, {{"mix", 100.0}}));
+    static_cast<void>(test::render(*effect, test::whiteNoise(kSecond, 0.5, 7U), 256));
+    effect->applyPreviewValues(test::valuesWith(kType, {{"mix", 100.0}, {"freeze", 1.0}}));
+
+    // Act
+    const auto frozen = test::render(*effect, test::whiteNoise(7 * kSecond, 0.5, 11U), 256);
+
+    // Assert
+    const auto early = test::rootMeanSquare(frozen.left, kSecond, 2 * kSecond);
+    const auto late = test::rootMeanSquare(frozen.left, 6 * kSecond, 7 * kSecond);
+    EXPECT_GT(test::decibels(early), -60.0);
+    EXPECT_NEAR(test::decibels(late), test::decibels(early), 1.0);
+}
+
+TEST(AmbientReverbProcessorTest, TakesNewInputAtFullDecay) {
+    // Arrange
+    const auto input = test::whiteNoise(kImpulseLength, 0.5, 7U);
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                    test::valuesWith(kType, {{"decay", 100.0}, {"mix", 100.0}}));
+
+    // Act
+    const auto output = test::render(*effect, input, 256);
+
+    // Assert
+    EXPECT_GT(test::decibels(test::rootMeanSquare(output.left, kSteadyBegin, kImpulseLength)),
+              -60.0);
+}
+
+TEST(AmbientReverbProcessorTest, KeepsTheReverberationTimeWhenLofiChanges) {
+    // Arrange: a small tank keeps the measured decay inside the render.
+    const auto decayTime = [](const double lofi) {
+        return test::reverberationSeconds(
+            impulseResponse(
+                test::valuesWith(kType,
+                                 {{"decay", 0.0}, {"size", 20.0}, {"lofi", lofi}, {"mix", 100.0}}))
+                .left,
+            kSampleRate);
     };
-    const auto frozen = chargedTail(true);
-    const auto decaying = chargedTail(false);
 
-    const auto lateBegin = static_cast<std::size_t>(2.4 * kSampleRate);
-    const auto lateEnd = static_cast<std::size_t>(3.2 * kSampleRate);
-    EXPECT_GT(windowEnergy(frozen.left, lateBegin, lateEnd),
-              3.0 * windowEnergy(decaying.left, lateBegin, lateEnd));
+    // Act
+    const auto full = decayTime(0.0);
+    const auto reduced = decayTime(50.0);
+
+    // Assert
+    EXPECT_NEAR(reduced / full, 1.0, 0.1) << full << " s, " << reduced << " s";
+}
+
+TEST(AmbientReverbProcessorTest, KeepsTheReconstructionImageBelowTheTone) {
+    // Arrange: the tank runs at half the sample rate, which images 5 kHz at 19 kHz.
+    auto effect = test::makeRuntime(
+        kType, kSampleRate, kMaximumBlockSize,
+        test::valuesWith(kType, {{"detune", 0.0}, {"mix", 100.0}, {"lp_hz", 20'000.0}}));
+
+    // Act
+    const auto output =
+        test::render(*effect, test::sine(kImpulseLength, kSampleRate, 5'000.0, 0.5), 256);
+
+    // Assert
+    const auto level = [&output](const double hz) {
+        return test::decibels(
+            test::magnitudeAt(output.left, kSampleRate, hz, kImpulseLength / 2, kImpulseLength));
+    };
+    EXPECT_LT(level(19'000.0), level(5'000.0) - 40.0);
 }
 
 TEST(AmbientReverbProcessorTest, RepeatsExactlyAfterResetWhileDetuned) {
     auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
-                                    test::valuesWith(kType, {{"detune", 80.0}, {"derez", 30.0}}));
+                                    test::valuesWith(kType, {{"detune", 80.0}, {"lofi", 30.0}}));
     const auto input = test::sine(kImpulseLength, kSampleRate, 1000.0, 0.5);
 
     const auto first = test::render(*effect, input, 256);
@@ -127,9 +179,9 @@ TEST(AmbientReverbProcessorTest, RepeatsExactlyAfterResetWhileDetuned) {
     EXPECT_EQ(test::maximumDifference(first, second), 0.0);
 }
 
-TEST(AmbientReverbProcessorTest, ReportsPendingActivityInsideTheTankAtLowDerez) {
+TEST(AmbientReverbProcessorTest, ReportsPendingActivityInsideTheTankAtFullLofi) {
     auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
-                                    test::valuesWith(kType, {{"derez", 0.0}, {"mix", 100.0}}));
+                                    test::valuesWith(kType, {{"lofi", 100.0}, {"mix", 100.0}}));
 
     static_cast<void>(test::render(*effect, test::unitImpulse(256), 256));
     EXPECT_TRUE(effect->hasPendingActivity());
@@ -141,7 +193,7 @@ TEST(AmbientReverbProcessorTest, ReportsPendingActivityInsideTheTankAtLowDerez) 
 }
 
 TEST(AmbientReverbProcessorTest, MatchesAnOfflineRenderAfterAdvanceSilence) {
-    const auto values = test::valuesWith(kType, {{"detune", 60.0}, {"derez", 40.0}});
+    const auto values = test::valuesWith(kType, {{"detune", 60.0}, {"lofi", 40.0}});
     auto skipped = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     auto rendered = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     const auto probe = test::sine(4096, kSampleRate, 1000.0, 0.5);

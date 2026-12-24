@@ -13,8 +13,8 @@ namespace {
 
 inline constexpr std::size_t kPressure = catalogIndex(compressorCharacterParameters, "pressure");
 inline constexpr std::size_t kSpeed = catalogIndex(compressorCharacterParameters, "speed");
-inline constexpr std::size_t kMewiness = catalogIndex(compressorCharacterParameters, "mewiness");
-inline constexpr std::size_t kPawClaw = catalogIndex(compressorCharacterParameters, "paw_claw");
+inline constexpr std::size_t kHold = catalogIndex(compressorCharacterParameters, "hold");
+inline constexpr std::size_t kPunch = catalogIndex(compressorCharacterParameters, "punch");
 inline constexpr std::size_t kMix = catalogIndex(compressorCharacterParameters, "mix");
 inline constexpr std::size_t kOutputDb = catalogIndex(compressorCharacterParameters, "output_db");
 
@@ -28,8 +28,8 @@ constexpr double kPreFilterLimit = 0.4999;
 constexpr double kPostFilterLimit = 0.49999;
 /// Deepest gain reduction the meter reports.
 constexpr double kGainReductionFloorDb = -60.0;
-/// Golden-ratio factor of the paw/claw coupling.
-constexpr double kPawClawFactor = 1.618033988749894848204586;
+/// Golden-ratio factor of the punch coupling.
+constexpr double kPunchFactor = 1.618033988749894848204586;
 
 /// Advances one vari-mu side by one sample and returns its new coefficient.
 double updateMu(double& muSpeed, double& muCoefficient, const double inputSense,
@@ -59,8 +59,8 @@ void CharacterCompressorProcessor::prepare(const double value, const int) {
     overallScale = rate / 44100.0;
     pressure.prepare(rate, ParameterSmoother::Domain::linear);
     speed.prepare(rate, ParameterSmoother::Domain::linear);
-    mewiness.prepare(rate, ParameterSmoother::Domain::linear);
-    pawClaw.prepare(rate, ParameterSmoother::Domain::linear);
+    hold.prepare(rate, ParameterSmoother::Domain::linear);
+    punch.prepare(rate, ParameterSmoother::Domain::linear);
     mix.prepare(rate, ParameterSmoother::Domain::linear);
     output.prepare(rate);
     const auto frequency = kUltrasonicHz / rate;
@@ -80,8 +80,8 @@ void CharacterCompressorProcessor::setParameterValues(const std::span<const doub
     if (values.size() < compressorCharacterParameters.size()) return;
     applyParameter(pressure, values, kPressure, immediateMask);
     applyParameter(speed, values, kSpeed, immediateMask);
-    applyParameter(mewiness, values, kMewiness, immediateMask);
-    applyParameter(pawClaw, values, kPawClaw, immediateMask);
+    applyParameter(hold, values, kHold, immediateMask);
+    applyParameter(punch, values, kPunch, immediateMask);
     applyParameter(mix, values, kMix, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
 }
@@ -89,8 +89,8 @@ void CharacterCompressorProcessor::setParameterValues(const std::span<const doub
 void CharacterCompressorProcessor::beginSegment(const int samples) noexcept {
     pressure.advance(samples);
     speed.advance(samples);
-    mewiness.advance(samples);
-    pawClaw.advance(samples);
+    hold.advance(samples);
+    punch.advance(samples);
     mix.advance(samples);
     output.beginSegment(samples);
     settings.threshold = 1.0 - pressure.value() * 0.01 * 0.95;
@@ -98,8 +98,8 @@ void CharacterCompressorProcessor::beginSegment(const int samples) noexcept {
     const auto releaseRaw = std::pow(1.28 - speed.value() * 0.01, 5.0) * 32768.0;
     settings.release = releaseRaw / overallScale;
     settings.fastest = std::sqrt(releaseRaw) / overallScale;
-    settings.mewinessRef = mewiness.value() * 0.01;
-    settings.pawsClaws = -(((pawClaw.value() + 100.0) / 200.0) - 0.5) * kPawClawFactor;
+    settings.holdAmount = hold.value() * 0.01;
+    settings.punchAmount = -(((punch.value() + 100.0) / 200.0) - 0.5) * kPunchFactor;
     mixAmount.moveTo(std::clamp(mix.value() * 0.01, 0.0, 1.0), samples);
 }
 
@@ -145,9 +145,9 @@ void CharacterCompressorProcessor::process(const InternalEffectBlock& block) noe
                 right = biquad(0, 1, right);
             }
             const auto inputSense = std::max(std::abs(left), std::abs(right));
-            auto mewing = std::sin(settings.mewinessRef + slewMax * settings.pawsClaws);
-            const auto positiveMu = mewing >= 0.0;
-            if (mewing < 0.0) mewing = -mewing;
+            auto holdBlend = std::sin(settings.holdAmount + slewMax * settings.punchAmount);
+            const auto positiveMu = holdBlend >= 0.0;
+            if (holdBlend < 0.0) holdBlend = -holdBlend;
 
             const auto updated =
                 flip ? updateMu(muSpeedA, muCoefficientA, inputSense, settings.threshold,
@@ -155,7 +155,7 @@ void CharacterCompressorProcessor::process(const InternalEffectBlock& block) noe
                      : updateMu(muSpeedB, muCoefficientB, inputSense, settings.threshold,
                                 settings.release, settings.fastest);
             auto coefficient = positiveMu ? std::pow(updated, 2.0) : std::sqrt(updated);
-            coefficient = coefficient * mewing + updated * (1.0 - mewing);
+            coefficient = coefficient * holdBlend + updated * (1.0 - holdBlend);
             // Squaring past the ratio limit would make a louder input come out
             // quieter, so the limit bounds the whole character law.
             if (inputSense > settings.threshold) coefficient = std::max(coefficient, updated);
@@ -164,9 +164,7 @@ void CharacterCompressorProcessor::process(const InternalEffectBlock& block) noe
                 coefficient < 1.0 ? std::max(kGainReductionFloorDb,
                                              20.0 * std::log10(std::max(coefficient, 1.0e-6)))
                                   : 0.0;
-            peakReductionDb = std::min(peakReductionDb, reductionDb);
-            sumReductionDb += reductionDb;
-            ++measuredSamples;
+            reductionMeter.record(reductionDb);
 
             left *= coefficient;
             right *= coefficient;
@@ -209,8 +207,8 @@ void CharacterCompressorProcessor::advanceSilence(const int numSamples) noexcept
 void CharacterCompressorProcessor::reset() noexcept {
     pressure.snapToTarget();
     speed.snapToTarget();
-    mewiness.snapToTarget();
-    pawClaw.snapToTarget();
+    hold.snapToTarget();
+    punch.snapToTarget();
     mix.snapToTarget();
     output.snapToTarget();
     beginSegment(0);
@@ -225,21 +223,11 @@ void CharacterCompressorProcessor::reset() noexcept {
     slewMax = 0.0;
     lastSampleLeft = 0.0;
     lastSampleRight = 0.0;
-    peakReductionDb = 0.0;
-    sumReductionDb = 0.0;
-    measuredSamples = 0;
+    reductionMeter.reset();
 }
 
 InternalGainReduction CharacterCompressorProcessor::consumeGainReduction() noexcept {
-    InternalGainReduction reduction;
-    if (measuredSamples > 0) {
-        reduction.peakDb = static_cast<float>(peakReductionDb);
-        reduction.averageDb = static_cast<float>(sumReductionDb / measuredSamples);
-    }
-    peakReductionDb = 0.0;
-    sumReductionDb = 0.0;
-    measuredSamples = 0;
-    return reduction;
+    return reductionMeter.consume();
 }
 
 }  // namespace riffra::effects

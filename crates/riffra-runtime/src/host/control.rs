@@ -973,6 +973,9 @@ impl HostState {
             RuntimeCommand::FeedbackProtectionReset(_) => {
                 audio_status(self.audio.lifecycle().reset_feedback_protection())?
             }
+            RuntimeCommand::OutputOverloadReset(_) => {
+                audio_status(self.audio.lifecycle().reset_output_overload())?
+            }
             RuntimeCommand::AssetPreview(params) => {
                 if self.safe_mode {
                     return Err(runtime_unavailable("Safe Mode blocks live sample preview"));
@@ -3469,6 +3472,7 @@ mod tests {
         for (command, params) in [
             ("audio.emergency-mute", serde_json::json!({"muted": true})),
             ("audio.feedback-protection.reset", serde_json::json!({})),
+            ("audio.output-overload.reset", serde_json::json!({})),
         ] {
             let response = state.dispatch_request(native_request(&state, command, params));
             assert!(response.ok, "{command}: {:?}", response.error);
@@ -3551,7 +3555,7 @@ mod tests {
         else {
             panic!("device.parameter.list returns parameters");
         };
-        assert_eq!(parameters.len(), 10);
+        assert_eq!(parameters.len(), 12);
         let detector = &parameters[0];
         assert_eq!(detector.parameter_id.as_deref(), Some("detector"));
         assert!(detector.discrete);
@@ -3701,7 +3705,7 @@ mod tests {
             serde_json::json!({
                 "owner":owner,
                 "deviceId":"device:comp",
-                "parameterValues":[0.0, -30.0, 4.0, 10.0, 100.0, 6.0, 20.0, 0.0, 100.0, 0.0],
+                "parameterValues":[0.0, -30.0, 4.0, 10.0, 100.0, 6.0, 0.0, 20.0, 0.7, 0.0, 100.0, 0.0],
             }),
         ));
         let wrong_length = state.dispatch_request(native_request(
@@ -3715,7 +3719,7 @@ mod tests {
             serde_json::json!({
                 "owner":owner,
                 "deviceId":"device:comp",
-                "parameterValues":[0.0, 100.0, 4.0, 10.0, 100.0, 6.0, 20.0, 0.0, 100.0, 0.0],
+                "parameterValues":[0.0, 100.0, 4.0, 10.0, 100.0, 6.0, 0.0, 20.0, 0.7, 0.0, 100.0, 0.0],
             }),
         ));
         let bad_discrete = state.dispatch_request(native_request(
@@ -3724,7 +3728,7 @@ mod tests {
             serde_json::json!({
                 "owner":owner,
                 "deviceId":"device:comp",
-                "parameterValues":[9.0, -30.0, 4.0, 10.0, 100.0, 6.0, 20.0, 0.0, 100.0, 0.0],
+                "parameterValues":[9.0, -30.0, 4.0, 10.0, 100.0, 6.0, 0.0, 20.0, 0.7, 0.0, 100.0, 0.0],
             }),
         ));
 
@@ -3736,7 +3740,7 @@ mod tests {
                 .error
                 .unwrap()
                 .message
-                .contains("10 finite parameter values")
+                .contains("12 finite parameter values")
         );
         assert!(!out_of_range.ok);
         assert!(

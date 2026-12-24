@@ -1,7 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <limits>
+#include <numbers>
 #include <thread>
+#include <vector>
 
 #include "support/TimelineTestSupport.h"
 
@@ -205,6 +209,53 @@ TEST(OfflineRendererTest, NormalizesAnOfflineRenderToTheTargetPeak) {
     const auto peak = std::max(rendered.getMagnitude(0, 0, sampleCount),
                                rendered.getMagnitude(1, 0, sampleCount));
     EXPECT_NEAR(peak, 0.98f, 0.02f);
+}
+
+TEST(OfflineRendererTest, KeepsSamplesAboveFullScale) {
+    // Arrange: a centered Track plays its clip 3 dB lower.
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    test::TemporaryDirectory directory;
+    const auto source = directory.get().getChildFile("source.wav");
+    const auto destination = directory.get().getChildFile("output.wav");
+    ASSERT_TRUE(
+        writeFloatWave(source, std::vector<float>(2'400, 2.0f * std::numbers::sqrt2_v<float>)));
+
+    // Act
+    const auto rendered = renderRange(makeAudioClipSnapshot(source, 2'400).graph, formats,
+                                      destination, 0, 96, RenderMode::offline);
+
+    // Assert
+    ASSERT_TRUE(rendered.rendered) << rendered.error;
+    const auto reader =
+        std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(destination));
+    ASSERT_NE(reader, nullptr);
+    juce::AudioBuffer<float> samples(2, 1);
+    ASSERT_TRUE(reader->read(&samples, 0, 1, 1'200, true, true));
+    EXPECT_NEAR(samples.getSample(0, 0), 2.0f, 1e-4f);
+}
+
+TEST(OfflineRendererTest, FailsWithoutLeavingAFileWhenASampleIsNotFinite) {
+    // Arrange
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    test::TemporaryDirectory directory;
+    const auto source = directory.get().getChildFile("source.wav");
+    const auto outputs = directory.get().getChildFile("outputs");
+    const auto destination = outputs.getChildFile("output.wav");
+    std::vector<float> samples(2'400, 0.5f);
+    samples[1'200] = std::numeric_limits<float>::infinity();
+    ASSERT_TRUE(writeFloatWave(source, samples));
+
+    // Act: the range starts 10 ms into the clip.
+    const auto rendered = renderRange(makeAudioClipSnapshot(source, 2'400).graph, formats,
+                                      destination, 20, 96, RenderMode::offline);
+
+    // Assert
+    EXPECT_FALSE(rendered.rendered);
+    EXPECT_EQ(rendered.error, "Offline Render produced a non-finite sample at 0.015 s: " +
+                                  destination.getFullPathName());
+    EXPECT_EQ(outputs.getNumberOfChildFiles(juce::File::findFiles), 0);
 }
 
 TEST(OfflineRendererTest, OfflineRenderCompletesFasterThanRealTime) {

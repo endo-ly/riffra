@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <span>
-#include <vector>
 
 #include "InternalDspPrimitives.h"
 #include "InternalEffectProcessor.h"
@@ -29,24 +28,6 @@ public:
     [[nodiscard]] int tailSamples() const noexcept override { return 0; }
 
 private:
-    /// Sliding-window maximum that holds the peak of a low note between its
-    /// zero crossings, so the rectified waveform no longer modulates the gain.
-    class PeakHold final {
-    public:
-        void prepare(int windowSamples);
-        void reset() noexcept;
-        [[nodiscard]] int windowSamples() const noexcept { return window; }
-        double process(double input) noexcept;
-
-    private:
-        std::vector<double> recent;
-        std::vector<std::int64_t> queue;
-        std::int64_t written = 0;
-        int head = 0;
-        int size = 0;
-        int window = 1;
-    };
-
     void beginSegment(int samples) noexcept;
     void updateEnvelopeTimes() noexcept;
     void followDetector(double level) noexcept;

@@ -9,12 +9,15 @@ export interface NativeEffectChoice {
 export const NATIVE_EFFECTS: readonly NativeEffectChoice[] = [
   { effectType: { kind: 'eq' }, label: 'EQ' },
   { effectType: { kind: 'compressor', mode: 'clean' }, label: 'Compressor' },
+  { effectType: { kind: 'gate' }, label: 'Gate' },
+  { effectType: { kind: 'limiter' }, label: 'Limiter' },
   { effectType: { kind: 'utility' }, label: 'Utility' },
   { effectType: { kind: 'transient_shaper' }, label: 'Transient Shaper' },
   { effectType: { kind: 'filter' }, label: 'Filter' },
   { effectType: { kind: 'delay' }, label: 'Delay' },
   { effectType: { kind: 'phaser' }, label: 'Phaser' },
   { effectType: { kind: 'flanger' }, label: 'Flanger' },
+  { effectType: { kind: 'tremolo' }, label: 'Tremolo' },
   { effectType: { kind: 'clipper' }, label: 'Clipper' },
   { effectType: { kind: 'saturator', mode: 'tape' }, label: 'Saturator' },
   { effectType: { kind: 'bitcrusher' }, label: 'Bitcrusher' },
@@ -26,7 +29,7 @@ export const NATIVE_EFFECTS: readonly NativeEffectChoice[] = [
 export const NATIVE_EFFECT_MODES = {
   compressor: ['clean', 'character'],
   saturator: ['tape', 'drive', 'wavefold'],
-  reverb: ['plate', 'ambient'],
+  reverb: ['plate', 'room', 'ambient'],
 } as const satisfies {
   compressor: readonly CompressorMode[];
   saturator: readonly SaturatorMode[];

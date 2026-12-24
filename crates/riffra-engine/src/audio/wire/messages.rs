@@ -119,7 +119,7 @@ pub(crate) enum SidecarEvent {
     Fault(SidecarError),
 }
 
-/// Output state computed by the native safety chain.
+/// Output state derived by the native engine from its faults and mute reasons.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum WireAudioState {
@@ -257,9 +257,7 @@ pub(crate) struct WireRecordingStatus {
 pub(crate) struct WireAudioDiagnostics {
     pub(crate) realtime: riffra_api::output::AudioDiagnosticsRealtime,
     pub(crate) track_loads: Vec<riffra_api::output::AudioTrackLoad>,
-    pub(crate) pre_limiter_peak: f64,
-    pub(crate) limiter_gain_reduction_db: f64,
-    pub(crate) hard_clip_samples: u64,
+    pub(crate) clipped_samples: u64,
     pub(crate) live_midi_drops: u64,
     pub(crate) graph_revision: u64,
     pub(crate) graph_publish_count: u64,
@@ -292,9 +290,7 @@ pub(crate) struct WireAudioMeters {
     pub(crate) output_peak_left: f64,
     pub(crate) output_peak_right: f64,
     pub(crate) invalid_samples: u64,
-    pub(crate) pre_limiter_peak: f64,
-    pub(crate) limiter_gain_reduction_db: f64,
-    pub(crate) hard_clip_samples: u64,
+    pub(crate) clipped_samples: u64,
     pub(crate) mute_reasons: u32,
     pub(crate) feedback_suspected: bool,
     pub(crate) previewing: bool,
@@ -522,7 +518,6 @@ pub(crate) enum ProbeMessage {
         refreshed_at_ms: u64,
         message: String,
         mute_reasons: u32,
-        limiter_ceiling: f64,
     },
     DeviceChannels(riffra_api::output::DeviceChannels),
 }

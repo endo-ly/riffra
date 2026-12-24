@@ -38,6 +38,5 @@
   ],
   "refreshedAtMs": 1234,
   "message": "Audio device list refreshed.",
-  "muteReasons": 0,
-  "limiterCeiling": 0.98
+  "muteReasons": 0
 }

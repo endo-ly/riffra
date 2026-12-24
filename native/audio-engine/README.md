@@ -48,8 +48,10 @@ stdin (JSON Lines)
   → AudioCommandDispatcher → 各コマンド群 → 所有者（デバイス / タイムライン / 録音 / MIDI …）
   → AudioRenderPipeline::processBlock（オーディオコールバック）
       → TimelineEngine::mix（グラフ再生）
-      → PreviewEngine（試聴ボイス）
-      → 安全チェーン（ミュート / ゲイン / DC除去 / リミッター）
+      → PreviewEngine / PluginAudition（試聴）
+      → Master Gain
+      → RigEngine（リグ）
+      → 出力の検査（異常時はミュート）
   → stdout（応答・状態・メーター・イベントの JSON Lines）
 ```
 
@@ -60,7 +62,7 @@ stdin (JSON Lines)
 | `AudioEngine`            | `--serve` 全体の寿命管理。長寿命オブジェクトの保持、状態・メーターの定期配信、親プロセス監視                                                                           |
 | `AudioCommandDispatcher` | stdin の命令読み取りと振り分け、命令をまたぐ編集状態（トラックのエディタ、試奏、テイク比較、タイムライン操作の進行）の所有                                             |
 | `AudioDeviceController`  | 稼働中の JUCE デバイスの開閉・復旧・切替と遷移状態。探索だけなら `AudioDeviceService` が担当する                                                                       |
-| `AudioRenderPipeline`    | デバイスコールバック内の描画順序と安全チェーン（メーター、プレビュー、録音制御、ミュート理由、ゲイン、リミッター）                                                     |
+| `AudioRenderPipeline`    | デバイスコールバック内の描画順序と出力保護（メーター、プレビュー、録音制御、ミュート理由、ゲイン、出力の検査）                                                         |
 | `TimelineEngine`         | 準備済みアレンジグラフ、トランスポート時計、録音窓、グラフ公開。計時と発音の中核                                                                                       |
 | 録音クラス群             | `RecordingController` が `pipeline/` で停止ワーカーとパイプライン境界の録音制御を持ち、`recording/` の各セッションが断片・manifest・オフライン確定を持つ               |
 | プラグインクラス群       | `PluginRack` / `PluginChain` が処理と状態を持ち、`PluginEditorHost` がエディタと状態送出を持つ。サードパーティ呼び出しの直列化は `app/RuntimeLifecycleExecutor` が担う |
@@ -95,7 +97,7 @@ native/audio-engine/
 | 4   | `timeline/`    | 準備済みアレンジグラフの構築・公開・再生・ミックス                                                 | `TimelineEngine`（機能別に `TimelineEngine{Devices,Midi,Mix,Recording}.cpp` へ分割）、`TimelineSnapshotBuilder`、`PreparedTimeline`、`ArrangementGraph`、`ControlGraphRegistry`、`MixerRuntime` / `MixRouteDelay`、`TrackRuntime`、`TrackProcessingPool`、`MidiScheduler`、`MidiSourceRegistry`、`MetronomeClicks`、`TimelineReadAheadSource`、`RealtimeCommand` / `RealtimeFrame` |
 | 5   | `render/`      | オフライン書き出し                                                                                 | `OfflineRenderer`                                                                                                                                                                                                                                                                                                                                                                  |
 | 5   | `preview/`     | Project の外で鳴らす音（サンプル試聴、テイク比較、内蔵楽器プレビュー、プラグイン試奏、簡易シンセ） | `PreviewEngine`、`InstrumentPreviewSession`、`PluginAudition`                                                                                                                                                                                                                                                                                                                      |
-| 6   | `pipeline/`    | オーディオコールバック内の描画順序と安全チェーン、計測、アレンジ録音の制御                         | `AudioRenderPipeline`（描画順序の正本）、`AudioSafetyDsp`（DC ブロッカーとフィードバック検知器）、`AudioMetrics`（ピーク・リミッター診断・コールバック計測）、`RecordingController`（停止ワーカーと録音の確定受け渡し）                                                                                                                                                            |
+| 6   | `pipeline/`    | オーディオコールバック内の描画順序と出力保護、計測、アレンジ録音の制御                             | `AudioRenderPipeline`（描画順序の正本）、`FeedbackDetector`（監視入力のハウリング検知）、`AudioMetrics`（ピーク・0 dBFS 超過・非有限値・コールバック計測）、`RecordingController`（停止ワーカーと録音の確定受け渡し）                                                                                                                                                              |
 | 7   | `device/`      | 物理 I/O の境界（オーディオデバイスと MIDI 入力の探索・開閉・切替、MIDI の振り分け）               | `AudioDeviceController`、`AudioDeviceService`、`AudioDeviceCallback`、`AudioConfiguration`、`MidiInputService` / `MidiMonitor`                                                                                                                                                                                                                                                     |
 | 8   | `app/`         | `--serve` の制御層（寿命管理、命令の受付と処理、状態投影、ライフサイクル実行器）                   | `AudioEngine`（寿命管理）、`AudioCommandDispatcher` + `commands/`（機能別の命令処理）、`AudioStatusBuilder`（状態・メーター投影）、`RuntimeLifecycleExecutor`（サードパーティ呼び出しの直列実行と番犬）                                                                                                                                                                            |
 
@@ -125,7 +127,7 @@ native/audio-engine/
 | `tests/contract/`    | 契約の decode / encode とフィクスチャ                                                                                          |
 | `tests/device/`      | デバイス制御、デバイス探索、物理 MIDI 入力                                                                                     |
 | `tests/instruments/` | 内蔵楽器ランタイム（ベンチマーク含む）                                                                                         |
-| `tests/pipeline/`    | 描画パイプラインと安全 DSP、計測                                                                                               |
+| `tests/pipeline/`    | 描画パイプライン、フィードバック検知、計測                                                                                     |
 | `tests/plugins/`     | ラック・チェイン・エディタ。実 VST テスト（`RealVstRuntimeTest`）はテスト用 VST3 と `riffra-engine --validate-load` を併用する |
 | `tests/preview/`     | サンプル試聴、内蔵楽器プレビュー、プラグイン試奏                                                                               |
 | `tests/protocol/`    | プロトコル出力キューと要求応答                                                                                                 |
@@ -138,31 +140,31 @@ native/audio-engine/
 
 詳細なコマンド表と応答形式の正本は [`docs/ipc.md`](../../docs/ipc.md) の「境界 C・D・E」を参照。ここでは分類だけを示す。
 
-| 分類                  | コマンド例                                                                                                                        |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| 状態照会              | `status`、`meterStatus`                                                                                                           |
-| 投影                  | `prepareTimelineSnapshot`、`commitTimelineSnapshot`、`discardTimelineSnapshot`、`waitForTimelineIdle`                             |
-| トランスポート        | `playTimeline`、`stopTimeline`、`seekTimeline`、`setTransportStarting`                                                            |
-| デバイス・安全        | `recoverAudioDevice`、`setAudioDriver`、`setEmergencyMute`、`setFeedbackProtection`、`setEngineTransitionMute`、`setMasterGainDb` |
-| トラック / プラグイン | `setTrackDeviceBypassed`、`setTrackDeviceParameter`、`openTrackPluginEditor`                                                      |
-| 録音                  | `startArrangeRecording`、`stopArrangeRecording`                                                                                   |
-| プレビュー            | `previewSample`、`previewInstrument`、`stopPreview`、`stopInstrumentPreview`、`stopPreviewForKey`                                 |
-| テイク比較            | `startTakeComparison`、`switchTakeComparisonVariant`、`stopTakeComparison`                                                        |
-| MIDI                  | `enableMidiListening`、`disableMidiListening`、`sendTrackMidi`、`panicTrackMidi`                                                  |
+| 分類                  | コマンド例                                                                                                                                               |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 状態照会              | `status`、`meterStatus`                                                                                                                                  |
+| 投影                  | `prepareTimelineSnapshot`、`commitTimelineSnapshot`、`discardTimelineSnapshot`、`waitForTimelineIdle`                                                    |
+| トランスポート        | `playTimeline`、`stopTimeline`、`seekTimeline`、`setTransportStarting`                                                                                   |
+| デバイス・安全        | `recoverAudioDevice`、`setAudioDriver`、`setEmergencyMute`、`setFeedbackProtection`、`resetOutputOverload`、`setEngineTransitionMute`、`setMasterGainDb` |
+| トラック / プラグイン | `setTrackDeviceBypassed`、`setTrackDeviceParameter`、`openTrackPluginEditor`                                                                             |
+| 録音                  | `startArrangeRecording`、`stopArrangeRecording`                                                                                                          |
+| プレビュー            | `previewSample`、`previewInstrument`、`stopPreview`、`stopInstrumentPreview`、`stopPreviewForKey`                                                        |
+| テイク比較            | `startTakeComparison`、`switchTakeComparisonVariant`、`stopTakeComparison`                                                                               |
+| MIDI                  | `enableMidiListening`、`disableMidiListening`、`sendTrackMidi`、`panicTrackMidi`                                                                         |
 
 成功応答は状態（`audioStatus`）、メーター（`audioMeters`）、または操作固有のACK（`timelineIdleAck`、`trackMixAck`、`midiAck`）を返し、失敗応答は `type: "error"` に `kind`、`message`、`operation`、オブジェクト値の `details` を持つ。`audioMeters` は Runtime 投影の `projectId` と、Master / Track のメーター値を含む。状態変化の通知（`transportStatus`、`recordingComplete`、`trackPluginStateChanged` など）は応答とは別に流れる。コマンド名・応答型・エラー形式・状態項目・メーター項目・ミュート理由の所有則は互換性として保つ。
 
 ## スレッドとリアルタイム制約
 
-| スレッド                        | 担う処理                                                                                                         |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| デバイスライフサイクル / 制御側 | デバイスの開始・停止・復旧と、命令読み取りが行う設定・復旧呼び出し                                               |
-| JUCE メッセージスレッド         | JUCE メッセージの処理と、`RuntimeLifecycleExecutor` が回すサードパーティのライフサイクル処理                     |
-| オーディオコールバック          | `audioDeviceIOCallbackWithContext` → `AudioRenderPipeline::processBlock` → `TimelineEngine` の混合と安全チェーン |
-| 命令読み取り                    | stdin を 1 行ずつ読み `AudioCommandDispatcher` を呼ぶ。重い VST 処理は直接呼ばず実行器へ積む                     |
-| 実行器ワーカーと番犬            | プラグイン・タイムライン処理の直列実行と期限監視。期限超過はプロセス終了による回復へつなげる                     |
-| MIDI コールバック               | デバイス MIDI を受け、有界・非阻止でプレビューとタイムラインへ渡す                                               |
-| 状態・監視                      | メーターとトランスポートの定期配信（50 ms）、MIDI 装置の変化確認と親プロセス監視（1 s）                          |
+| スレッド                        | 担う処理                                                                                                       |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| デバイスライフサイクル / 制御側 | デバイスの開始・停止・復旧と、命令読み取りが行う設定・復旧呼び出し                                             |
+| JUCE メッセージスレッド         | JUCE メッセージの処理と、`RuntimeLifecycleExecutor` が回すサードパーティのライフサイクル処理                   |
+| オーディオコールバック          | `audioDeviceIOCallbackWithContext` → `AudioRenderPipeline::processBlock` → `TimelineEngine` の混合と出力の検査 |
+| 命令読み取り                    | stdin を 1 行ずつ読み `AudioCommandDispatcher` を呼ぶ。重い VST 処理は直接呼ばず実行器へ積む                   |
+| 実行器ワーカーと番犬            | プラグイン・タイムライン処理の直列実行と期限監視。期限超過はプロセス終了による回復へつなげる                   |
+| MIDI コールバック               | デバイス MIDI を受け、有界・非阻止でプレビューとタイムラインへ渡す                                             |
+| 状態・監視                      | メーターとトランスポートの定期配信（50 ms）、MIDI 装置の変化確認と親プロセス監視（1 s）                        |
 
 オーディオコールバックから到達するコードは、次の規則をすべて守る。
 
@@ -175,16 +177,15 @@ native/audio-engine/
 
 グラフ・バッファ・プラグイン実体・録音セッションは制御側で事前に準備し、コールバックは用意済みの状態交換と有界テレメトリだけを行う。
 
-## 安全チェーン
+## 出力保護
 
-出力段の保護は小さく監査しやすい構成に絞っている。順序は `AudioRenderPipeline::processBlock` が正本である。
+出力段は音を加工せず、異常を検知したときだけミュートする。0 dBFS を超える値もそのままデバイスへ渡す。処理の順序は `AudioRenderPipeline::processBlock` が正本である。
 
-- 所有者別ミュート（`UserEmergency` / `EngineTransition` / `DeviceFault` / `FeedbackProtection`）。各所有者は自分の bit だけを解除する
-- デバイス・正準グラフの両方が整うまで `EngineTransition` を保ち、整ってから解除する。遷移解除時は 50 ms のフェードインをかける
-- 非有限サンプルの検出と除去、マスターゲイン（既定 0 dB）の適用
-- DC オフセット除去、リミッター処理、最終上限 0.98 による硬性制限
+- 所有者別ミュート（`UserEmergency` / `EngineTransition` / `DeviceFault` / `FeedbackProtection` / `OutputOverload`）。各所有者は自分の bit だけを解除する
+- デバイス・正準グラフの両方が整うまで `EngineTransition` を保ち、整ってから解除する。ミュートの解除時は 50 ms のフェードインをかける
 - ソフトウェア監視中の持続するニアピーク入力に対するフィードバック検知。検知中は `FeedbackProtection` がかかり、`feedbackSuspected` として報告される
-- 診断の報告: リミッター前ピーク、リミッターのゲイン低減量、硬性制限サンプル数、コールバック超過、無効サンプル数、グラフ診断
+- 最終出力の検査。+18 dBFS を超える値か非有限値があれば、そのブロックから無音にして `OutputOverload` をかけ、タイムラインと試聴の発音を止める。`resetOutputOverload` は、タイムライン・リグ・試奏のデバイスを初期化してから解除する
+- 診断の報告: 出力ピーク、0 dBFS を超えたサンプル数、非有限サンプル数、コールバック超過、グラフ診断
 
 ## ビルドと検証
 
@@ -222,4 +223,4 @@ cmake --build native/audio-engine/build --config Debug --parallel
 ctest --test-dir native/audio-engine/build -C Debug --output-on-failure
 ```
 
-C++ の整形は `clang-format` に従う。変更時の互換条件（命令・応答・安全チェーンの数値・テレメトリ周期・ライフサイクルの上限時間など）を崩す変更はしない。
+C++ の整形は `clang-format` に従う。変更時の互換条件（命令・応答・出力保護のしきい値・テレメトリ周期・ライフサイクルの上限時間など）を崩す変更はしない。

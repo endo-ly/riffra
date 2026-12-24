@@ -10,4 +10,4 @@ import type { SaturatorMode } from "./SaturatorMode";
  * so changing it replaces the runtime processor and resets the parameters to
  * the defaults of the new catalog.
  */
-export type InternalEffectType = { "kind": "eq" } | { "kind": "compressor", "mode": CompressorMode } | { "kind": "utility" } | { "kind": "transient_shaper" } | { "kind": "filter" } | { "kind": "delay" } | { "kind": "phaser" } | { "kind": "flanger" } | { "kind": "clipper" } | { "kind": "saturator", "mode": SaturatorMode } | { "kind": "bitcrusher" } | { "kind": "reverb", "mode": ReverbMode } | { "kind": "chorus" };
+export type InternalEffectType = { "kind": "eq" } | { "kind": "compressor", "mode": CompressorMode } | { "kind": "gate" } | { "kind": "limiter" } | { "kind": "utility" } | { "kind": "transient_shaper" } | { "kind": "filter" } | { "kind": "delay" } | { "kind": "phaser" } | { "kind": "flanger" } | { "kind": "tremolo" } | { "kind": "clipper" } | { "kind": "saturator", "mode": SaturatorMode } | { "kind": "bitcrusher" } | { "kind": "reverb", "mode": ReverbMode } | { "kind": "chorus" };

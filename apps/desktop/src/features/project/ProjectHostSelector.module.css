@@ -1,6 +1,6 @@
 .selector {
   flex: 1 1 160px;
-  min-width: 72px;
+  min-width: 96px;
   max-width: 220px;
 }
 
@@ -46,9 +46,6 @@
 .projectName,
 .hostLine {
   min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -69,7 +66,9 @@
 .hostDot {
   width: var(--size-status-dot);
   height: var(--size-status-dot);
-  flex: 0 0 auto;
+  display: inline-block;
+  margin-right: var(--space-1-5);
+  vertical-align: middle;
   border-radius: 50%;
   background: var(--color-status-success);
 }

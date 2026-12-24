@@ -51,6 +51,22 @@ void AudioRenderPipeline::setFeedbackProtection(const bool active) noexcept {
     if (!active) feedbackDetector.reset();
 }
 
+void AudioRenderPipeline::clearOutputOverload() noexcept {
+    setMuteReason(MuteReason::OutputOverload, false);
+}
+
+void AudioRenderPipeline::tripProtection(const MuteReason reason) noexcept {
+    muteReasons.fetch_or(muteReasonBit(reason), std::memory_order_acq_rel);
+    resetGainOnNextCallback.store(true, std::memory_order_release);
+    const auto sampleRate = activeSampleRate.load(std::memory_order_acquire);
+    previewEngine.applyPendingCommands(sampleRate);
+    PreviewEngine::PreviewCommand panic;
+    panic.kind = PreviewEngine::PreviewCommand::Kind::panic;
+    previewEngine.applyCommand(panic, sampleRate);
+    previewEngine.applyPendingCommands(sampleRate, true);
+    timelineEngine.panicActiveGraph();
+}
+
 std::uint32_t AudioRenderPipeline::getMuteReasons() const noexcept {
     return muteReasons.load(std::memory_order_acquire);
 }
@@ -181,8 +197,7 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
         }
     }
     if (invalidInputSamples > 0)
-        audioMetrics.recordBlock(projectEpoch, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0,
-                                 invalidInputSamples);
+        audioMetrics.recordBlock(projectEpoch, 0.0f, 0.0f, 0.0f, 0.0f, 0, invalidInputSamples);
 
     const auto activeMuteReasons = getMuteReasons();
     if (activeMuteReasons != 0u) {
@@ -200,16 +215,8 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
 
     feedbackDetector.observe(monitoredInputPeak, numSamples, monitoringActive);
     if (feedbackDetector.consumeSuspected()) {
-        muteReasons.fetch_or(muteReasonBit(MuteReason::FeedbackProtection),
-                             std::memory_order_acq_rel);
-        resetGainOnNextCallback.store(true, std::memory_order_release);
         feedbackSuspected.store(true, std::memory_order_release);
-        previewEngine.applyPendingCommands(activeSampleRate.load(std::memory_order_acquire));
-        PreviewEngine::PreviewCommand panic;
-        panic.kind = PreviewEngine::PreviewCommand::Kind::panic;
-        previewEngine.applyCommand(panic, activeSampleRate.load(std::memory_order_acquire));
-        previewEngine.applyPendingCommands(activeSampleRate.load(std::memory_order_acquire), true);
-        timelineEngine.panicActiveGraph();
+        tripProtection(MuteReason::FeedbackProtection);
         silenceAndCommit(outputChannelData, numOutputChannels, numSamples, rawInputPeak,
                          projectEpoch);
         recordDuration();
@@ -219,11 +226,6 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
     constexpr auto target = 1.0f;
     if (resetGainOnNextCallback.exchange(false, std::memory_order_acq_rel))
         currentGainLinear = 0.0f;
-    float blockPreLimiterPeak = 0.0f;
-    float blockOutputPeak = 0.0f;
-    float blockOutputPeakLeft = 0.0f;
-    float blockOutputPeakRight = 0.0f;
-    std::uint64_t blockInvalidSamples = 0;
 
     for (int channel = 0; channel < numOutputChannels; ++channel)
         if (outputChannelData[channel] != nullptr)
@@ -236,91 +238,43 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
                                activeSampleRate.load(std::memory_order_acquire));
     pluginAudition.mix(selectedInput, outputChannelData, numOutputChannels, numSamples,
                        activeSampleRate.load(std::memory_order_acquire));
-    dcBlocker.processBlock(outputChannelData, numOutputChannels, numSamples);
     timelineEngine.applyMasterGain(outputChannelData, numOutputChannels, numSamples,
                                    getMasterGainDb());
     rigEngine.mix(inputChannelData, numInputChannels, outputChannelData, numOutputChannels,
                   numSamples, activeSampleRate.load(std::memory_order_acquire));
 
-    if (currentGainLinear == target) {
-        for (int channel = 0; channel < numOutputChannels; ++channel) {
-            auto* const samples = outputChannelData[channel];
-            if (samples == nullptr) continue;
-            std::uint64_t invalid = 0;
-            float peak = 0.0f;
-            for (int sample = 0; sample < numSamples; ++sample) {
-                const auto value = samples[sample];
-                if (!std::isfinite(value)) {
-                    ++invalid;
-                    continue;
-                }
-                peak = std::max(peak, std::abs(value));
-            }
-            blockPreLimiterPeak = std::max(blockPreLimiterPeak, peak);
-            if (invalid == 0) continue;
-            for (int sample = 0; sample < numSamples; ++sample) {
-                if (std::isfinite(samples[sample])) continue;
-                samples[sample] = 0.0f;
-                ++blockInvalidSamples;
-            }
-        }
-    } else {
+    if (currentGainLinear != target) {
         const auto startGain = currentGainLinear;
-        auto nextGain = startGain;
-        for (int sample = 0; sample < numSamples; ++sample)
-            nextGain = nextGain < target ? std::min(target, nextGain + fadeStep) : target;
         for (int channel = 0; channel < numOutputChannels; ++channel) {
             auto* const samples = outputChannelData[channel];
             if (samples == nullptr) continue;
             auto gain = startGain;
             for (int sample = 0; sample < numSamples; ++sample) {
-                gain = gain < target ? std::min(target, gain + fadeStep) : target;
-                auto value = samples[sample];
-                if (!std::isfinite(value)) {
-                    value = 0.0f;
-                    ++blockInvalidSamples;
-                }
-                value *= gain;
-                blockPreLimiterPeak = std::max(blockPreLimiterPeak, std::abs(value));
-                samples[sample] = value;
+                gain = std::min(target, gain + fadeStep);
+                samples[sample] *= gain;
             }
         }
-        currentGainLinear = nextGain;
+        for (int sample = 0; sample < numSamples; ++sample)
+            currentGainLinear = std::min(target, currentGainLinear + fadeStep);
     }
 
-    bool limiterReady = limiterPrepared && numOutputChannels > 0 &&
-                        numOutputChannels <= static_cast<int>(limiterChannels.size());
-    if (limiterReady) {
-        for (int channel = 0; channel < numOutputChannels; ++channel) {
-            limiterChannels[static_cast<std::size_t>(channel)] = outputChannelData[channel];
-            if (limiterChannels[static_cast<std::size_t>(channel)] == nullptr) {
-                limiterReady = false;
-                break;
-            }
-        }
-    }
-    if (limiterReady) {
-        juce::dsp::AudioBlock<float> block(limiterChannels.data(),
-                                           static_cast<std::size_t>(numOutputChannels),
-                                           static_cast<std::size_t>(numSamples));
-        limiter.process(juce::dsp::ProcessContextReplacing<float>(block));
-    }
-
-    std::uint64_t blockHardClipSamples = 0;
+    float blockOutputPeak = 0.0f;
+    float blockOutputPeakLeft = 0.0f;
+    float blockOutputPeakRight = 0.0f;
+    std::uint64_t blockClippedSamples = 0;
+    std::uint64_t blockInvalidSamples = 0;
     for (int channel = 0; channel < numOutputChannels; ++channel) {
-        auto* const samples = outputChannelData[channel];
+        const auto* const samples = outputChannelData[channel];
         if (samples == nullptr) continue;
         float peak = 0.0f;
         for (int sample = 0; sample < numSamples; ++sample) {
-            auto value = samples[sample];
-            if (!std::isfinite(value)) {
-                value = 0.0f;
+            const auto magnitude = std::abs(samples[sample]);
+            if (!std::isfinite(magnitude)) {
                 ++blockInvalidSamples;
+                continue;
             }
-            if (std::abs(value) > kLimiterCeiling) ++blockHardClipSamples;
-            value = juce::jlimit(-kLimiterCeiling, kLimiterCeiling, value);
-            samples[sample] = value;
-            peak = std::max(peak, std::abs(value));
+            if (magnitude > 1.0f) ++blockClippedSamples;
+            peak = std::max(peak, magnitude);
         }
         blockOutputPeak = std::max(blockOutputPeak, peak);
         if (channel == 0)
@@ -328,15 +282,13 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
         else if (channel == 1)
             blockOutputPeakRight = peak;
     }
-
-    float reductionDb = 0.0f;
-    if (blockPreLimiterPeak > 0.0f && blockOutputPeak > 0.0f) {
-        reductionDb = juce::jmax(0.0f, juce::Decibels::gainToDecibels(juce::jmax(
-                                           0.000001f, blockPreLimiterPeak / blockOutputPeak)));
+    audioMetrics.recordBlock(projectEpoch, rawInputPeak, blockOutputPeak, blockOutputPeakLeft,
+                             blockOutputPeakRight, blockClippedSamples, blockInvalidSamples);
+    if (blockInvalidSamples > 0 || blockOutputPeak > kOutputOverloadPeak) {
+        silenceAndCommit(outputChannelData, numOutputChannels, numSamples, rawInputPeak,
+                         projectEpoch);
+        tripProtection(MuteReason::OutputOverload);
     }
-    audioMetrics.recordBlock(projectEpoch, rawInputPeak, blockPreLimiterPeak, blockOutputPeak,
-                             blockOutputPeakLeft, blockOutputPeakRight, reductionDb,
-                             blockHardClipSamples, blockInvalidSamples);
     recordDuration();
 }
 
@@ -350,23 +302,9 @@ void AudioRenderPipeline::prepare(juce::AudioIODevice* const device) {
     resetGainOnNextCallback.store(true, std::memory_order_release);
     fadeStep = sampleRate > 0.0 ? static_cast<float>(1.0 / (sampleRate * kFadeInSeconds)) : 0.0f;
     audioMetrics.resetForDevice();
-    dcBlocker.prepare(
-        device != nullptr
-            ? static_cast<int>(device->getActiveOutputChannels().countNumberOfSetBits())
-            : 0);
     feedbackDetector.prepare(sampleRate);
-    const auto outputChannels =
-        device != nullptr ? device->getActiveOutputChannels().countNumberOfSetBits() : 0;
     const auto blockSize = device != nullptr ? device->getCurrentBufferSizeSamples() : 0;
     activeBlockSize.store(blockSize, std::memory_order_release);
-    limiterPrepared = sampleRate > 0.0 && outputChannels > 0 && blockSize > 0;
-    if (limiterPrepared) {
-        limiter.prepare({sampleRate, static_cast<juce::uint32>(blockSize),
-                         static_cast<juce::uint32>(outputChannels)});
-        limiter.setThreshold(juce::Decibels::gainToDecibels(kLimiterCeiling));
-        limiter.setRelease(50.0f);
-        limiter.reset();
-    }
     feedbackSuspected.store(false, std::memory_order_release);
     timelineEngine.audioDeviceStarted();
 }
@@ -375,10 +313,8 @@ void AudioRenderPipeline::deviceStopped() {
     timelineEngine.setRealtimeOwner(RealtimeOwner::control);
     const auto stoppedSampleRate = activeSampleRate.exchange(0.0, std::memory_order_acq_rel);
     activeBlockSize.store(0, std::memory_order_release);
-    limiterPrepared = false;
     currentGainLinear = 0.0f;
     audioMetrics.resetForDevice();
-    dcBlocker.reset();
     feedbackDetector.reset();
     // The callback has stopped; the control side applies the same commands.
     previewEngine.applyPendingCommands(stoppedSampleRate, true);

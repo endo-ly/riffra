@@ -2,9 +2,13 @@
   --meter-width: 88px;
   --meter-thickness: 4px;
 
-  min-width: 0;
+  container-type: inline-size;
+  width: 214px;
+  flex-shrink: 999;
+  height: var(--size-control-normal);
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-3);
 }
 
@@ -20,7 +24,7 @@
 
 .master {
   width: var(--meter-width);
-  min-width: 0;
+  flex: 0 0 auto;
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
@@ -84,8 +88,15 @@
   outline-offset: 2px;
 }
 
-@media (max-width: 1280px) {
+/* The level meter gives way first, then the master control. */
+@container (max-width: 213px) {
   .levelMeter {
+    display: none;
+  }
+}
+
+@container (max-width: 87px) {
+  .master {
     display: none;
   }
 }

@@ -27,6 +27,8 @@ struct SetFeedbackProtectionCommand final {
     bool active = false;
 };
 
+struct ResetOutputOverloadCommand final {};
+
 struct SetEngineTransitionMuteCommand final {
     bool active = false;
 };
@@ -239,7 +241,7 @@ using EphemeralCommandSpec = std::variant<
 using QueryCommandSpec = std::variant<StatusCommand, GetDeviceCommand>;
 
 using LifecycleCommandSpec =
-    std::variant<SetEmergencyMuteCommand, SetFeedbackProtectionCommand,
+    std::variant<SetEmergencyMuteCommand, SetFeedbackProtectionCommand, ResetOutputOverloadCommand,
                  SetEngineTransitionMuteCommand, RecoverAudioDeviceCommand, SetAudioDriverCommand>;
 
 using SidecarCommandSpec = std::variant<ProjectionCommandSpec, EphemeralCommandSpec,
@@ -252,10 +254,11 @@ struct SidecarRequestSpec final {
 };
 
 /// Every command `type` accepted on stdin.
-inline constexpr std::array<std::string_view, 48> kSidecarCommandTypes{
+inline constexpr std::array<std::string_view, 49> kSidecarCommandTypes{
     "status",
     "setEmergencyMute",
     "setFeedbackProtection",
+    "resetOutputOverload",
     "setEngineTransitionMute",
     "recoverAudioDevice",
     "setAudioDriver",
@@ -709,6 +712,10 @@ inline bool projectLifecycleCommand(const wire::LifecycleCommand& command,
     if (const auto* c =
             std::get_if<wire::LifecycleCommand::SetFeedbackProtection>(&command.value)) {
         output = SetFeedbackProtectionCommand{c->active};
+        return true;
+    }
+    if (std::holds_alternative<wire::LifecycleCommand::ResetOutputOverload>(command.value)) {
+        output = ResetOutputOverloadCommand{};
         return true;
     }
     if (const auto* c =

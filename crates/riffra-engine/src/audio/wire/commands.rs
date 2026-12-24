@@ -216,6 +216,7 @@ pub(crate) enum LifecycleCommand {
     SetFeedbackProtection {
         active: bool,
     },
+    ResetOutputOverload,
     SetEngineTransitionMute {
         active: bool,
     },
@@ -338,6 +339,7 @@ impl LifecycleCommand {
         match self {
             Self::SetEmergencyMute { .. }
             | Self::SetFeedbackProtection { .. }
+            | Self::ResetOutputOverload
             | Self::SetEngineTransitionMute { .. }
             | Self::RecoverAudioDevice
             | Self::SetAudioDriver { .. } => ExpectedResponse::AudioStatus,

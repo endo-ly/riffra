@@ -99,7 +99,7 @@ struct GraphPluginState final {
     std::optional<std::uint64_t> acknowledgedEditToken{};
 };
 
-enum class ReverbMode { plate, ambient };
+enum class ReverbMode { plate, room, ambient };
 
 enum class SaturatorMode { tape, drive, wavefold };
 
@@ -108,12 +108,15 @@ struct InternalEffectType final {
     struct Compressor final {
         CompressorMode mode{};
     };
+    struct Gate final {};
+    struct Limiter final {};
     struct Utility final {};
     struct TransientShaper final {};
     struct Filter final {};
     struct Delay final {};
     struct Phaser final {};
     struct Flanger final {};
+    struct Tremolo final {};
     struct Clipper final {};
     struct Saturator final {
         SaturatorMode mode{};
@@ -123,8 +126,8 @@ struct InternalEffectType final {
         ReverbMode mode{};
     };
     struct Chorus final {};
-    std::variant<Eq, Compressor, Utility, TransientShaper, Filter, Delay, Phaser, Flanger, Clipper,
-                 Saturator, Bitcrusher, Reverb, Chorus>
+    std::variant<Eq, Compressor, Gate, Limiter, Utility, TransientShaper, Filter, Delay, Phaser,
+                 Flanger, Tremolo, Clipper, Saturator, Bitcrusher, Reverb, Chorus>
         value = Eq{};
 };
 

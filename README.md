@@ -94,7 +94,7 @@ MCP サーバー `riffra mcp` と CLI `riffra` は、Desktop GUI と同じ Contr
 外部プラグインを用意しなくても、内蔵のシンセサイザーとエフェクト群だけで作曲から音作り・ミックスまで完結できます。
 
 - **60 種の内蔵音源**: Bass、Lead、Pad、Keys、Pluck、Mallet、Drum、Sequence、FX まで幅広く網羅しており、アナログ系・FM・ウェーブテーブル・グラニュラー・加算合成などの音色をそのまま使えます
-- **13 種の内蔵エフェクト**: EQ、Compressor、Utility、Transient Shaper、Filter、Delay、Phaser、Flanger、Clipper、Saturator、Bitcrusher、Reverb、Chorus を搭載しています。Compressor は Clean / Character、Saturator は Tape / Drive / Wavefold、Reverb は Plate / Ambient のモードを備え、パラメータを Hz・dB・ms・% などの物理単位で扱えるため AI からも直感的に調整できます
+- **16 種の内蔵エフェクト**: EQ、Compressor、Gate、Limiter、Utility、Transient Shaper、Filter、Delay、Phaser、Flanger、Tremolo、Clipper、Saturator、Bitcrusher、Reverb、Chorus を搭載しています。Compressor は Clean / Character、Saturator は Tape / Drive / Wavefold、Reverb は Plate / Room / Ambient のモードを備え、パラメータを Hz・dB・ms・% などの物理単位で扱えるため AI からも直感的に調整できます
 - **VST3 とルーティング**: 外部 VST3 音源・エフェクトのスキャン、プラグイン画面の表示、状態保存に対応します。ミキサーは Group バス、Return バスへの並列 Send、任意のエフェクトへの Sidechain ルーティングを備えています
 
 ## 録音・演奏・音声エンジン

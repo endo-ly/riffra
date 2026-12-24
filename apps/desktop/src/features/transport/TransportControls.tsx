@@ -9,6 +9,7 @@ import {
   useSessionActions,
   useSessionApi,
   useSessionCommand,
+  useView,
 } from '@/session';
 import { ContextMenu } from '@/shared/ui/ContextMenu';
 import {
@@ -41,6 +42,7 @@ export function TransportControls() {
   const commit = useSessionCommand();
   const { canonical, session } = useActiveSession();
   const { work } = canonical;
+  const watching = useView((view) => view.workspace.viewMode === 'showcase');
   const transportStatus = useMirror((mirror) => mirror.transportStatus);
   const { transport, recording } = useSessionActions();
   const { play: onPlay, pause: onPause, stop: onStop, goToStart: onGoToStart } = transport;
@@ -157,7 +159,10 @@ export function TransportControls() {
       <output className={styles.position} aria-label="Playhead position">
         <PlayheadPosition timebase={session.arrangement.timebase} />
       </output>
-      <div className={styles.timebase} aria-label="Project timebase">
+      <div
+        className={clsx(styles.timebase, watching && styles.watching)}
+        aria-label="Project timebase"
+      >
         <label className={styles.tempo}>
           <input
             aria-label="Project BPM"

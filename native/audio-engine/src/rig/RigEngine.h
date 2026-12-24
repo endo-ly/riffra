@@ -37,12 +37,16 @@ public:
     /// Fades out and destroys the published rig on the calling thread.
     void uninstall() noexcept;
 
+    // Message thread only.
+    /// Resets the processing state of the playing rig's devices while no block processes them.
+    void resetDevices() noexcept;
+
     // Any control thread.
     /// The prepared rack of one device, kept alive while the handle exists.
     [[nodiscard]] std::shared_ptr<LivePluginRack> findRack(const juce::String& deviceId);
     [[nodiscard]] juce::String rigId();
     [[nodiscard]] std::uint64_t revision();
-    /// Returns the gain reduction meters of any native compressor in the active rig.
+    /// Returns the gain reduction meters of the native effects in the active rig.
     [[nodiscard]] std::vector<InternalEffectMeter> consumeInternalEffectMeters() const;
 
     // Audio thread only.

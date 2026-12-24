@@ -31,6 +31,12 @@ namespace riffra::effects::test {
         case InternalEffectKind::compressor:
             projected.kind = InternalEffectKindSpec::compressor;
             break;
+        case InternalEffectKind::gate:
+            projected.kind = InternalEffectKindSpec::gate;
+            break;
+        case InternalEffectKind::limiter:
+            projected.kind = InternalEffectKindSpec::limiter;
+            break;
         case InternalEffectKind::utility:
             projected.kind = InternalEffectKindSpec::utility;
             break;
@@ -48,6 +54,9 @@ namespace riffra::effects::test {
             break;
         case InternalEffectKind::flanger:
             projected.kind = InternalEffectKindSpec::flanger;
+            break;
+        case InternalEffectKind::tremolo:
+            projected.kind = InternalEffectKindSpec::tremolo;
             break;
         case InternalEffectKind::clipper:
             projected.kind = InternalEffectKindSpec::clipper;
@@ -86,6 +95,9 @@ namespace riffra::effects::test {
             break;
         case InternalEffectMode::plate:
             projected.mode = InternalEffectModeSpec::plate;
+            break;
+        case InternalEffectMode::room:
+            projected.mode = InternalEffectModeSpec::room;
             break;
         case InternalEffectMode::ambient:
             projected.mode = InternalEffectModeSpec::ambient;
@@ -315,6 +327,24 @@ inline void place(const StereoBuffer& source, StereoBuffer& destination, const s
     auto total = 0.0;
     for (const auto value : samples) total += static_cast<double>(value);
     return samples.empty() ? 0.0 : total / static_cast<double>(samples.size());
+}
+
+/// RT60 extrapolated from the 5 dB to 35 dB span of the backward-integrated
+/// energy decay.
+[[nodiscard]] inline double reverberationSeconds(const std::vector<float>& response,
+                                                 const double sampleRate) {
+    std::vector<double> remaining(response.size() + 1, 0.0);
+    for (auto index = response.size(); index-- > 0;) {
+        const auto value = static_cast<double>(response[index]);
+        remaining[index] = remaining[index + 1] + value * value;
+    }
+    const auto reached = [&remaining](const double decibels) {
+        const auto threshold = remaining.front() * std::pow(10.0, decibels / 10.0);
+        return std::ranges::find_if(remaining,
+                                    [threshold](const double value) { return value < threshold; }) -
+               remaining.begin();
+    };
+    return 2.0 * static_cast<double>(reached(-35.0) - reached(-5.0)) / sampleRate;
 }
 
 /// Root mean square of one range of a channel.

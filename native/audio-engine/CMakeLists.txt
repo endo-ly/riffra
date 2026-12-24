@@ -129,6 +129,8 @@ target_sources(riffra-engine-core PRIVATE
   src/protocol/ProtocolChannel.h
   src/automation/AutomationRuntime.h
   src/automation/MixAutomation.h
+  src/effects/ClipperProcessor.cpp
+  src/effects/ClipperProcessor.h
   src/effects/CompressorProcessor.cpp
   src/effects/CompressorProcessor.h
   src/effects/DelayProcessor.cpp
@@ -139,6 +141,8 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/FilterProcessor.h
   src/effects/FlangerProcessor.cpp
   src/effects/FlangerProcessor.h
+  src/effects/GateProcessor.cpp
+  src/effects/GateProcessor.h
   src/effects/InternalDspPrimitives.h
   src/effects/InternalEffectCatalog.h
   src/effects/InternalEffectProcessor.h
@@ -146,10 +150,16 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/InternalEffectRegistry.h
   src/effects/InternalEffectRuntime.cpp
   src/effects/InternalEffectRuntime.h
+  src/effects/LimiterProcessor.cpp
+  src/effects/LimiterProcessor.h
   src/effects/PhaserProcessor.cpp
   src/effects/PhaserProcessor.h
   src/effects/TransientShaperProcessor.cpp
   src/effects/TransientShaperProcessor.h
+  src/effects/TremoloProcessor.cpp
+  src/effects/TremoloProcessor.h
+  src/effects/TruePeakDetector.cpp
+  src/effects/TruePeakDetector.h
   src/effects/UtilityProcessor.cpp
   src/effects/UtilityProcessor.h
   src/effects/airwindows/AirwindowsCommon.h
@@ -161,12 +171,12 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/airwindows/CharacterCompressorProcessor.h
   src/effects/airwindows/ChorusProcessor.cpp
   src/effects/airwindows/ChorusProcessor.h
-  src/effects/airwindows/ClipperProcessor.cpp
-  src/effects/airwindows/ClipperProcessor.h
   src/effects/airwindows/DriveSaturatorProcessor.cpp
   src/effects/airwindows/DriveSaturatorProcessor.h
   src/effects/airwindows/PlateReverbProcessor.cpp
   src/effects/airwindows/PlateReverbProcessor.h
+  src/effects/airwindows/RoomReverbProcessor.cpp
+  src/effects/airwindows/RoomReverbProcessor.h
   src/effects/airwindows/TapeSaturatorProcessor.cpp
   src/effects/airwindows/TapeSaturatorProcessor.h
   src/effects/airwindows/WavefoldSaturatorProcessor.cpp
@@ -248,7 +258,7 @@ target_sources(riffra-serve-core PRIVATE
   src/pipeline/AudioMetrics.h
   src/pipeline/AudioRenderPipeline.cpp
   src/pipeline/AudioRenderPipeline.h
-  src/pipeline/AudioSafetyDsp.h
+  src/pipeline/FeedbackDetector.h
   src/pipeline/RecordingController.cpp
   src/pipeline/RecordingController.h
   src/device/AudioConfiguration.h
@@ -577,14 +587,18 @@ if(BUILD_TESTING)
     tests/effects/EqProcessorTest.cpp
     tests/effects/FilterProcessorTest.cpp
     tests/effects/FlangerProcessorTest.cpp
+    tests/effects/GateProcessorTest.cpp
     tests/effects/InternalDspPrimitivesTest.cpp
     tests/effects/InternalEffectIntegrationTest.cpp
     tests/effects/InternalEffectSmokeTest.cpp
     tests/effects/CharacterCompressorProcessorTest.cpp
+    tests/effects/LimiterProcessorTest.cpp
     tests/effects/PhaserProcessorTest.cpp
     tests/effects/PlateReverbProcessorTest.cpp
+    tests/effects/RoomReverbProcessorTest.cpp
     tests/effects/TapeSaturatorProcessorTest.cpp
     tests/effects/TransientShaperProcessorTest.cpp
+    tests/effects/TremoloProcessorTest.cpp
     tests/effects/UtilityProcessorTest.cpp
     tests/effects/WavefoldSaturatorProcessorTest.cpp
     tests/device/AudioDeviceServiceTest.cpp
@@ -592,7 +606,7 @@ if(BUILD_TESTING)
     tests/instruments/SonalloyInstrumentRuntimeTest.cpp
     tests/pipeline/AudioMetricsTest.cpp
     tests/pipeline/AudioRenderPipelineTest.cpp
-    tests/pipeline/AudioSafetyDspTest.cpp
+    tests/pipeline/FeedbackDetectorTest.cpp
     tests/plugins/CrashBreadcrumbTest.cpp
     tests/plugins/LivePluginRackConcurrencyTest.cpp
     tests/plugins/PluginChainInternalEffectTest.cpp

@@ -73,9 +73,7 @@ AudioStatusSpec audioStatus() {
     status.diagnostics.realtime.window.averageCallbackDurationUs = 120;
     status.diagnostics.realtime.window.maximumCallbackDurationUs = 800;
     status.diagnostics.realtime.callbackOverruns = 2;
-    status.diagnostics.preLimiterPeak = 0.75;
-    status.diagnostics.limiterGainReductionDb = 1.5;
-    status.diagnostics.hardClipSamples = 4;
+    status.diagnostics.clippedSamples = 4;
     status.diagnostics.liveMidiDrops = 1;
     status.diagnostics.graphRevision = 7;
     status.diagnostics.graphPublishCount = 3;
@@ -114,9 +112,7 @@ AudioMetersSpec audioMeters() {
     meters.outputPeakLeft = 0.5;
     meters.outputPeakRight = 0.25;
     meters.invalidSamples = 0;
-    meters.preLimiterPeak = 0.5;
-    meters.limiterGainReductionDb = 0.0;
-    meters.hardClipSamples = 0;
+    meters.clippedSamples = 0;
     meters.muteReasons = 0;
     meters.trackMeters = {{"track-1", 0.5, 0.25, 0.125, 0.0625}};
     return meters;
@@ -214,8 +210,7 @@ std::vector<std::pair<juce::String, juce::var>> messageFixtures() {
                                  {"Windows Audio", "shared", "independent", {}, {}}},
                                 1234,
                                 "Audio device list refreshed.",
-                                0,
-                                0.98}));
+                                0}));
     fixtures.emplace_back(
         "probe.deviceChannels.json",
         encodeDeviceChannels(

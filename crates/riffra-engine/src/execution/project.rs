@@ -555,7 +555,7 @@ mod tests {
                     riffra_core::InternalEffectType::Compressor(riffra_core::CompressorMode::Clean)
                 );
                 assert!(*bypassed);
-                assert_eq!(parameter_values.len(), 10);
+                assert_eq!(parameter_values.len(), 12);
             }
             device => panic!("unexpected device: {device:?}"),
         }

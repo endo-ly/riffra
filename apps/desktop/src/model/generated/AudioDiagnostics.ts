@@ -6,7 +6,7 @@ import type { AudioTrackLoad } from "./AudioTrackLoad";
 /**
  * Realtime counters exposed for diagnosing an unsafe or overloaded callback.
  */
-export type AudioDiagnostics = { realtime: AudioDiagnosticsRealtime, trackLoads: Array<AudioTrackLoad>, preLimiterPeak: number, limiterGainReductionDb: number, hardClipSamples: number, liveMidiDrops: number, graphRevision: number, graphPublishCount: number, trackCount: number, instrumentRuntimeCount: number, pluginCount: number, maximumLatencySamples: number, automationWarnings: Array<string>, projectionDurationMs: number, audioEnvironmentRevision: number, 
+export type AudioDiagnostics = { realtime: AudioDiagnosticsRealtime, trackLoads: Array<AudioTrackLoad>, clippedSamples: number, liveMidiDrops: number, graphRevision: number, graphPublishCount: number, trackCount: number, instrumentRuntimeCount: number, pluginCount: number, maximumLatencySamples: number, automationWarnings: Array<string>, projectionDurationMs: number, audioEnvironmentRevision: number, 
 /**
  * Sidecar output lines that did not match the protocol.
  */

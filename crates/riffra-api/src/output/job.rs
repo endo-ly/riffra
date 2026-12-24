@@ -367,7 +367,7 @@ pub struct RenderDeleteResult {
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderStem {
-    /// Measurements of this completed WAV; no individual loudness mastering is applied.
+    /// Measurements of this completed WAV.
     pub measurements: AudioMeasurements,
     pub warnings: Vec<String>,
     /// Canonical Track ID.
@@ -386,15 +386,12 @@ pub struct RenderStem {
     pub output_bus_id: Option<String>,
 }
 
-/// Measured loudness of the completed WAV, with deviations from the requested target.
+/// The loudness target of a Render and how far the completed WAV is from it.
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MasteringReport {
     pub target: riffra_core::LoudnessMastering,
-    pub input: LoudnessMeasurement,
     pub deviation: MasteringDeviation,
-    pub normalization_type: String,
-    pub true_peak_correction_db: f64,
 }
 
 /// Differences from configured targets; LRA is absent when no target was requested.

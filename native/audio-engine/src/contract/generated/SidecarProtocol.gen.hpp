@@ -217,6 +217,7 @@ struct LifecycleCommand final {
     struct SetFeedbackProtection final {
         bool active{};
     };
+    struct ResetOutputOverload final {};
     struct SetEngineTransitionMute final {
         bool active{};
     };
@@ -229,8 +230,8 @@ struct LifecycleCommand final {
         std::optional<std::uint32_t> sampleRate{};
         std::optional<std::uint32_t> bufferSize{};
     };
-    std::variant<SetEmergencyMute, SetFeedbackProtection, SetEngineTransitionMute,
-                 RecoverAudioDevice, SetAudioDriver>
+    std::variant<SetEmergencyMute, SetFeedbackProtection, ResetOutputOverload,
+                 SetEngineTransitionMute, RecoverAudioDevice, SetAudioDriver>
         value = SetEmergencyMute{};
 };
 
@@ -338,7 +339,6 @@ struct ProbeMessage final {
         std::uint64_t refreshedAtMs{};
         juce::String message{};
         std::uint32_t muteReasons{};
-        double limiterCeiling{};
     };
     struct DeviceChannels final {
         juce::String driver{};
@@ -482,9 +482,7 @@ struct WireInstrumentFault final {
 struct WireAudioDiagnostics final {
     AudioDiagnosticsRealtime realtime{};
     std::vector<AudioTrackLoad> trackLoads{};
-    double preLimiterPeak{};
-    double limiterGainReductionDb{};
-    std::uint64_t hardClipSamples{};
+    std::uint64_t clippedSamples{};
     std::uint64_t liveMidiDrops{};
     std::uint64_t graphRevision{};
     std::uint64_t graphPublishCount{};
@@ -645,9 +643,7 @@ struct SidecarEvent final {
         double outputPeakLeft{};
         double outputPeakRight{};
         std::uint64_t invalidSamples{};
-        double preLimiterPeak{};
-        double limiterGainReductionDb{};
-        std::uint64_t hardClipSamples{};
+        std::uint64_t clippedSamples{};
         std::uint32_t muteReasons{};
         bool feedbackSuspected{};
         bool previewing{};

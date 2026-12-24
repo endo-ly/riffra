@@ -164,16 +164,33 @@ TEST(CompressorProcessorTest, IgnoresTheFundamentalThroughItsSidechainFilter) {
     const auto withoutFilter = reportedReduction(
         test::valuesWith(
             kType,
-            {{"threshold_db", -40.0}, {"ratio", 8.0}, {"knee_db", 0.0}, {"sc_hpf_hz", 20.0}}),
+            {{"threshold_db", -40.0}, {"ratio", 8.0}, {"knee_db", 0.0}, {"sc_freq_hz", 20.0}}),
         input);
     const auto withFilter = reportedReduction(
         test::valuesWith(
             kType,
-            {{"threshold_db", -40.0}, {"ratio", 8.0}, {"knee_db", 0.0}, {"sc_hpf_hz", 300.0}}),
+            {{"threshold_db", -40.0}, {"ratio", 8.0}, {"knee_db", 0.0}, {"sc_freq_hz", 300.0}}),
         input);
 
     EXPECT_LT(withoutFilter, -20.0);
     EXPECT_GT(withFilter - withoutFilter, 10.0);
+}
+
+TEST(CompressorProcessorTest, CompressesOnlyTheBandOfItsBandPassSidechain) {
+    const auto values = test::valuesWith(kType, {{"threshold_db", -30.0},
+                                                 {"ratio", 8.0},
+                                                 {"knee_db", 0.0},
+                                                 {"sc_mode", 1.0},
+                                                 {"sc_freq_hz", 6'000.0},
+                                                 {"sc_q", 4.0}});
+
+    const auto inBand = reportedReduction(values, test::sine(kLength, kSampleRate, 6'000.0, 0.25));
+    const auto below = reportedReduction(values, test::sine(kLength, kSampleRate, 500.0, 0.25));
+    const auto above = reportedReduction(values, test::sine(kLength, kSampleRate, 18'000.0, 0.25));
+
+    EXPECT_LT(inBand, -10.0);
+    EXPECT_NEAR(below, 0.0, 0.01);
+    EXPECT_NEAR(above, 0.0, 0.01);
 }
 
 TEST(CompressorProcessorTest, ReducesFromTheExternalSidechain) {

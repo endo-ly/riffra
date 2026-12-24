@@ -331,7 +331,7 @@ impl MixdownSettings {
                     .loudness_range_lu
                     .is_some_and(|value| !value.is_finite() || value < 0.0))
         {
-            return Err("invalid loudness mastering targets".into());
+            return Err("invalid loudness targets".into());
         }
         Ok(())
     }

@@ -94,6 +94,7 @@ private:
     void handle(const StatusCommand&, CommandResponder responder);
     void handle(const SetEmergencyMuteCommand& command, CommandResponder responder);
     void handle(const SetFeedbackProtectionCommand& command, CommandResponder responder);
+    void handle(const ResetOutputOverloadCommand&, CommandResponder responder);
     void handle(const SetEngineTransitionMuteCommand& command, CommandResponder responder);
     void handle(const PreviewMasterGainDbCommand& command, CommandResponder responder);
     void handle(const PrepareTimelineSnapshotCommand& command, CommandResponder responder);

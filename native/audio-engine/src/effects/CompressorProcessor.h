@@ -12,8 +12,8 @@ namespace riffra::effects {
 
 /// Feed-forward compressor with a clean gain law.
 ///
-/// Detector source (self or external sidechain) → always-on sidechain high pass
-/// → stereo-linked peak or 5 ms RMS detection → dB conversion → soft or hard
+/// Detector source (self or external sidechain) → sidechain high or band pass →
+/// stereo-linked peak or 5 ms RMS detection → dB conversion → soft or hard
 /// knee static gain → exponential attack/release → wet gain and makeup → dry/wet
 /// blend → output trim.
 class CompressorProcessor final : public InternalEffectProcessor {
@@ -48,11 +48,10 @@ private:
     ParameterSmoother attackMs;
     ParameterSmoother releaseMs;
     ParameterSmoother kneeDb;
-    ParameterSmoother sidechainHz;
     ParameterSmoother makeupDb;
     ParameterSmoother mix;
     Crossfade rmsDetector;
-    SvfStage sidechainFilter;
+    SidechainFilter sidechainFilter;
     double rmsMeanSquare = 0.0;
     SegmentRamp makeupGain;
     SegmentRamp mixAmount;
@@ -61,9 +60,7 @@ private:
     double attackCoefficient = 0.0;
     double releaseCoefficient = 0.0;
     double envelopeDb = 0.0;
-    double peakReductionDb = 0.0;
-    double sumReductionDb = 0.0;
-    int measuredSamples = 0;
+    GainReductionMeter reductionMeter;
 };
 
 }  // namespace riffra::effects

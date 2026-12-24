@@ -41,7 +41,7 @@ it('starts an unchanged mixdown render without committing a settings mutation', 
 });
 
 it.each(['measured', 'unavailable'] as const)(
-  'saves canonical mastering targets and displays the completed %s WAV',
+  'saves canonical loudness targets and displays the completed %s WAV',
   async (state) => {
     const session = defaultSession();
     const work = defaultWork();
@@ -63,10 +63,7 @@ it.each(['measured', 'unavailable'] as const)(
         state === 'measured'
           ? {
               target: { integratedLufs: -16, truePeakDb: -2, loudnessRangeLu: 11 },
-              input: { integratedLufs: -21, truePeakDb: -7, loudnessRangeLu: 4 },
               deviation: { integratedLufs: -0.12, truePeakDb: -0.08, loudnessRangeLu: -7 },
-              normalizationType: 'limited',
-              truePeakCorrectionDb: 0.08,
             }
           : null,
       measurements: {
@@ -135,7 +132,7 @@ it.each(['measured', 'unavailable'] as const)(
     render(<Harness />);
     fireEvent.change(screen.getByLabelText('Tail (seconds)'), { target: { value: '3' } });
     if (state === 'measured') {
-      fireEvent.click(screen.getByLabelText('Loudness Mastering'));
+      fireEvent.click(screen.getByLabelText('Loudness Target'));
       fireEvent.change(screen.getByLabelText('Target Integrated LUFS'), {
         target: { value: '-16' },
       });
@@ -160,7 +157,7 @@ it.each(['measured', 'unavailable'] as const)(
       expect(screen.getByText('-2.08 dBTP')).toBeInTheDocument();
       expect(screen.getByText('4.00 LU')).toBeInTheDocument();
       expect(screen.getByText('-3.01 dBFS')).toBeInTheDocument();
-      expect(screen.getByText(/True Peak output gain correction/)).toHaveTextContent('0.08 dB');
+      expect(screen.getByText(/^Target -16 LUFS/)).toHaveTextContent('Completed -16.12 LUFS');
     } else {
       expect(screen.getByText('loudness meter could not be initialized')).toBeInTheDocument();
       expect(screen.getByText('section log is invalid')).toBeInTheDocument();

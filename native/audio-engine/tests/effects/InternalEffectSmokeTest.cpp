@@ -37,6 +37,10 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
         case InternalEffectKindSpec::compressor:
             if (type.mode == InternalEffectModeSpec::character) return {"pressure", 80.0};
             return {"threshold_db", -36.0};
+        case InternalEffectKindSpec::gate:
+            return {"threshold_db", 0.0};
+        case InternalEffectKindSpec::limiter:
+            return {"boost_db", 12.0};
         case InternalEffectKindSpec::utility:
             return {"width", 0.0};
         case InternalEffectKindSpec::transient_shaper:
@@ -48,6 +52,8 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
         case InternalEffectKindSpec::phaser:
             return {"rate_hz", 5.0};
         case InternalEffectKindSpec::flanger:
+            return {"depth", 100.0};
+        case InternalEffectKindSpec::tremolo:
             return {"depth", 100.0};
         case InternalEffectKindSpec::clipper:
             return {"boost_db", 12.0};
@@ -64,7 +70,7 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
             // trim is the switch that can click.
             return {"output_db", 12.0};
         case InternalEffectKindSpec::reverb:
-            return type.mode == InternalEffectModeSpec::ambient ? AudibleChange{"bigness", 20.0}
+            return type.mode == InternalEffectModeSpec::ambient ? AudibleChange{"size", 20.0}
                                                                 : AudibleChange{"decay", 90.0};
         case InternalEffectKindSpec::chorus:
             return {"depth_ms", 12.0};
@@ -138,27 +144,31 @@ TEST(InternalEffectSmokeTest, StaysFiniteAndBoundedOnEverySignal) {
 }
 
 TEST(InternalEffectSmokeTest, RecoversFromANonFiniteInput) {
+    constexpr std::size_t kPoisonedSample = 10;
+    constexpr std::size_t kBlock = 256;
     for (const auto& type : effectTypes()) {
         for (const auto bypassed : {false, true}) {
             SCOPED_TRACE(test::effectName(type));
             SCOPED_TRACE(bypassed);
             auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize, {}, bypassed);
             auto poisoned = test::sine(512, kSampleRate, 1000.0, 0.5);
-            poisoned.left[10] = std::numeric_limits<float>::quiet_NaN();
-            poisoned.right[10] = std::numeric_limits<float>::infinity();
+            poisoned.left[kPoisonedSample] = std::numeric_limits<float>::quiet_NaN();
+            poisoned.right[kPoisonedSample] = std::numeric_limits<float>::infinity();
 
-            const auto broken = test::render(*effect, poisoned, 256);
+            const auto broken = test::render(*effect, poisoned, kBlock);
             const auto recovered =
-                test::render(*effect, test::sine(4096, kSampleRate, 1000.0, 0.5), 256);
+                test::render(*effect, test::sine(4096, kSampleRate, 1000.0, 0.5), kBlock);
 
             EXPECT_TRUE(recovered.isFinite());
-            // The block that carried the poisoned sample is silenced entirely.
-            for (std::size_t index = 0; index < 256; ++index) {
+            EXPECT_TRUE(broken.isFinite());
+            // The block the poisoned sample leaves in is silenced entirely.
+            const auto leaves =
+                kPoisonedSample + static_cast<std::size_t>(effect->latencySamples());
+            const auto silenced = leaves / kBlock * kBlock;
+            for (auto index = silenced; index < silenced + kBlock; ++index) {
                 EXPECT_EQ(broken.left[index], 0.0f);
                 EXPECT_EQ(broken.right[index], 0.0f);
             }
-            for (std::size_t index = 256; index < broken.size(); ++index)
-                EXPECT_TRUE(std::isfinite(broken.left[index]));
             EXPECT_GT(recovered.peak(), 0.0f);
         }
     }
@@ -174,8 +184,9 @@ TEST(InternalEffectSmokeTest, AccumulatesNoDcOffset) {
         effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
         const auto symmetric =
             test::render(*effect, test::sine(4800, kSampleRate, 1000.0, 0.5), 256);
-        // The residual is the 2f ripple of the gain envelope, far below -60 dBFS.
-        EXPECT_LT(std::abs(test::meanValue(symmetric.left)), 1.0e-3);
+        // Over whole periods after the latency, the residual is the 2f ripple of
+        // the gain envelope, far below -60 dBFS.
+        EXPECT_LT(std::abs(test::meanValue(test::take(symmetric, 2400, 2400).left)), 1.0e-3);
     }
 }
 

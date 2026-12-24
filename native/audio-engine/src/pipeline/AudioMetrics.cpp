@@ -12,8 +12,6 @@ AudioMetrics::TransientMeterSnapshot AudioMetrics::consumeTransientMeters(
         outputPeakValue.exchange(0.0f, std::memory_order_acq_rel),
         outputPeakLeftValue.exchange(0.0f, std::memory_order_acq_rel),
         outputPeakRightValue.exchange(0.0f, std::memory_order_acq_rel),
-        preLimiterPeakValue.exchange(0.0f, std::memory_order_acq_rel),
-        limiterGainReductionDbValue.exchange(0.0f, std::memory_order_acq_rel),
     };
 }
 
@@ -25,8 +23,6 @@ AudioMetrics::TransientMeterSnapshot AudioMetrics::peekTransientMeters(
         outputPeakValue.load(std::memory_order_acquire),
         outputPeakLeftValue.load(std::memory_order_acquire),
         outputPeakRightValue.load(std::memory_order_acquire),
-        preLimiterPeakValue.load(std::memory_order_acquire),
-        limiterGainReductionDbValue.load(std::memory_order_acquire),
     };
 }
 
@@ -46,8 +42,8 @@ std::uint64_t AudioMetrics::callbackOverruns() const noexcept {
     return callbackOverrunsValue.load(std::memory_order_acquire);
 }
 
-std::uint64_t AudioMetrics::hardClipSamples() const noexcept {
-    return hardClipSamplesValue.load(std::memory_order_acquire);
+std::uint64_t AudioMetrics::clippedSamples() const noexcept {
+    return clippedSamplesValue.load(std::memory_order_acquire);
 }
 
 bool AudioMetrics::projectEpochIsCurrent(const std::uint64_t projectEpoch) const noexcept {
@@ -76,29 +72,22 @@ void AudioMetrics::recordSilencedBlock(const std::uint64_t projectEpoch,
                                        const float peak) noexcept {
     if (!projectEpochIsCurrent(projectEpoch)) return;
     holdPeak(inputPeakValue, peak);
-    outputPeakValue.store(0.0f, std::memory_order_release);
-    outputPeakLeftValue.store(0.0f, std::memory_order_release);
-    outputPeakRightValue.store(0.0f, std::memory_order_release);
 }
 
 void AudioMetrics::recordBlock(const std::uint64_t projectEpoch, const float blockInputPeak,
-                               const float blockPreLimiterPeak, const float blockOutputPeak,
-                               const float blockOutputPeakLeft, const float blockOutputPeakRight,
-                               const float blockLimiterGainReductionDb,
-                               const std::uint64_t blockHardClipSamples,
+                               const float blockOutputPeak, const float blockOutputPeakLeft,
+                               const float blockOutputPeakRight,
+                               const std::uint64_t blockClippedSamples,
                                const std::uint64_t blockInvalidSamples) noexcept {
-    if (blockHardClipSamples > 0)
-        hardClipSamplesValue.fetch_add(blockHardClipSamples, std::memory_order_relaxed);
+    if (blockClippedSamples > 0)
+        clippedSamplesValue.fetch_add(blockClippedSamples, std::memory_order_relaxed);
     if (blockInvalidSamples > 0)
         invalidSamples.fetch_add(blockInvalidSamples, std::memory_order_relaxed);
     if (!projectEpochIsCurrent(projectEpoch)) return;
     holdPeak(inputPeakValue, blockInputPeak);
-    holdPeak(preLimiterPeakValue, blockPreLimiterPeak);
     holdPeak(outputPeakValue, blockOutputPeak);
     holdPeak(outputPeakLeftValue, blockOutputPeakLeft);
     holdPeak(outputPeakRightValue, blockOutputPeakRight);
-    if (blockLimiterGainReductionDb > 0.0f)
-        holdPeak(limiterGainReductionDbValue, blockLimiterGainReductionDb);
 }
 
 bool AudioMetrics::recordCallbackDuration(const std::chrono::steady_clock::time_point started,
@@ -157,8 +146,6 @@ void AudioMetrics::resetTransientMeters() noexcept {
     outputPeakValue.store(0.0f, std::memory_order_release);
     outputPeakLeftValue.store(0.0f, std::memory_order_release);
     outputPeakRightValue.store(0.0f, std::memory_order_release);
-    preLimiterPeakValue.store(0.0f, std::memory_order_release);
-    limiterGainReductionDbValue.store(0.0f, std::memory_order_release);
 }
 
 void AudioMetrics::resetForDevice() noexcept {
@@ -168,7 +155,7 @@ void AudioMetrics::resetForDevice() noexcept {
     audioSample = 0;
     nextWindowEndAudioSample = 0;
     windowTotalDurationUs = 0;
-    hardClipSamplesValue.store(0, std::memory_order_release);
+    clippedSamplesValue.store(0, std::memory_order_release);
 }
 
 }  // namespace riffra

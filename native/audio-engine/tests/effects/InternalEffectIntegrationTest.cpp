@@ -731,9 +731,10 @@ TEST(InternalEffectIntegrationTest, AlignsAClipperChainToTheTimelineWhenBypassed
     constexpr int kFrames = 4000;
     constexpr int kImpulseFrame = 100;
     constexpr float kImpulse = 0.25f;
-    constexpr std::uint64_t kClipperLatency = 6;
     ASSERT_TRUE(writeImpulseWave(clip, kSampleRate, kFrames, kImpulseFrame, kImpulse));
     const auto clipperValues = effects::test::defaultValues(kClipperType);
+    const auto clipperLatency = static_cast<std::uint64_t>(
+        effects::test::makeRuntime(kClipperType, kSampleRate, kMaximumBlockSize)->latencySamples());
     const auto render = [&](const std::vector<EffectDeviceSpec>& effects) {
         auto snapshot = makeTestSnapshot();
         auto track = makeAudioTrack("track:audio");
@@ -776,14 +777,14 @@ TEST(InternalEffectIntegrationTest, AlignsAClipperChainToTheTimelineWhenBypassed
     const auto [bypassedPeak, bypassedIndex, bypassedLatency] =
         render({nativeEffect("fx:clipper", kClipperType, clipperValues, true)});
 
-    // Assert: the clipper reports its fixed six samples and both the wet and
+    // Assert: the clipper reports its latency and both the wet and
     // the bypassed paths land exactly there; bypass passes the dry signal.
     EXPECT_EQ(plainLatency, 0u);
     EXPECT_EQ(plainIndex, static_cast<std::size_t>(kImpulseFrame));
-    EXPECT_EQ(wetLatency, kClipperLatency);
-    EXPECT_EQ(wetIndex, static_cast<std::size_t>(kImpulseFrame) + kClipperLatency);
-    EXPECT_EQ(bypassedLatency, kClipperLatency);
-    EXPECT_EQ(bypassedIndex, static_cast<std::size_t>(kImpulseFrame) + kClipperLatency);
+    EXPECT_EQ(wetLatency, clipperLatency);
+    EXPECT_EQ(wetIndex, static_cast<std::size_t>(kImpulseFrame) + clipperLatency);
+    EXPECT_EQ(bypassedLatency, clipperLatency);
+    EXPECT_EQ(bypassedIndex, static_cast<std::size_t>(kImpulseFrame) + clipperLatency);
     EXPECT_GT(plainPeak, 0.0f);
     EXPECT_NEAR(bypassedPeak, plainPeak, 1.0e-6f);
     EXPECT_GT(wetPeak, 0.0f);
@@ -939,36 +940,47 @@ TEST(InternalEffectIntegrationTest, KeepsAReverbTailAcrossIdleSuspension) {
     }
 }
 
-TEST(InternalEffectIntegrationTest, ReportsGainReductionForACharacterCompressor) {
-    // Arrange: a character compressor under a loud steady input.
-    constexpr double kChainSampleRate = kSampleRate;
-    constexpr int kChainBlockSize = 64;
-    const auto type = effects::test::projectedType(
-        {effects::InternalEffectKind::compressor, effects::InternalEffectMode::character});
-    const auto values = effects::test::valuesWith(type, {{"pressure", 80.0}});
-    PluginChain chain;
-    juce::String error;
-    ASSERT_TRUE(chain.load({nativeEffect("fx:character", type, values)}, {}, kChainSampleRate,
-                           kChainBlockSize, PluginProcessingMode::realtime, error, "test"))
-        << error;
+TEST(InternalEffectIntegrationTest, ReportsGainReductionOfEveryEffectThatReducesTheLevel) {
+    using effects::InternalEffectKind;
+    using effects::InternalEffectMode;
+    const auto character = effects::test::projectedType(
+        {InternalEffectKind::compressor, InternalEffectMode::character});
+    const auto gate = effects::test::effectType(InternalEffectKind::gate);
+    const auto limiter = effects::test::effectType(InternalEffectKind::limiter);
+    const std::vector<std::pair<InternalEffectTypeSpec, std::vector<double>>> cases{
+        {character, effects::test::valuesWith(character, {{"pressure", 80.0}})},
+        {gate, effects::test::valuesWith(gate, {{"threshold_db", 0.0}})},
+        {limiter, effects::test::valuesWith(limiter, {{"boost_db", 12.0}})},
+    };
+    for (const auto& [type, values] : cases) {
+        SCOPED_TRACE(effects::test::effectName(type));
+        // Arrange: one effect under a loud steady input.
+        constexpr double kChainSampleRate = kSampleRate;
+        constexpr int kChainBlockSize = 64;
+        PluginChain chain;
+        juce::String error;
+        ASSERT_TRUE(chain.load({nativeEffect("fx:dynamics", type, values)}, {}, kChainSampleRate,
+                               kChainBlockSize, PluginProcessingMode::realtime, error, "test"))
+            << error;
 
-    // Act: render the loud sine until the meters report the settled reduction.
-    const auto input = effects::test::sine(kChainBlockSize, kChainSampleRate, 1000.0, 0.9);
-    std::array<float, kChainBlockSize> left{};
-    std::array<float, kChainBlockSize> right{};
-    const std::array<float*, 2> outputs{left.data(), right.data()};
-    std::vector<InternalEffectMeter> meters;
-    for (auto block = 0; block < 40; ++block) {
-        const std::array<const float*, 2> inputs{input.left.data(), input.right.data()};
-        chain.process(inputs.data(), 2, outputs.data(), 2, kChainBlockSize);
-        meters = chain.consumeInternalEffectMeters();
+        // Act: render the loud sine until the meters report the settled reduction.
+        const auto input = effects::test::sine(kChainBlockSize, kChainSampleRate, 1000.0, 0.9);
+        std::array<float, kChainBlockSize> left{};
+        std::array<float, kChainBlockSize> right{};
+        const std::array<float*, 2> outputs{left.data(), right.data()};
+        std::vector<InternalEffectMeter> meters;
+        for (auto block = 0; block < 40; ++block) {
+            const std::array<const float*, 2> inputs{input.left.data(), input.right.data()};
+            chain.process(inputs.data(), 2, outputs.data(), 2, kChainBlockSize);
+            meters = chain.consumeInternalEffectMeters();
+        }
+
+        // Assert: the meter carries negative peak and average reduction.
+        ASSERT_EQ(meters.size(), 1u);
+        EXPECT_EQ(meters.front().deviceId, juce::String("fx:dynamics"));
+        EXPECT_LT(meters.front().peakDb, 0.0f);
+        EXPECT_LT(meters.front().averageDb, 0.0f);
     }
-
-    // Assert: the meter carries negative peak and average reduction.
-    ASSERT_EQ(meters.size(), 1u);
-    EXPECT_EQ(meters.front().deviceId, juce::String("fx:character"));
-    EXPECT_LT(meters.front().peakDb, 0.0f);
-    EXPECT_LT(meters.front().averageDb, 0.0f);
 }
 
 }  // namespace

@@ -61,41 +61,6 @@ inline constexpr std::size_t kOutputDb = catalogIndex(transientShaperParameters,
 
 }  // namespace
 
-void TransientShaperProcessor::PeakHold::prepare(const int windowSamples) {
-    window = std::max(1, windowSamples);
-    recent.assign(static_cast<std::size_t>(window), 0.0);
-    queue.assign(static_cast<std::size_t>(window), 0);
-    reset();
-}
-
-void TransientShaperProcessor::PeakHold::reset() noexcept {
-    std::fill(recent.begin(), recent.end(), 0.0);
-    written = 0;
-    head = 0;
-    size = 0;
-}
-
-double TransientShaperProcessor::PeakHold::process(const double input) noexcept {
-    const auto index = written++;
-    recent[static_cast<std::size_t>(index % window)] = input;
-    while (size > 0) {
-        const auto front = queue[static_cast<std::size_t>(head)];
-        if (front > index - window) break;
-        head = head + 1 == window ? 0 : head + 1;
-        --size;
-    }
-    while (size > 0) {
-        const auto last = (head + size - 1) % window;
-        if (recent[static_cast<std::size_t>(queue[static_cast<std::size_t>(last)] % window)] >
-            input)
-            break;
-        --size;
-    }
-    queue[static_cast<std::size_t>((head + size) % window)] = index;
-    ++size;
-    return recent[static_cast<std::size_t>(queue[static_cast<std::size_t>(head)] % window)];
-}
-
 void TransientShaperProcessor::prepare(const double value, const int) {
     sampleRate = std::max(1.0, value);
     gainExponent = -1.0 / (kGainSmoothingSeconds * sampleRate);

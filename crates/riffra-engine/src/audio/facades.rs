@@ -410,6 +410,10 @@ impl AudioLifecycle<'_> {
         self.supervisor.reset_feedback_protection()
     }
 
+    pub fn reset_output_overload(&self) -> NativeAudioResult<AudioStatus> {
+        self.supervisor.reset_output_overload()
+    }
+
     pub fn set_engine_transition_mute(&self, active: bool) -> NativeAudioResult<AudioStatus> {
         self.supervisor.set_engine_transition_mute(active)
     }
