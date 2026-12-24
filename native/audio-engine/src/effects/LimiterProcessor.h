@@ -32,10 +32,12 @@ public:
     [[nodiscard]] InternalGainReduction consumeGainReduction() noexcept override;
 
 private:
-    /// Interpolation filter length in taps per phase times phases.
-    static constexpr int kInterpolationOrder = 48;
+    /// Interpolation filter length per position between two samples.
+    static constexpr int kInterpolationTaps = 32;
     /// Largest number of positions evaluated between two samples.
-    static constexpr int kMaximumInterpolatedPhases = 3;
+    static constexpr int kMaximumInterpolatedPhases = 7;
+    /// Delay of the interpolated values behind the newest frame.
+    static constexpr int kInterpolationDelay = kInterpolationTaps / 2;
 
     /// Mean of the most recent gains. The running sum is replaced by a freshly
     /// accumulated one on every lap, so rounding never builds up.
@@ -59,8 +61,8 @@ private:
     [[nodiscard]] std::size_t frameIndex(int distance) const noexcept;
     /// Larger magnitude of both channels in one frame.
     [[nodiscard]] double linkedPeakAt(int distance) const noexcept;
-    /// Linked peak between the frames `interpolationDelay` and
-    /// `interpolationDelay - 1` before the newest one.
+    /// Linked peak between the frames `kInterpolationDelay` and
+    /// `kInterpolationDelay - 1` before the newest one.
     [[nodiscard]] double interpolatedPeak() const noexcept;
     /// Advances the gain by one frame whose level exceeds the ceiling by the
     /// factor `overshoot`; 1 stands for a level the ceiling admits.
@@ -68,11 +70,8 @@ private:
 
     double sampleRate = 48000.0;
     int latency = 0;
-    int interpolationDelay = 0;
     int interpolatedPhases = 0;
-    int interpolationTaps = 0;
-    std::array<std::array<double, kInterpolationOrder / 2>, kMaximumInterpolatedPhases>
-        interpolation{};
+    std::array<std::array<double, kInterpolationTaps>, kMaximumInterpolatedPhases> interpolation{};
     ParameterSmoother boostDb;
     ParameterSmoother ceilingDb;
     ParameterSmoother releaseMs;

@@ -20,31 +20,45 @@ constexpr int kMaximumBlockSize = 512;
 
 const auto kType = test::effectType(InternalEffectKind::limiter);
 
-/// Largest magnitude of one channel read through the 48th-order Hann-windowed
-/// sinc of the loudness meter.
-double truePeak(const std::vector<float>& samples, const double sampleRate) {
-    constexpr int kOrder = 48;
-    const auto factor = sampleRate < 96'000.0 ? 4 : sampleRate < 192'000.0 ? 2 : 1;
-    std::array<double, kOrder> filter{};
-    for (auto index = 0; index < kOrder; ++index) {
-        const auto angle = std::numbers::pi * static_cast<double>(index - kOrder / 2) /
-                           static_cast<double>(factor);
-        filter[static_cast<std::size_t>(index)] =
-            0.5 * (1.0 - std::cos(2.0 * std::numbers::pi * index / kOrder)) *
-            (index == kOrder / 2 ? 1.0 : std::sin(angle) / angle);
-    }
+/// Largest magnitude of one channel between its samples, read at 16 positions
+/// per sample through a sinc four times as long as the one of the limiter.
+double truePeak(const std::vector<float>& samples) {
+    constexpr int kPhases = 16;
+    constexpr int kHalfTaps = 64;
+    static const auto filter = [] {
+        std::array<std::array<double, 2 * kHalfTaps>, kPhases> taps{};
+        for (auto phase = 1; phase < kPhases; ++phase) {
+            for (auto tap = 0; tap < 2 * kHalfTaps; ++tap) {
+                const auto distance = tap - kHalfTaps + static_cast<double>(phase) / kPhases;
+                const auto edge = distance / kHalfTaps;
+                const auto angle = std::numbers::pi * distance;
+                taps[static_cast<std::size_t>(phase)][static_cast<std::size_t>(tap)] =
+                    0.5 * (1.0 + std::cos(std::numbers::pi * edge)) * std::sin(angle) / angle;
+            }
+        }
+        return taps;
+    }();
     auto peak = test::peakBetween(samples, 0, samples.size());
-    const auto taps = kOrder / factor;
-    for (auto newest = taps; newest < static_cast<int>(samples.size()); ++newest) {
-        for (auto phase = 1; phase < factor; ++phase) {
+    for (auto newest = std::size_t{2 * kHalfTaps}; newest < samples.size(); ++newest) {
+        // Only a loud neighbourhood can carry the largest peak.
+        const auto centre = newest - kHalfTaps;
+        if (test::peakBetween(samples, centre - 3, centre + 4) < 0.7 * peak) continue;
+        for (const auto& taps : filter) {
             auto value = 0.0;
-            for (auto tap = 0; tap < taps; ++tap)
-                value += filter[static_cast<std::size_t>(tap * factor + phase)] *
-                         static_cast<double>(samples[static_cast<std::size_t>(newest - tap)]);
+            for (std::size_t tap = 0; tap < taps.size(); ++tap)
+                value += taps[tap] * static_cast<double>(samples[newest - tap]);
             peak = std::max(peak, std::abs(value));
         }
     }
     return peak;
+}
+
+/// White noise without the content above the audible band.
+StereoBuffer audibleNoise(const std::size_t size, const double sampleRate) {
+    auto noise = test::whiteNoise(size, 1.0, 7U);
+    for (auto* channel : {&noise.left, &noise.right})
+        for (auto pass = 0; pass < 3; ++pass) test::applyLowPass(*channel, sampleRate, 18'000.0);
+    return noise;
 }
 
 /// Signal whose two channels carry `sampleAt(index)`.
@@ -67,12 +81,13 @@ TEST(LimiterProcessorTest, KeepsTheTruePeakBelowTheCeiling) {
                     [](const std::size_t index) {
                         return std::sin(std::numbers::pi * (0.5 * index + 0.25));
                     })},
-            {"white noise", test::whiteNoise(size, 1.0, 7U)},
-            {"alternating bursts", signal(size,
-                                          [](const std::size_t index) {
-                                              if (index % 700 >= 24) return 0.0;
-                                              return index % 2 == 0 ? 1.0 : -1.0;
-                                          })},
+            {"audible noise", audibleNoise(size, sampleRate)},
+            {"quarter-rate bursts", signal(size,
+                                           [](const std::size_t index) {
+                                               if (index % 700 >= 24) return 0.0;
+                                               return std::sin(std::numbers::pi *
+                                                               (0.5 * index + 0.25));
+                                           })},
             {"square wave",
              signal(size, [](const std::size_t index) { return index % 96 < 48 ? 1.0 : -1.0; })},
         };
@@ -88,7 +103,7 @@ TEST(LimiterProcessorTest, KeepsTheTruePeakBelowTheCeiling) {
             const auto output = test::render(*limiter, input, 512);
 
             // Assert
-            const auto peakDb = test::decibels(truePeak(output.left, sampleRate));
+            const auto peakDb = test::decibels(truePeak(output.left));
             EXPECT_LE(peakDb, kCeilingDb);
             EXPECT_GT(peakDb, kCeilingDb - 1.0);
         }

@@ -19,11 +19,11 @@ namespace riffra::effects {
 
 /// Room reverb of the native effect catalog.
 ///
-/// The tank runs near 22.05 kHz at every sample rate. A three by three early
-/// reflection network feeds a six by six late network whose channels exchange
-/// their feedback, and a Bezier curve reconstructs the output between tank
-/// steps. Pre-delay, wet filtering, the dry/wet blend, and the output trim are
-/// the shared `ReverbWrapper`.
+/// A three by three early reflection network feeds a six by six late network
+/// whose channels exchange their feedback. The tank runs at the full sample
+/// rate, so it neither folds the input nor adds images. Pre-delay, wet
+/// filtering, the dry/wet blend, and the output trim are the shared
+/// `ReverbWrapper`.
 class RoomReverbProcessor final : public InternalEffectProcessor {
 public:
     void prepare(double sampleRate, int maximumBlockSize) override;
@@ -35,20 +35,20 @@ public:
     [[nodiscard]] int latencySamples() const noexcept override { return 0; }
     [[nodiscard]] int tailSamples() const noexcept override { return tail; }
     [[nodiscard]] bool hasPendingActivity() const noexcept override {
-        return wrapper.hasPendingActivity(activity.pendingWithin(maximumDelaySteps));
+        return wrapper.hasPendingActivity(activity.pendingWithin(maximumDelay));
     }
 
 private:
     static constexpr std::size_t kEarlyLines = 3;
     static constexpr std::size_t kLateLines = 6;
 
-    /// Delay of a whole number of tank steps.
+    /// Delay of a whole number of samples.
     class TankDelay final {
     public:
-        void prepare(int maximumSteps);
+        void prepare(int maximumSamples);
         void clear() noexcept;
         /// Clears the delay and sets its length, at most the prepared one.
-        void restart(int steps) noexcept;
+        void restart(int samples) noexcept;
         /// Stores one value and returns the one stored `length` steps earlier.
         [[nodiscard]] double step(double input) noexcept;
 
@@ -73,7 +73,6 @@ private:
     void beginTankSegment(int samples) noexcept;
     void processTankSample(double inputLeft, double inputRight, double& wetLeft,
                            double& wetRight) noexcept;
-    void runTankStep(const TankSettings& settings) noexcept;
     template <std::size_t Lines>
     [[nodiscard]] std::array<double, Lines> runStages(
         std::array<std::array<TankDelay, Lines>, Lines>& stages,
@@ -81,7 +80,7 @@ private:
     [[nodiscard]] double runEarly(std::size_t network, std::size_t channel, double input) noexcept;
     [[nodiscard]] TankSettings tankSettings() const noexcept;
     void snapSettings() noexcept;
-    [[nodiscard]] int delaySteps(int referenceSteps) const noexcept;
+    [[nodiscard]] int delaySamples(int referenceSteps) const noexcept;
     /// Clears one early network and voices it for the target distance.
     void voiceEarly(std::size_t network) noexcept;
     void clearTank() noexcept;
@@ -94,25 +93,19 @@ private:
     SegmentRamp dampingShare;
     SegmentRamp earlyGain;
     int tail = 0;
-    int stepSamples = 2;
-    double tankRate = 22050.0;
-    int maximumDelaySteps = 0;
+    double sampleRate = 48000.0;
+    int maximumDelay = 0;
     std::array<Network<kEarlyLines>, 2> early;
     /// Share of the active early network against the one it replaces.
     Crossfade earlyFade;
-    /// Tank steps until the active early network has filled and its fade starts.
-    int earlyFillSteps = 0;
+    /// Samples until the active early network has filled and its fade starts.
+    int earlyFillSamples = 0;
     std::size_t activeEarly = 0;
     /// First early delay of the active network and of the latest projection.
     int activeStart = 0;
     int targetStart = 0;
     Network<kLateLines> late;
     std::array<std::array<double, kLateLines>, 2> feedbackLines{};
-    /// Input summed since the last tank step.
-    std::array<double, 2> pendingInput{};
-    /// Last three tank outputs of each channel, newest first.
-    std::array<std::array<double, 3>, 2> recentOutput{};
-    int samplesSinceStep = 0;
     TankActivity activity;
 };
 

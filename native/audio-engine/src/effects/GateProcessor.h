@@ -12,7 +12,7 @@ namespace riffra::effects {
 ///
 /// Detector source (self or external sidechain) → sidechain high or band pass →
 /// stereo-linked peak → open and close decision → expansion bounded by the
-/// range → exponential attack and release in decibels → output trim.
+/// range → exponential attack in amplitude and release in decibels → output trim.
 class GateProcessor final : public InternalEffectProcessor {
 public:
     void prepare(double sampleRate, int maximumBlockSize) override;

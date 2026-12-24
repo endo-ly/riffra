@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <vector>
@@ -64,6 +65,21 @@ TEST(GateProcessorTest, HoldsBeforeItCloses) {
     // Assert
     EXPECT_NEAR(held, 0.0, 0.01);
     EXPECT_NEAR(released, -40.0, 0.01);
+}
+
+TEST(GateProcessorTest, OpensWithinItsAttackFromFullAttenuation) {
+    // Arrange
+    constexpr int kAttackSamples = 480;
+    auto gate = test::makeRuntime(kType, kSampleRate, kBlockSize,
+                                  test::valuesWith(kType, {{"attack_ms", 10.0}}));
+    auto input = StereoBuffer(3 * kAttackSamples);
+    std::fill(input.left.begin(), input.left.end(), 0.5f);
+
+    // Act
+    const auto output = test::render(*gate, input, kBlockSize);
+
+    // Assert: one time constant opens 63% of the way.
+    EXPECT_NEAR(output.left[kAttackSamples] / input.left[kAttackSamples], 0.63f, 0.02f);
 }
 
 TEST(GateProcessorTest, AttenuatesNoFurtherThanItsRange) {

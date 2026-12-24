@@ -178,7 +178,7 @@ void AmbientReverbProcessor::processTankSample(const double inputLeft, const dou
         runTankStep();
     }
 
-    const auto position = static_cast<double>(stepPhase) / static_cast<double>(stepPeriod - 1);
+    const auto position = static_cast<double>(stepPhase) / static_cast<double>(stepPeriod);
     const auto cbL = (bezCL * (1.0 - position)) + (bezBL * position);
     const auto cbR = (bezCR * (1.0 - position)) + (bezBR * position);
     const auto baL = (bezBL * (1.0 - position)) + (bezAL * position);

@@ -17,11 +17,11 @@ constexpr double kLookaheadSeconds = 0.005;
 /// gain adds.
 constexpr double kCeilingMarginDb = 0.1;
 
-/// Oversampling factor of the peak detector, which covers 192 kHz at least.
+/// Positions the peak detector evaluates per sample.
 [[nodiscard]] int detectorOversampling(const double sampleRate) noexcept {
-    if (sampleRate < 96'000.0) return 4;
-    if (sampleRate < 192'000.0) return 2;
-    return 1;
+    if (sampleRate < 96'000.0) return 8;
+    if (sampleRate < 192'000.0) return 4;
+    return 2;
 }
 
 }  // namespace
@@ -54,23 +54,22 @@ void LimiterProcessor::prepare(const double value, const int) {
     sampleRate = std::max(1.0, value);
     const auto factor = detectorOversampling(sampleRate);
     interpolatedPhases = factor - 1;
-    interpolationTaps = kInterpolationOrder / factor;
-    interpolationDelay = interpolatedPhases > 0 ? interpolationTaps / 2 : 0;
-    // Hann-windowed sinc of the loudness meter that measures rendered files.
     for (auto phase = 0; phase < interpolatedPhases; ++phase) {
-        for (auto tap = 0; tap < interpolationTaps; ++tap) {
-            const auto position = tap * factor + phase + 1;
-            const auto angle = std::numbers::pi *
-                               static_cast<double>(position - kInterpolationOrder / 2) /
-                               static_cast<double>(factor);
+        auto& taps = interpolation[static_cast<std::size_t>(phase)];
+        auto sum = 0.0;
+        for (auto tap = 0; tap < kInterpolationTaps; ++tap) {
+            const auto distance =
+                tap - kInterpolationDelay + static_cast<double>(phase + 1) / factor;
             const auto window =
-                0.5 * (1.0 - std::cos(2.0 * std::numbers::pi * position / kInterpolationOrder));
-            interpolation[static_cast<std::size_t>(phase)][static_cast<std::size_t>(tap)] =
-                window * std::sin(angle) / angle;
+                0.5 * (1.0 + std::cos(std::numbers::pi * distance / kInterpolationDelay));
+            const auto angle = std::numbers::pi * distance;
+            taps[static_cast<std::size_t>(tap)] = window * std::sin(angle) / angle;
+            sum += taps[static_cast<std::size_t>(tap)];
         }
+        for (auto& coefficient : taps) coefficient /= sum;
     }
     const auto lookahead = static_cast<int>(std::lround(kLookaheadSeconds * sampleRate));
-    latency = lookahead + interpolationDelay;
+    latency = lookahead + kInterpolationDelay;
     for (auto& channel : line) channel.assign(static_cast<std::size_t>(latency) + 1, 0.0);
     overshootHold.prepare(lookahead + 1);
     gainAverage.prepare(lookahead + 1);
@@ -121,7 +120,7 @@ double LimiterProcessor::interpolatedPeak() const noexcept {
         for (auto phase = 0; phase < interpolatedPhases; ++phase) {
             const auto& taps = interpolation[static_cast<std::size_t>(phase)];
             auto value = 0.0;
-            for (auto tap = 0; tap < interpolationTaps; ++tap)
+            for (auto tap = 0; tap < kInterpolationTaps; ++tap)
                 value += taps[static_cast<std::size_t>(tap)] * channel[frameIndex(tap)];
             peak = std::max(peak, std::abs(value));
         }
@@ -162,8 +161,8 @@ void LimiterProcessor::process(const InternalEffectBlock& block) noexcept {
                 --pendingSamples;
 
             const auto nextInterpolatedPeak = interpolatedPeak();
-            const auto peak = std::max(
-                {linkedPeakAt(interpolationDelay), previousInterpolatedPeak, nextInterpolatedPeak});
+            const auto peak = std::max({linkedPeakAt(kInterpolationDelay), previousInterpolatedPeak,
+                                        nextInterpolatedPeak});
             previousInterpolatedPeak = nextInterpolatedPeak;
             const auto gain = followGain(std::max(1.0, peak / ceilingGain.next()));
             reductionMeter.record(gainToDecibels(gain));

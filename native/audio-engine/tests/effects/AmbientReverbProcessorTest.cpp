@@ -147,6 +147,24 @@ TEST(AmbientReverbProcessorTest, KeepsTheReverberationTimeWhenLofiChanges) {
     EXPECT_NEAR(reduced / full, 1.0, 0.1) << full << " s, " << reduced << " s";
 }
 
+TEST(AmbientReverbProcessorTest, KeepsTheReconstructionImageBelowTheTone) {
+    // Arrange: the tank runs at half the sample rate, which images 5 kHz at 19 kHz.
+    auto effect = test::makeRuntime(
+        kType, kSampleRate, kMaximumBlockSize,
+        test::valuesWith(kType, {{"detune", 0.0}, {"mix", 100.0}, {"lp_hz", 20'000.0}}));
+
+    // Act
+    const auto output =
+        test::render(*effect, test::sine(kImpulseLength, kSampleRate, 5'000.0, 0.5), 256);
+
+    // Assert
+    const auto level = [&output](const double hz) {
+        return test::decibels(
+            test::magnitudeAt(output.left, kSampleRate, hz, kImpulseLength / 2, kImpulseLength));
+    };
+    EXPECT_LT(level(19'000.0), level(5'000.0) - 40.0);
+}
+
 TEST(AmbientReverbProcessorTest, RepeatsExactlyAfterResetWhileDetuned) {
     auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
                                     test::valuesWith(kType, {{"detune", 80.0}, {"lofi", 30.0}}));

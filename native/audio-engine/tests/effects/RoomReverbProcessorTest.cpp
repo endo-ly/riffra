@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -77,6 +78,16 @@ TEST(RoomReverbProcessorTest, DarkensTheTailWithDamping) {
     };
 
     EXPECT_LT(brightness(100.0), brightness(0.0) - 12.0);
+}
+
+TEST(RoomReverbProcessorTest, AddsNoFrequencyToAHighTone) {
+    const auto output = renderWet(test::sine(96'000, kSampleRate, 10'000.0, 0.5), kSampleRate, {});
+
+    // A tank below the sample rate would fold the tone around its own Nyquist.
+    const auto tone = test::magnitudeAt(output.left, kSampleRate, 10'000.0, 48'000, 96'000);
+    const auto fullPower = test::rootMeanSquare(output.left, 48'000, 96'000);
+    EXPECT_GT(tone, 0.01);
+    EXPECT_NEAR(fullPower * std::numbers::sqrt2, tone, 1.0e-4);
 }
 
 TEST(RoomReverbProcessorTest, StaysBoundedAtFullDecay) {

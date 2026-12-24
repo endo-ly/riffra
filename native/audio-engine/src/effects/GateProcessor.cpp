@@ -96,8 +96,12 @@ void GateProcessor::followDetector(const double left, const double right) noexce
 
     const auto expansionDb = std::min(0.0, (levelDb - settings.openDb) * settings.slope);
     const auto targetDb = open ? 0.0 : std::max(settings.floorDb, expansionDb);
-    const auto coefficient = targetDb > gainDb ? settings.attack : settings.release;
-    gainDb = flushDenormal(targetDb + (gainDb - targetDb) * coefficient);
+    if (targetDb > gainDb) {
+        const auto target = decibelsToGain(targetDb);
+        gainDb = gainToDecibels(target + (decibelsToGain(gainDb) - target) * settings.attack);
+    } else {
+        gainDb = flushDenormal(targetDb + (gainDb - targetDb) * settings.release);
+    }
 }
 
 void GateProcessor::process(const InternalEffectBlock& block) noexcept {

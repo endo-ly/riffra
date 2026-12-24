@@ -184,8 +184,9 @@ TEST(InternalEffectSmokeTest, AccumulatesNoDcOffset) {
         effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
         const auto symmetric =
             test::render(*effect, test::sine(4800, kSampleRate, 1000.0, 0.5), 256);
-        // The residual is the 2f ripple of the gain envelope, far below -60 dBFS.
-        EXPECT_LT(std::abs(test::meanValue(symmetric.left)), 1.0e-3);
+        // Over whole periods after the latency, the residual is the 2f ripple of
+        // the gain envelope, far below -60 dBFS.
+        EXPECT_LT(std::abs(test::meanValue(test::take(symmetric, 2400, 2400).left)), 1.0e-3);
     }
 }
 

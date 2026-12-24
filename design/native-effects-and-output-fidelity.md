@@ -152,7 +152,7 @@
 1. 検出レベル：`peak` が現在値以上なら即座に追従し、下回れば時定数 10 ms で下がる。dB に直し、下限を −200 dB とする
 2. 開閉：閉のとき、レベルが `threshold_db` 以上なら開く。開のとき、レベルが `threshold_db − hysteresis_db` を下回ったサンプルを数え、`round(hold_ms·fs/1000)` を超えたら閉じる。下回らないサンプルが来たら数え直す
 3. 目標ゲイン：開なら 0 dB、閉なら `max(−range_db, min(0, (level − threshold_db)·(ratio − 1)))`
-4. 平滑化：dB 領域の 1 次遅れ。目標が現在値より大きいときは `attack_ms`、小さいときは `release_ms` を時定数とする
+4. 平滑化：目標が現在値より大きいときは、振幅領域の 1 次遅れを `attack_ms` の時定数で掛ける。小さいときは、dB 領域の 1 次遅れを `release_ms` の時定数で掛ける。開くときを振幅領域にするのは、深く閉じた状態からでも `attack_ms` の間に音の頭が立ち上がるようにするためである
 
 左右には同じゲインを掛ける。`reset()` は閉の状態とし、ゲインを `−range_db` に置く。ゲインリダクションは平滑化後の値を報告する。`latencySamples()` と `tailSamples()` は 0。`advanceSilence(n)` は、無音 `n` サンプルを `process` へ渡したときと同じスカラー状態になるよう、検出・開閉・平滑化を 1 サンプルずつ進める。
 
@@ -160,13 +160,13 @@
 
 音声経路はオーバーサンプルせず、遅延とゲインの乗算だけを行う。オーバーサンプルはピークの検出だけに使う。天井に触れない間は、遅れただけの入力がそのまま出る。
 
-| `fs`                     | 検出倍率 `F` | 位相あたりのタップ `A` | 補間の遅れ `D` |
-| ------------------------ | ------------ | ---------------------- | -------------- |
-| 96 kHz 未満              | 4            | 12                     | 6              |
-| 96 kHz 以上 192 kHz 未満 | 2            | 24                     | 12             |
-| 192 kHz 以上             | 1            | 補間しない             | 0              |
+| `fs`                     | 検出倍率 `F` |
+| ------------------------ | ------------ |
+| 96 kHz 未満              | 8            |
+| 96 kHz 以上 192 kHz 未満 | 4            |
+| 192 kHz 以上             | 2            |
 
-補間係数は、書き出しの測定に使う `ebur128` と同じ 48 次の Hann 窓付き sinc とする。`j = k·F + f`、`m = j − 24` として `c[j] = 0.5(1 − cos(2πj/48))·sinc(m/F)`、`sinc(x) = sin(πx)/(πx)`、`sinc(0) = 1`。位相 `f` の出力は、入力位置 `n − D + f/F` の値になる。
+補間は、どのサンプルレートでも位相あたり 32 タップの Hann 窓付き sinc で行い、遅れ `D` は 16 サンプルとする。位相 `f = 1..F−1`、タップ `k = 0..31` の係数は、`d = k − 16 + f/F` として `0.5(1 + cos(πd/16))·sin(πd)/(πd)` で、位相ごとに係数の和が 1 になるよう割る。位相 `f` の出力は、入力位置 `n − D + f/F` の値になる。検出倍率とタップ数は、20 kHz までの信号のピークを天井の余裕の範囲で捉えられる値である。
 
 1. `boost_db` を掛けた入力を `x` とする
 2. 各サンプル区間 `[p, p+1]` の補間値と両端の実サンプルの最大絶対値から、必要ゲイン `min(1, c / peak)` を求める。`c = 10^((ceiling_db − 0.1)/20)`。位相 1 以降の補間値は `p` と `p+1` の両方に効かせる
@@ -175,9 +175,9 @@
 5. 最小値が現在の包絡以下なら即座に下げ、上回れば `release_ms` の時定数で戻す。目標との差が `1e−9` 以下なら目標値に揃える
 6. 包絡の直近 `L + 1` サンプルの平均をゲインとし、`L + D` サンプル遅らせた `x` に掛ける
 
-0.1 dB の余裕は、ゲインが動くことで生じる補間値の超過（検証波形で最大 0.035 dB）を収めるためのもので、`ceiling_db` の説明には出さない。出力の後ろにクリップ処理は置かない。
+0.1 dB の余裕は、補間の誤差と、ゲインが動くことで生じる補間値の超過を収めるためのもので、`ceiling_db` の説明には出さない。出力の後ろにクリップ処理は置かない。
 
-`latencySamples()` は `L + D`（48 kHz で 246、96 kHz で 492、192 kHz で 960）で固定し、`tailSamples()` も同じ値とする。`hasPendingActivity()` は、絶対値 `1e−6` を超える入力から `L + D` サンプル以内なら真とする。ゲインリダクションは手順 6 のゲインを dB で報告する。
+`latencySamples()` は `L + D`（48 kHz で 256、96 kHz で 496、192 kHz で 976）で固定し、`tailSamples()` も同じ値とする。`hasPendingActivity()` は、絶対値 `1e−6` を超える入力から `L + D` サンプル以内なら真とする。ゲインリダクションは手順 6 のゲインを dB で報告する。
 
 ### 3.4 `tremolo`（`TremoloProcessor.{h,cpp}`）
 
@@ -189,7 +189,7 @@
 
 Airwindows `kWoodRoom`（MIT）の初期反射と 6×6 の残響網を原典とする。プリディレイ・フィルター・ミックス・出力は `ReverbWrapper` を使う。原典の帯域フィルター段、ディザ、非正規化数対策の乱数は移さない。
 
-**残響網の速度**：`N = max(2, round(fs/22050))` サンプルごとに 1 段進める。遅延長は `max(1, round(原典長·(fs/N)/22050))` とし、サンプルレートによらず同じ秒数にする。入力は `N` サンプル分を足して `2/N` を掛ける。
+**残響網の速度**：常に元のサンプルレートで動かす。間引くと高い音が折り返し、復元で本来ない高音が加わるためである。遅延長は `max(1, round(原典長·fs/22050))` とし、サンプルレートによらず同じ秒数にする。
 
 **初期反射**：3×3 の遅延 3 段。長さは次の表 `EARLY` の `start + off[i]` 番目を使う。`start = int(distance·27)`（`distance` は 0 〜 1）、`off = {3,7,8,2,4,6,0,1,5}`。
 
@@ -213,23 +213,23 @@ T0 = 154,832,109,685,33,12, 27,30,339,499,296,169, 169,831,15,411,238,68,
 - 要素番号は、左が `6s + j`、右が `6j + (5 − s)`
 - 段の間は `h[i]·3 − Σh`
 - 先頭段の線 `j` へ、反対チャンネルの帰還 `feedback[(j + 1) mod 6]·g` を加える。`g = (1 − (1 − decay)^1.618033988749895)·0.00130208333333`
-- 帰還は 1 次の低域通過を通す。遮断周波数は `20000·(1000/20000)^damping` Hz、上限は残響網の速度の 0.49 倍。`damping` が 0 のときは通さない
+- 帰還は 1 次の低域通過を通す。遮断周波数は `20000·(1000/20000)^damping` Hz。`damping` が 0 のときは通さない
 - 帰還と網の出力には、最終段にも段の間と同じ混合をした値を使う。網の出力は `先頭の線/512·0.5 + er·early_level²`
 
-**出力の復元**：網の直近 3 出力を新しい順に `A, B, C`、`X = k/N`（`k` は段を進めてからのサンプル数）として、`cb = C(1−X) + B·X`、`ba = B(1−X) + A·X`、`wet = −0.1577·(B + cb(1−X) + ba·X)`。係数は、既定値での 200 Hz 〜 5 kHz の Wet の電力を入力と同じにする値である。
+**出力の大きさ**：網の出力に `−0.6045` を掛ける。既定値での 200 Hz 〜 5 kHz の Wet の電力を入力と同じにする値である。
 
-`latencySamples()` は 0、`tailSamples()` は 2 秒。`hasPendingActivity()` は、最後に `1e−6` を超える書き込みがあった段から最長の遅延長以内なら真とする。無音時の扱いは `PlateReverbProcessor` と同じにする。
+`latencySamples()` は 0、`tailSamples()` は 2 秒。`hasPendingActivity()` は、最後に `1e−6` を超える書き込みがあったサンプルから最長の遅延長以内なら真とする。無音時の扱いは `PlateReverbProcessor` と同じにする。
 
 残響時間の目安（`damping` 40%、44.1 〜 192 kHz で共通）：
 
 | `decay` | 0 %    | 30 %   | 50 %   | 70 %  | 100 % |
 | ------- | ------ | ------ | ------ | ----- | ----- |
-| RT60    | 0.21 s | 0.59 s | 1.06 s | 2.2 s | 8.5 s |
+| RT60    | 0.17 s | 0.54 s | 1.02 s | 2.2 s | 8.5 s |
 
 ### 3.6 `reverb:ambient` の変更
 
 - **減衰**：ループゲイン `g = (0.5 + 0.475·decay)·(1 − f) + f`。`f` は `freeze` を 15 ms の `Crossfade` にした値。`regen = 0.125·g`、`attenuate = (1 − g)·1.333`。`decay` が 100% でも入力は入り、`freeze` の間だけ入力を止めて残響を保持する。最初から `freeze` を入れると、保持する残響がないので Wet は無音になる
-- **Lo-Fi**：目標速度を `22050·2^(−5·lofi)`、`N = max(2, round(fs/目標速度))` とする。`bezCycle` の加算は整数カウンタ `k = 0..N−1` に替え、`N` サンプルごとに段を進める。入力の係数は `2/N`、復元の位置は `k/(N−1)`
+- **Lo-Fi**：目標速度を `22050·2^(−5·lofi)`、`N = max(2, round(fs/目標速度))` とする。`bezCycle` の加算は整数カウンタ `k = 0..N−1` に替え、`N` サンプルごとに段を進める。入力の係数は `2/N`、復元の位置は `k/N`
 - **大きさ**：遅延長は `max(1, int(原典長·(1.77·size + 0.1)·(fs/N)/22050))`。`lofi` を動かしても残響の長さは変わらない
 - `kCombCapacities` は表をやめ、`int(原典長·1.87·1.25) + 2` で求める
 
@@ -362,18 +362,18 @@ Offline Render produced a non-finite sample at <秒、小数 3 桁> s: <出力�
 
 ### 6.3 Desktop
 
-| ファイル                       | 変更                                                                                                                                                                                                                                            |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `model/native-effects.ts`      | `NATIVE_EFFECTS` へ `Gate`・`Limiter`（`Compressor` の次）と `Tremolo`（`Flanger` の次）、`reverb` のモードへ `room`（`plate` と `ambient` の間）を加える                                                                                       |
-| `model/audio-status.ts`        | `OUTPUT_OVERLOAD_MUTE = 1 << 4` と `isOutputOverloadActive(audio)` を加える                                                                                                                                                                     |
-| `app/layout/GlobalControlBar`  | `isOutputOverloadActive` のとき、`Reset overload` ボタン（`aria-label` は `Reset output overload protection`）を出す。フィードバックの解除ボタンとは独立に表示する                                                                              |
-| `session/runtime.ts`           | 出力過大による停止が始まったとき、見出し `Output overload` と停止文言で通知する                                                                                                                                                                 |
-| `session/commands/actions.ts`  | `resetOutputOverload` を加える。失敗時の見出しは `Overload reset failed`                                                                                                                                                                        |
-| `MixerMasterChannelStrip.tsx`  | `PRE`・`GR` の 2 行を `PEAK` の 1 行（`outputPeak`）にする。警告は `CLIP`（`clippedSamples` の増加）、`FEEDBACK`、`OVERLOAD` の 3 種とする                                                                                                      |
-| `AudioMonitor.tsx`             | 変更しない。出力バーの上限は `Meter` が止める                                                                                                                                                                                                   |
-| `session/audio-meters.ts` ほか | 削除・改名した項目に追従する。`audio-meters.ts` の比較関数も同じ項目にする                                                                                                                                                                      |
-| `MixdownDialog.tsx`            | 見出しを `Loudness Target`、説明を `The finished file is measured against this target. The audio is not changed; use a Limiter on the Master to set the level.` にする。Stem の説明から `loudness mastering` を外し、ゲイン補正の表示を削除する |
-| `change-label.ts`              | `mastering` の表示名を `Loudness target` にする                                                                                                                                                                                                 |
+| ファイル                       | 変更                                                                                                                                                                                                                                                              |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model/native-effects.ts`      | `NATIVE_EFFECTS` へ `Gate`・`Limiter`（`Compressor` の次）と `Tremolo`（`Flanger` の次）、`reverb` のモードへ `room`（`plate` と `ambient` の間）を加える                                                                                                         |
+| `model/audio-status.ts`        | `OUTPUT_OVERLOAD_MUTE = 1 << 4` と `isOutputOverloadActive(audio)` を加える                                                                                                                                                                                       |
+| `app/layout/GlobalControlBar`  | `isOutputOverloadActive` のとき、`Reset overload` ボタン（`aria-label` は `Reset output overload protection`）を出す。フィードバックの解除ボタンとは独立に表示する。幅が足りないときは、入出力メーター、Master の音量の順に隠し、解除ボタンと他の操作部を重ねない |
+| `session/runtime.ts`           | 出力過大による停止が始まったとき、見出し `Output overload` と停止文言で通知する                                                                                                                                                                                   |
+| `session/commands/actions.ts`  | `resetOutputOverload` を加える。失敗時の見出しは `Overload reset failed`                                                                                                                                                                                          |
+| `MixerMasterChannelStrip.tsx`  | `PRE`・`GR` の 2 行を `PEAK` の 1 行（`outputPeak`）にする。警告は `CLIP`（`clippedSamples` の増加）、`FEEDBACK`、`OVERLOAD` の 3 種とする                                                                                                                        |
+| `AudioMonitor.tsx`             | 出力バーの上限は `Meter` が止める。自身の幅に応じて表示する項目を決める                                                                                                                                                                                           |
+| `session/audio-meters.ts` ほか | 削除・改名した項目に追従する。`audio-meters.ts` の比較関数も同じ項目にする                                                                                                                                                                                        |
+| `MixdownDialog.tsx`            | 見出しを `Loudness Target`、説明を `The finished file is measured against this target. The audio is not changed; use a Limiter on the Master to set the level.` にする。Stem の説明から `loudness mastering` を外し、ゲイン補正の表示を削除する                   |
+| `change-label.ts`              | `mastering` の表示名を `Loudness target` にする                                                                                                                                                                                                                   |
 
 ゲインリダクションは `audio.status` の `internalEffectMeters` に載る。新しい表示部品は作らない。
 
@@ -383,22 +383,22 @@ Offline Render produced a non-finite sample at <秒、小数 3 桁> s: <出力�
 
 既存テストは、改名と削除に合わせて直す。削除した機能が無いことを確かめるテストは書かない。
 
-| 対象                           | 確かめること                                                                                                                                                                                                |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `internal.rs` の既存テスト     | 並び、範囲、種別の解析、Sidechain 対応を新しいカタログに合わせる                                                                                                                                            |
-| `InternalEffectSmokeTest`      | 新しい 4 エントリを通す。`audibleChange` は `gate: threshold_db 0`、`limiter: boost_db 12`、`tremolo: depth 100`、`reverb:room: decay 90`、`reverb:ambient: size 20`。`reverb` は 3 モードを列挙する        |
-| `GateProcessorTest`            | しきい値の間で開閉を繰り返さない。`hold_ms` の間は開いたまま。閉時の減衰が `range_db` を超えない。外部 Sidechain で開く。`advanceSilence` と無音処理の後の出力が一致する                                    |
-| `LimiterProcessorTest`         | 44.1・48・96・192 kHz で、`fs/4` の 45 度ずれ正弦波、白色雑音、交互に反転する短いバースト、矩形波を +12 dB で入れ、`3.3` の補間で測ったピークが `ceiling_db` 以下。天井未満の入力は遅延だけ。左右の比を保つ |
-| `TremoloProcessorTest`         | 周期の先頭で最大。位相差 180 度で左右のゲインの和が一定。テンポ同期で拍に合う                                                                                                                               |
-| `RoomReverbProcessorTest`      | 48 kHz と 96 kHz の RT60 の差が 5% 以内、200 Hz 〜 5 kHz の Wet の電力差が 0.5 dB 以内。`decay` と `damping` が名前どおりに働く。`decay` 100% で発散しない                                                  |
-| `AmbientReverbProcessorTest`   | `freeze` 中は 5 秒後も Wet の RMS が ±1 dB。`decay` 100% でも新しい入力が残響に入る。`lofi` を 0 から 50% にしても RT60 の差が 10% 以内                                                                     |
-| `ClipperProcessorTest`         | `gain_matched` が全段数で小信号のゲインを 1 に保つ。`overshoot` に直流が無く、段数で変わらない                                                                                                              |
-| `CompressorProcessorTest`      | `band_pass` で、指定帯域の音だけが圧縮を起こす                                                                                                                                                              |
-| `AudioRenderPipelineTest`      | 0 dBFS を超え +18 dBFS 以下の値がそのまま出る。+18 dBFS 超と非有限値で、そのブロックから無音になりビットが立つ。止めたブロックのピークと個数を読める                                                        |
-| `AudioCommandDispatcherTest`   | `resetOutputOverload` が他のミュート理由を残し、初期化後に解除する。パニックを適用できなければミュートを保つ                                                                                                |
-| `OfflineRenderer` の既存テスト | 0 dBFS を超える値を保存する。非有限値で失敗し、ファイルが残らない                                                                                                                                           |
-| `render/measurement.rs`        | 目標があっても WAV のバイト列が変わらない。目標との差と警告を返す。無音では警告付きで成功する                                                                                                               |
-| Desktop                        | 解除ボタンの表示と命令。`Loudness Target` の表示。マスターの `OVERLOAD` 表示                                                                                                                                |
+| 対象                           | 確かめること                                                                                                                                                                                                                                        |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `internal.rs` の既存テスト     | 並び、範囲、種別の解析、Sidechain 対応を新しいカタログに合わせる                                                                                                                                                                                    |
+| `InternalEffectSmokeTest`      | 新しい 4 エントリを通す。`audibleChange` は `gate: threshold_db 0`、`limiter: boost_db 12`、`tremolo: depth 100`、`reverb:room: decay 90`、`reverb:ambient: size 20`。`reverb` は 3 モードを列挙する                                                |
+| `GateProcessorTest`            | しきい値の間で開閉を繰り返さない。`hold_ms` の間は開いたまま。閉時の減衰が `range_db` を超えない。外部 Sidechain で開く。全閉から `attack_ms` で 63% まで開く。`advanceSilence` と無音処理の後の出力が一致する                                      |
+| `LimiterProcessorTest`         | 44.1・48・96・192 kHz で、`fs/4` の 45 度ずれ正弦波、可聴帯域の雑音、同じ正弦波の短いバースト、矩形波を +12 dB で入れ、リミッターの検出とは別の 16 倍・128 タップの補間で測ったピークが `ceiling_db` 以下。天井未満の入力は遅延だけ。左右の比を保つ |
+| `TremoloProcessorTest`         | 周期の先頭で最大。位相差 180 度で左右のゲインの和が一定。テンポ同期で拍に合う                                                                                                                                                                       |
+| `RoomReverbProcessorTest`      | 48 kHz と 96 kHz の RT60 の差が 5% 以内、200 Hz 〜 5 kHz の Wet の電力差が 0.5 dB 以内。`decay` と `damping` が名前どおりに働く。`decay` 100% で発散しない。10 kHz の音に別の周波数が混ざらない                                                     |
+| `AmbientReverbProcessorTest`   | `freeze` 中は 5 秒後も Wet の RMS が ±1 dB。`decay` 100% でも新しい入力が残響に入る。`lofi` を 0 から 50% にしても RT60 の差が 10% 以内。5 kHz の音の復元のイメージが 40 dB 以上低い                                                                |
+| `ClipperProcessorTest`         | `gain_matched` が全段数で小信号のゲインを 1 に保つ。`overshoot` に直流が無く、段数で変わらない                                                                                                                                                      |
+| `CompressorProcessorTest`      | `band_pass` で、指定帯域の音だけが圧縮を起こす                                                                                                                                                                                                      |
+| `AudioRenderPipelineTest`      | 0 dBFS を超え +18 dBFS 以下の値がそのまま出る。+18 dBFS 超と非有限値で、そのブロックから無音になりビットが立つ。止めたブロックのピークと個数を読める                                                                                                |
+| `AudioCommandDispatcherTest`   | `resetOutputOverload` が他のミュート理由を残し、初期化後に解除する。パニックを適用できなければミュートを保つ                                                                                                                                        |
+| `OfflineRenderer` の既存テスト | 0 dBFS を超える値を保存する。非有限値で失敗し、ファイルが残らない                                                                                                                                                                                   |
+| `render/measurement.rs`        | 目標があっても WAV のバイト列が変わらない。目標との差と警告を返す。無音では警告付きで成功する                                                                                                                                                       |
+| Desktop                        | 解除ボタンの表示と命令。`Loudness Target` の表示。マスターの `OVERLOAD` 表示                                                                                                                                                                        |
 
 マスタリングの反復・一時ファイル・キャンセルを確かめるテストは、対象とともに削除する。
 
