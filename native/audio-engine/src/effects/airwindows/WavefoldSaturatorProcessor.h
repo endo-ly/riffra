@@ -5,11 +5,13 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <span>
 
 #include "../InternalDspPrimitives.h"
 #include "../InternalEffectProcessor.h"
+#include "../Oversampler.h"
 
 namespace riffra::effects {
 
@@ -22,11 +24,13 @@ public:
     void process(const InternalEffectBlock& block) noexcept override;
     void advanceSilence(int numSamples) noexcept override;
     void reset() noexcept override;
-    [[nodiscard]] int latencySamples() const noexcept override { return 0; }
-    [[nodiscard]] int tailSamples() const noexcept override { return 0; }
+    [[nodiscard]] int latencySamples() const noexcept override { return Oversampler::kDelay; }
+    [[nodiscard]] int tailSamples() const noexcept override { return Oversampler::kDelay; }
+    [[nodiscard]] bool hasPendingActivity() const noexcept override { return signalTail.pending(); }
 
 private:
     void beginSegment(int samples) noexcept;
+    void clearSignal() noexcept;
 
     ParameterSmoother driveDb;
     ParameterSmoother threshold;
@@ -36,6 +40,9 @@ private:
     SegmentRamp thresholdRamp;
     SegmentRamp mixAmount;
     OutputTrim output;
+    Oversampler oversampler;
+    std::array<Oversampler::Channel, 2> channels;
+    SignalTail signalTail;
     int stages = 0;
     int previousStages = 0;
 };

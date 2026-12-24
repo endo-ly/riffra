@@ -28,26 +28,6 @@ constexpr std::array<double, 6> kStageCounts{1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
 
 double stagesValue(const double count) { return test::choiceForValue(kType, "stages", count); }
 
-/// Renders `input` while the parameters jump from `initial` to `changed` at
-/// `change`.
-StereoBuffer renderSwitch(const std::vector<double>& initial, const std::vector<double>& changed,
-                          const std::size_t change, const StereoBuffer& input) {
-    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, initial);
-    StereoBuffer output(input.size());
-    constexpr std::size_t kChunk = 256;
-    for (std::size_t offset = 0; offset < input.size(); offset += kChunk) {
-        if (offset == change) effect->applyPreviewValues(changed);
-        const auto count = std::min(kChunk, input.size() - offset);
-        const std::array<const float*, 2> inputs{input.left.data() + offset,
-                                                 input.right.data() + offset};
-        const std::array<float*, 2> outputs{output.left.data() + offset,
-                                            output.right.data() + offset};
-        effect->process(inputs.data(), 2, nullptr, 0, outputs.data(), 2, static_cast<int>(count),
-                        nullptr, {}, static_cast<std::int64_t>(offset), true, nullptr);
-    }
-    return output;
-}
-
 TEST(ClipperProcessorTest, LimitsThePeakAtTheCeiling) {
     for (const auto sampleRate : {44'100.0, 48'000.0, 96'000.0, 192'000.0}) {
         for (const auto& input :
@@ -79,31 +59,24 @@ TEST(ClipperProcessorTest, OnlyDelaysInputThatNeverClips) {
 
         const auto output = test::render(*effect, input, 256);
 
-        const auto latency = static_cast<std::size_t>(effect->latencySamples());
-        for (std::size_t index = latency; index < input.size(); ++index)
-            ASSERT_EQ(output.left[index], input.left[index - latency]) << index;
+        test::expectDelayedInput(output, input, effect->latencySamples());
     }
 }
 
 TEST(ClipperProcessorTest, FoldsNoHarmonicIntoTheAudibleBand) {
-    // Arrange: the fifth harmonic of 9 kHz folds onto 3 kHz at 48 kHz.
-    const auto input = test::sine(48'000, kSampleRate, 9000.0, 1.0);
-
     for (const auto mode : {kNormal, kGainMatched, kOvershoot}) {
         SCOPED_TRACE(mode);
+        // Arrange
         auto effect = test::makeRuntime(
             kType, kSampleRate, kMaximumBlockSize,
             test::valuesWith(
                 kType, {{"boost_db", 12.0}, {"output_mode", mode}, {"stages", stagesValue(6.0)}}));
 
         // Act
-        const auto output = test::render(*effect, input, 256);
+        const auto level = test::foldedHarmonicDecibels(*effect);
 
         // Assert
-        const auto level = [&output](const double hz) {
-            return test::decibels(test::magnitudeAt(output.left, kSampleRate, hz, 24'000, 48'000));
-        };
-        EXPECT_LT(level(3000.0), level(9000.0) - 60.0);
+        EXPECT_LT(level, -60.0);
     }
 }
 
@@ -171,9 +144,7 @@ TEST(ClipperProcessorTest, PassesTheDelayedDryAtZeroMix) {
     const auto output = test::render(*effect, input, 256);
 
     // Assert
-    const auto latency = static_cast<std::size_t>(effect->latencySamples());
-    for (std::size_t index = latency; index < input.size(); ++index)
-        ASSERT_EQ(output.left[index], input.left[index - latency]) << index;
+    test::expectDelayedInput(output, input, effect->latencySamples());
 }
 
 TEST(ClipperProcessorTest, SwitchesModeAndStagesWithoutAClick) {
@@ -188,9 +159,10 @@ TEST(ClipperProcessorTest, SwitchesModeAndStagesWithoutAClick) {
         SCOPED_TRACE(id);
         auto changed = initial;
         changed[test::parameterIndex(kType, id)] = value;
+        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, initial);
 
         // Act
-        const auto output = renderSwitch(initial, changed, kChangeSample, input);
+        const auto output = test::renderSwitch(*effect, changed, kChangeSample, input);
 
         // Assert
         const auto residual = test::residualPeakAbove(output.left, kSampleRate, 4000.0,

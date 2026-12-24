@@ -33,15 +33,26 @@ constexpr double kTailSeconds = 0.1;
 constexpr double kMaximumFlutterDepth = 498.0;
 /// Length of the circular flutter buffer.
 constexpr int kFlutterBufferLength = 1000;
-/// Threshold slots of the interlocked bias array, from the widest slew down.
-constexpr std::array<std::size_t, 9> kBiasThresholdIndices{26, 23, 20, 17, 14, 11, 8, 5, 2};
 
 }  // namespace
+
+void TapeSaturatorProcessor::Channel::clear() noexcept {
+    stage.clear();
+    positions = {};
+    std::fill(flutterLine.begin(), flutterLine.end(), 0.0);
+    flutterDelay = 0.0;
+    previousFlutterDelay = 0.0;
+}
 
 void TapeSaturatorProcessor::prepare(const double value, const int) {
     sampleRate = std::max(1.0, value);
     overallScale = sampleRate / 44100.0;
-    tail = static_cast<int>(std::ceil(kTailSeconds * sampleRate));
+    tail = static_cast<int>(std::ceil(kTailSeconds * sampleRate)) + Oversampler::kDelay;
+    oversampler.prepare(sampleRate);
+    for (auto& channel : channels) {
+        channel.stage.prepare(oversampler);
+        channel.flutterLine.resize(kFlutterBufferLength * oversampler.factor());
+    }
     driveDb.prepare(sampleRate, ParameterSmoother::Domain::linear);
     tilt.prepare(sampleRate, ParameterSmoother::Domain::linear);
     shape.prepare(sampleRate, ParameterSmoother::Domain::linear);
@@ -99,12 +110,13 @@ void TapeSaturatorProcessor::updateCoefficients() noexcept {
     if (coefficients.bias > 0.0) coefficients.underBias = 0.0;
     if (coefficients.bias < 0.0) overBias = 1.0 / overallScale;
     auto scaled = overBias;
-    for (const auto index : kBiasThresholdIndices) {
-        gslew[index] = scaled;
+    for (auto stage = kBiasStages; stage-- > 0;) {
+        coefficients.biasSlew[stage] = scaled;
         scaled *= kGoldenRatio;
     }
     const auto headNorm = headBump.value() * 0.01;
     coefficients.headBumpDrive = (headNorm * 0.1) / overallScale;
+    coefficients.headBumpDecay = 0.0618 / std::sqrt(overallScale);
     coefficients.headBumpMix = headNorm * 0.5;
     coefficients.subFreq = (std::sin(headNorm * std::numbers::pi) * 0.008) / overallScale;
     const auto bumpFrequency = headBumpHz.value() / sampleRate;
@@ -128,50 +140,48 @@ void TapeSaturatorProcessor::beginSegment(const int samples) noexcept {
     updateCoefficients();
 }
 
-double TapeSaturatorProcessor::encodeDubly(Channel& channel, double sample) noexcept {
-    channel.iirEnc = channel.iirEnc * (1.0 - coefficients.encFreq) + sample * coefficients.encFreq;
-    auto highPart = (sample - channel.iirEnc) * 2.848;
-    highPart += channel.avgEnc;
-    channel.avgEnc = (sample - channel.iirEnc) * 1.152;
+double TapeSaturatorProcessor::encodeDubly(TapeState& state, double sample) const noexcept {
+    state.iirEnc = state.iirEnc * (1.0 - coefficients.encFreq) + sample * coefficients.encFreq;
+    auto highPart = (sample - state.iirEnc) * 2.848;
+    highPart += state.avgEnc;
+    state.avgEnc = (sample - state.iirEnc) * 1.152;
     highPart = std::clamp(highPart, -1.0, 1.0);
     auto dubly = std::abs(highPart);
     if (dubly > 0.0) {
         const auto adjust = std::log(1.0 + 255.0 * dubly) / 2.40823996531;
         if (adjust > 0.0) dubly /= adjust;
-        channel.compEnc =
-            channel.compEnc * (1.0 - coefficients.encFreq) + dubly * coefficients.encFreq;
-        sample += highPart * channel.compEnc * coefficients.dublyAmount;
+        state.compEnc = state.compEnc * (1.0 - coefficients.encFreq) + dubly * coefficients.encFreq;
+        sample += highPart * state.compEnc * coefficients.dublyAmount;
     }
     return sample;
 }
 
-double TapeSaturatorProcessor::decodeDubly(Channel& channel, double sample) noexcept {
-    channel.iirDec = channel.iirDec * (1.0 - coefficients.decFreq) + sample * coefficients.decFreq;
-    auto highPart = (sample - channel.iirDec) * 2.628;
-    highPart += channel.avgDec;
-    channel.avgDec = (sample - channel.iirDec) * 1.372;
+double TapeSaturatorProcessor::decodeDubly(TapeState& state, double sample) const noexcept {
+    state.iirDec = state.iirDec * (1.0 - coefficients.decFreq) + sample * coefficients.decFreq;
+    auto highPart = (sample - state.iirDec) * 2.628;
+    highPart += state.avgDec;
+    state.avgDec = (sample - state.iirDec) * 1.372;
     highPart = std::clamp(highPart, -1.0, 1.0);
     auto dubly = std::abs(highPart);
     if (dubly > 0.0) {
         const auto adjust = std::log(1.0 + 255.0 * dubly) / 2.40823996531;
         if (adjust > 0.0) dubly /= adjust;
-        channel.compDec =
-            channel.compDec * (1.0 - coefficients.decFreq) + dubly * coefficients.decFreq;
-        sample += highPart * channel.compDec * coefficients.outlyAmount;
+        state.compDec = state.compDec * (1.0 - coefficients.decFreq) + dubly * coefficients.decFreq;
+        sample += highPart * state.compDec * coefficients.outlyAmount;
     }
     return sample;
 }
 
 TapeSaturatorProcessor::TapeSample TapeSaturatorProcessor::processTapeCore(
-    Channel& channel, const double sample) noexcept {
-    channel.midRoller =
-        channel.midRoller * (1.0 - coefficients.midFreq) + sample * coefficients.midFreq;
-    auto highs = sample - channel.midRoller;
-    auto lows = channel.midRoller;
+    TapeState& state, const double sample) const noexcept {
+    state.midRoller =
+        state.midRoller * (1.0 - coefficients.midFreq) + sample * coefficients.midFreq;
+    auto highs = sample - state.midRoller;
+    auto lows = state.midRoller;
     if (coefficients.subFreq > 0.0) {
-        channel.lowCutoff =
-            channel.lowCutoff * (1.0 - coefficients.subFreq) + lows * coefficients.subFreq;
-        lows -= channel.lowCutoff;
+        state.lowCutoff =
+            state.lowCutoff * (1.0 - coefficients.subFreq) + lows * coefficients.subFreq;
+        lows -= state.lowCutoff;
     }
     lows = std::sin(std::clamp(lows, -1.57079633, 1.57079633));
     auto thinned = std::min(std::abs(highs) * 1.57079633, 1.57079633);
@@ -181,90 +191,87 @@ TapeSaturatorProcessor::TapeSample TapeSaturatorProcessor::processTapeCore(
     return {lows, highs};
 }
 
-void TapeSaturatorProcessor::applyBias(double& left, double& right) noexcept {
-    if (std::abs(coefficients.bias) <= 0.001) return;
-    std::array<double, 2> samples{left, right};
-    for (std::size_t x = 0; x + 2 < gslew.size(); x += 3) {
+double TapeSaturatorProcessor::applyBias(TapeState& state, double sample) const noexcept {
+    if (std::abs(coefficients.bias) <= 0.001) return sample;
+    for (std::size_t stage = 0; stage < kBiasStages; ++stage) {
+        auto& held = state.bias[stage];
         if (coefficients.underBias > 0.0) {
-            for (auto channel = 0; channel < 2; ++channel) {
-                const auto index = static_cast<std::size_t>(channel);
-                const auto stuck =
-                    std::abs(samples[index] - gslew[x + index] / 0.975) / coefficients.underBias;
-                if (stuck < 1.0)
-                    samples[index] =
-                        samples[index] * stuck + (gslew[x + index] / 0.975) * (1.0 - stuck);
-            }
+            const auto stuck = std::abs(sample - held / 0.975) / coefficients.underBias;
+            if (stuck < 1.0) sample = sample * stuck + (held / 0.975) * (1.0 - stuck);
         }
-        for (auto channel = 0; channel < 2; ++channel) {
-            const auto index = static_cast<std::size_t>(channel);
-            if (samples[index] - gslew[x + index] > gslew[x + 2])
-                samples[index] = gslew[x + index] + gslew[x + 2];
-            if (-(samples[index] - gslew[x + index]) > gslew[x + 2])
-                samples[index] = gslew[x + index] - gslew[x + 2];
-            gslew[x + index] = samples[index] * 0.975;
-        }
+        const auto slew = coefficients.biasSlew[stage];
+        sample = std::clamp(sample, held - slew, held + slew);
+        held = sample * 0.975;
     }
-    left = samples[0];
-    right = samples[1];
+    return sample;
 }
 
-double TapeSaturatorProcessor::nextFlutterRate(const int channel) noexcept {
+double TapeSaturatorProcessor::nextFlutterRate(const std::size_t channel) noexcept {
     const auto random = channel == 0 ? rngLeft.nextUInt32() : rngRight.nextUInt32();
     return 0.24 + (static_cast<double>(random) /
                    static_cast<double>(std::numeric_limits<std::uint32_t>::max())) *
                       0.74;
 }
 
-void TapeSaturatorProcessor::advanceSweep(const int channel) noexcept {
-    const auto index = static_cast<std::size_t>(channel);
-    sweep[index] += nextMax[index] * coefficients.flutFreq;
-    if (sweep[index] > 2.0 * std::numbers::pi) {
-        sweep[index] -= 2.0 * std::numbers::pi;
+void TapeSaturatorProcessor::advanceSweep(const std::size_t channel) noexcept {
+    auto& state = channels[channel];
+    state.sweep += state.nextMax * coefficients.flutFreq;
+    if (state.sweep > 2.0 * std::numbers::pi) {
+        state.sweep -= 2.0 * std::numbers::pi;
         const auto first = nextFlutterRate(channel);
         const auto second = nextFlutterRate(channel);
-        const auto other = static_cast<std::size_t>(1 - channel);
-        const auto reference = std::sin(sweep[other] + nextMax[other]);
-        nextMax[index] =
-            std::abs(first - reference) < std::abs(second - reference) ? first : second;
+        const auto& other = channels[1 - channel];
+        const auto reference = std::sin(other.sweep + other.nextMax);
+        state.nextMax = std::abs(first - reference) < std::abs(second - reference) ? first : second;
     }
 }
 
-void TapeSaturatorProcessor::processFlutter(double& left, double& right) noexcept {
-    if (flutterCount < 0 || flutterCount > 999) flutterCount = 999;
-    std::array<double, 2> samples{left, right};
-    for (auto channel = 0; channel < 2; ++channel) {
-        const auto index = static_cast<std::size_t>(channel);
-        auto& buffer = flutterBuffer[index];
-        buffer[static_cast<std::size_t>(flutterCount)] = samples[index];
-        const auto offset =
-            coefficients.flutDepth + coefficients.flutDepth * std::sin(sweep[index]);
+void TapeSaturatorProcessor::advanceFlutter() noexcept {
+    flutterCount = flutterCount == 0 ? kFlutterBufferLength - 1 : flutterCount - 1;
+    for (std::size_t channel = 0; channel < channels.size(); ++channel) {
+        auto& state = channels[channel];
+        state.previousFlutterDelay = state.flutterDelay;
+        state.flutterDelay = coefficients.flutDepth * (1.0 + std::sin(state.sweep));
         advanceSweep(channel);
-        const auto count = flutterCount + static_cast<int>(std::floor(offset));
-        const auto fraction = offset - std::floor(offset);
-        const auto first = count - (count > 999 ? kFlutterBufferLength : 0);
-        const auto second = count + 1 - (count + 1 > 999 ? kFlutterBufferLength : 0);
-        samples[index] = buffer[static_cast<std::size_t>(first)] * (1.0 - fraction) +
-                         buffer[static_cast<std::size_t>(second)] * fraction;
     }
-    --flutterCount;
-    left = samples[0];
-    right = samples[1];
 }
 
-void TapeSaturatorProcessor::advanceFlutter(const int samples) noexcept {
-    for (auto sample = 0; sample < samples; ++sample) {
-        if (flutterCount < 0 || flutterCount > 999) flutterCount = 999;
-        for (auto channel = 0; channel < 2; ++channel) advanceSweep(channel);
-        --flutterCount;
+double TapeSaturatorProcessor::processFlutter(Channel& channel, const std::size_t position,
+                                              const double sample) noexcept {
+    const auto factor = oversampler.factor();
+    const auto frame = [&](const int delay) -> double& {
+        const auto index = (flutterCount + delay) % kFlutterBufferLength;
+        return channel.flutterLine[static_cast<std::size_t>(index) * factor + position];
+    };
+    frame(0) = sample;
+    const auto progress = static_cast<double>(position + 1) / static_cast<double>(factor);
+    const auto delay = channel.previousFlutterDelay +
+                       (channel.flutterDelay - channel.previousFlutterDelay) * progress;
+    const auto whole = static_cast<int>(delay);
+    const auto fraction = delay - whole;
+    return frame(whole) * (1.0 - fraction) + frame(whole + 1) * fraction;
+}
+
+double TapeSaturatorProcessor::processTape(Channel& channel, const std::size_t position,
+                                           double sample) noexcept {
+    auto& state = channel.positions[position];
+    sample = encodeDubly(state, sample);
+    if (coefficients.flutDepth > 0.0) sample = processFlutter(channel, position, sample);
+    sample = applyBias(state, sample);
+    const auto core = processTapeCore(state, sample);
+    sample = core.lows + core.highs;
+    if (coefficients.headBumpMix > 0.0) {
+        auto& bump = state.headBump;
+        bump += core.lows * coefficients.headBumpDrive;
+        bump -= bump * bump * bump * coefficients.headBumpDecay;
+        sample += headBumpB.process(state.headBumpB, headBumpA.process(state.headBumpA, bump)) *
+                  coefficients.headBumpMix;
     }
+    return decodeDubly(state, sample);
 }
 
 void TapeSaturatorProcessor::clearSignalState() noexcept {
-    for (auto& channel : channels) channel.reset();
-    headBumpA.clearState();
-    headBumpB.clearState();
-    gslew.fill(0.0);
-    for (auto& buffer : flutterBuffer) buffer.fill(0.0);
+    for (auto& channel : channels) channel.clear();
 }
 
 void TapeSaturatorProcessor::process(const InternalEffectBlock& block) noexcept {
@@ -279,45 +286,20 @@ void TapeSaturatorProcessor::process(const InternalEffectBlock& block) noexcept 
         for (auto sample = 0; sample < segment; ++sample) {
             const auto index = offset + sample;
             const auto inputGain = inputGainRamp.next();
-            auto left = block.inputSample(0, index) * inputGain;
-            auto right = block.inputSample(1, index) * inputGain;
-            left = encodeDubly(channels[0], left);
-            right = encodeDubly(channels[1], right);
-            if (coefficients.flutDepth > 0.0) processFlutter(left, right);
-            applyBias(left, right);
-            const auto leftCore = processTapeCore(channels[0], left);
-            const auto rightCore = processTapeCore(channels[1], right);
-            auto bumpLeft = 0.0;
-            auto bumpRight = 0.0;
-            if (coefficients.headBumpMix > 0.0) {
-                const auto cubic = 0.0618 / std::sqrt(overallScale);
-                auto& stateLeft = channels[0];
-                auto& stateRight = channels[1];
-                stateLeft.headBump += leftCore.lows * coefficients.headBumpDrive;
-                stateLeft.headBump -=
-                    stateLeft.headBump * stateLeft.headBump * stateLeft.headBump * cubic;
-                stateRight.headBump += rightCore.lows * coefficients.headBumpDrive;
-                stateRight.headBump -=
-                    stateRight.headBump * stateRight.headBump * stateRight.headBump * cubic;
-                bumpLeft =
-                    headBumpB.processChannel(headBumpA.processChannel(stateLeft.headBump, 0), 0);
-                bumpRight =
-                    headBumpB.processChannel(headBumpA.processChannel(stateRight.headBump, 1), 1);
-            }
-            left = leftCore.lows + leftCore.highs + bumpLeft * coefficients.headBumpMix;
-            right = rightCore.lows + rightCore.highs + bumpRight * coefficients.headBumpMix;
-            left = decodeDubly(channels[0], left);
-            right = decodeDubly(channels[1], right);
             const auto wetAmount = mixAmount.next();
             const auto trim = output.next();
-            const std::array<double, 2> wet{left, right};
-            for (auto channel = 0; channel < channelCount; ++channel) {
-                auto* const destination = block.output[channel];
-                if (destination == nullptr) continue;
+            if (coefficients.flutDepth > 0.0) advanceFlutter();
+            for (auto channel = 0; channel < 2; ++channel) {
+                auto& state = channels[static_cast<std::size_t>(channel)];
+                const auto wet =
+                    state.stage.process(oversampler, block.inputSample(channel, index) * inputGain,
+                                        [&](const std::size_t position, const double value) {
+                                            return processTape(state, position, value);
+                                        });
+                if (channel >= channelCount || block.output[channel] == nullptr) continue;
                 const auto dry = block.drySample(channel, index);
-                const auto blended =
-                    dry + (wet[static_cast<std::size_t>(channel)] - dry) * wetAmount;
-                destination[index] = static_cast<float>(blended * trim);
+                block.output[channel][index] =
+                    static_cast<float>((dry + (wet - dry) * wetAmount) * trim);
             }
         }
         offset += segment;
@@ -341,7 +323,8 @@ void TapeSaturatorProcessor::advanceSilence(const int numSamples) noexcept {
     mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
     clearSignalState();
     updateCoefficients();
-    if (coefficients.flutDepth > 0.0) advanceFlutter(numSamples);
+    if (coefficients.flutDepth > 0.0)
+        for (auto sample = 0; sample < numSamples; ++sample) advanceFlutter();
 }
 
 void TapeSaturatorProcessor::reset() noexcept {
@@ -358,8 +341,10 @@ void TapeSaturatorProcessor::reset() noexcept {
     inputGainRamp.snapTo(decibelsToGain(driveDb.value()));
     mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
     clearSignalState();
-    sweep = {std::numbers::pi, std::numbers::pi};
-    nextMax = {0.5, 0.5};
+    for (auto& channel : channels) {
+        channel.sweep = std::numbers::pi;
+        channel.nextMax = 0.5;
+    }
     flutterCount = 0;
     rngLeft.reset();
     rngRight.reset();

@@ -25,10 +25,19 @@ constexpr double kDrivePreGainDbPerPercent = 0.18;
 
 }  // namespace
 
+void DriveSaturatorProcessor::Channel::clear() noexcept {
+    stage.clear();
+    previous = {};
+}
+
 void DriveSaturatorProcessor::prepare(const double value, const int) {
-    drive.prepare(std::max(1.0, value), ParameterSmoother::Domain::linear);
-    mix.prepare(std::max(1.0, value), ParameterSmoother::Domain::linear);
-    output.prepare(std::max(1.0, value));
+    const auto sampleRate = std::max(1.0, value);
+    drive.prepare(sampleRate, ParameterSmoother::Domain::linear);
+    mix.prepare(sampleRate, ParameterSmoother::Domain::linear);
+    output.prepare(sampleRate);
+    oversampler.prepare(sampleRate);
+    for (auto& channel : channels) channel.stage.prepare(oversampler);
+    signalTail.prepare(Oversampler::kDelay);
     setCatalogDefaults(*this, saturatorDriveParameters);
     reset();
 }
@@ -65,22 +74,25 @@ void DriveSaturatorProcessor::process(const InternalEffectBlock& block) noexcept
             const auto push = preGain.next();
             const auto wetAmount = mixAmount.next();
             const auto trim = output.next();
-            std::array<double, 2> wet{};
+            signalTail.track(std::max(std::abs(block.inputSample(0, index)),
+                                      std::abs(block.inputSample(1, index))));
             for (auto channel = 0; channel < 2; ++channel) {
-                const auto position = static_cast<std::size_t>(channel);
-                const auto driven = block.inputSample(channel, index) * push;
-                const auto saturated = std::sin(driven);
-                const auto apply = std::abs(previousSample[position] + saturated) * 0.5 * intensity;
-                wet[position] = (driven * (1.0 - apply) + saturated * apply) / push;
-                previousSample[position] = saturated;
-            }
-            for (auto channel = 0; channel < channelCount; ++channel) {
-                auto* const destination = block.output[channel];
-                if (destination == nullptr) continue;
-                const auto dry = block.drySample(channel, index);
-                const auto blended =
-                    dry + (wet[static_cast<std::size_t>(channel)] - dry) * wetAmount;
-                destination[index] = static_cast<float>(blended * trim);
+                auto& state = channels[static_cast<std::size_t>(channel)];
+                // Only the change the saturation makes passes the oversampling
+                // filters, so the clean part stays untouched.
+                const auto change = state.stage.process(
+                    oversampler, block.inputSample(channel, index),
+                    [&](const std::size_t position, const double value) {
+                        const auto driven = value * push;
+                        const auto saturated = std::sin(driven);
+                        const auto apply =
+                            std::abs(state.previous[position] + saturated) * 0.5 * intensity;
+                        state.previous[position] = saturated;
+                        return (saturated - driven) * apply / push;
+                    });
+                if (channel >= channelCount || block.output[channel] == nullptr) continue;
+                block.output[channel][index] = static_cast<float>(
+                    (block.drySample(channel, index) + change * wetAmount) * trim);
             }
         }
         offset += segment;
@@ -96,7 +108,7 @@ void DriveSaturatorProcessor::advanceSilence(const int numSamples) noexcept {
     driveAmount.snapTo(drive.value() * 0.01);
     preGain.snapTo(preGainFor(drive.value()));
     mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
-    previousSample = {};
+    clearSignal();
 }
 
 void DriveSaturatorProcessor::reset() noexcept {
@@ -106,7 +118,12 @@ void DriveSaturatorProcessor::reset() noexcept {
     driveAmount.snapTo(drive.value() * 0.01);
     preGain.snapTo(preGainFor(drive.value()));
     mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
-    previousSample = {};
+    clearSignal();
+}
+
+void DriveSaturatorProcessor::clearSignal() noexcept {
+    for (auto& channel : channels) channel.clear();
+    signalTail.reset();
 }
 
 }  // namespace riffra::effects

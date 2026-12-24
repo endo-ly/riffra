@@ -8,6 +8,7 @@
 
 #include "InternalDspPrimitives.h"
 #include "InternalEffectProcessor.h"
+#include "Oversampler.h"
 #include "TruePeakDetector.h"
 
 namespace riffra::effects {
@@ -28,58 +29,9 @@ public:
     void reset() noexcept override;
     [[nodiscard]] int latencySamples() const noexcept override { return latency; }
     [[nodiscard]] int tailSamples() const noexcept override { return latency; }
-    [[nodiscard]] bool hasPendingActivity() const noexcept override { return pendingSamples > 0; }
+    [[nodiscard]] bool hasPendingActivity() const noexcept override { return signalTail.pending(); }
 
 private:
-    /// Consecutive filter taps, starting `first` samples after the input.
-    struct Response final {
-        std::size_t first = 0;
-        std::vector<double> taps;
-    };
-
-    /// Output of a filter that adds the response of each input to the samples
-    /// it reaches.
-    class ResponseSum final {
-    public:
-        void prepare(std::size_t responseLength);
-        void clear() noexcept;
-        void add(const Response& response, double scale) noexcept;
-        /// Returns the oldest value and drops it.
-        [[nodiscard]] double take() noexcept;
-
-    private:
-        std::vector<double> sums;
-        std::size_t length = 0;
-        std::size_t head = 0;
-    };
-
-    /// Linear-phase filters of one rate change, with one response per position
-    /// of the higher rate.
-    struct RateFilter final {
-        /// `lead` moves the responses of `down` ahead, in higher-rate samples.
-        void prepare(std::size_t factor, int delay, double lead);
-
-        std::vector<Response> up;
-        std::vector<Response> down;
-        std::size_t length = 0;
-    };
-
-    /// One rate change of one channel.
-    class RateStage final {
-    public:
-        void prepare(const RateFilter& filter);
-        void clear() noexcept;
-        /// Applies `inner` to every higher-rate sample `input` turns into and
-        /// returns the result at the lower rate.
-        template <typename Inner>
-        [[nodiscard]] double process(const RateFilter& filter, double input,
-                                     const Inner& inner) noexcept;
-
-    private:
-        std::vector<ResponseSum> raised;
-        ResponseSum lowered;
-    };
-
     /// Fixed delay of a whole number of samples.
     class SampleDelay final {
     public:
@@ -93,14 +45,12 @@ private:
     };
 
     struct Channel final {
-        void prepare(const RateFilter& sharp, const RateFilter& wide, int lookahead);
+        void prepare(const Oversampler& oversampler, int lookahead);
         void clear() noexcept;
         /// Band-limited part of the driven input above full scale.
-        [[nodiscard]] double overshoot(double driven, const RateFilter& sharp,
-                                       const RateFilter& wide) noexcept;
+        [[nodiscard]] double overshoot(double driven, const Oversampler& oversampler) noexcept;
 
-        RateStage sharpStage;
-        RateStage wideStage;
+        Oversampler::Channel stage;
         double previous = 0.0;
         SampleDelay input;
         SampleDelay clipped;
@@ -111,7 +61,7 @@ private:
     void clearSignal() noexcept;
 
     int latency = 0;
-    int pendingSamples = 0;
+    SignalTail signalTail;
     ParameterSmoother driveDb;
     ParameterSmoother ceilingDb;
     ParameterSmoother gainMatch;
@@ -122,10 +72,7 @@ private:
     SegmentRamp overshootGain;
     SegmentRamp mixAmount;
     OutputTrim output;
-    /// Doubles the rate with the edge at half the sample rate.
-    RateFilter sharpFilter;
-    /// Raises the doubled rate, where a wide transition is enough.
-    RateFilter wideFilter;
+    Oversampler oversampler;
     std::array<Channel, 2> channels;
     TruePeakDetector detector;
     PeakHold peakHold;

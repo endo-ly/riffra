@@ -9,9 +9,11 @@
 #include <cstdint>
 #include <numbers>
 #include <span>
+#include <vector>
 
 #include "../InternalDspPrimitives.h"
 #include "../InternalEffectProcessor.h"
+#include "../Oversampler.h"
 #include "AirwindowsCommon.h"
 
 namespace riffra::effects {
@@ -25,12 +27,20 @@ public:
     void process(const InternalEffectBlock& block) noexcept override;
     void advanceSilence(int numSamples) noexcept override;
     void reset() noexcept override;
-    [[nodiscard]] int latencySamples() const noexcept override { return 0; }
+    [[nodiscard]] int latencySamples() const noexcept override { return Oversampler::kDelay; }
     [[nodiscard]] int tailSamples() const noexcept override { return tail; }
 
 private:
-    /// Per-channel encode, tape-core, and decode state.
-    struct Channel final {
+    /// Slew limits of the interlocked bias stages.
+    static constexpr std::size_t kBiasStages = 9;
+
+    struct BiquadState final {
+        double first = 0.0;
+        double second = 0.0;
+    };
+
+    /// Encode, tape-core, bias, and decode state of one oversampled position.
+    struct TapeState final {
         double iirEnc = 0.0;
         double iirDec = 0.0;
         double compEnc = 1.0;
@@ -40,8 +50,23 @@ private:
         double midRoller = 0.0;
         double lowCutoff = 0.0;
         double headBump = 0.0;
+        BiquadState headBumpA;
+        BiquadState headBumpB;
+        std::array<double, kBiasStages> bias{};
+    };
 
-        void reset() noexcept { *this = {}; }
+    struct Channel final {
+        void clear() noexcept;
+
+        Oversampler::Channel stage;
+        std::array<TapeState, Oversampler::kMaximumFactor> positions{};
+        /// Circular flutter delay at the oversampled rate.
+        std::vector<double> flutterLine;
+        /// Flutter delay at the current and the previous sample, in samples.
+        double flutterDelay = 0.0;
+        double previousFlutterDelay = 0.0;
+        double sweep = std::numbers::pi;
+        double nextMax = 0.5;
     };
 
     struct TapeSample final {
@@ -49,27 +74,19 @@ private:
         double highs = 0.0;
     };
 
-    /// One head-bump biquad with one state pair per channel.
+    /// One head-bump biquad.
     struct HeadBumpFilter final {
         double a0 = 0.0;
         double a1 = 0.0;
         double a2 = 0.0;
         double b1 = 0.0;
         double b2 = 0.0;
-        std::array<double, 2> first{};
-        std::array<double, 2> second{};
 
-        void clearState() noexcept {
-            first = {};
-            second = {};
-        }
-
-        [[nodiscard]] double processChannel(const double input, const int channel) noexcept {
-            const auto index = static_cast<std::size_t>(channel);
-            const auto output = input * a0 + first[index];
-            first[index] = input * a1 - output * b1 + second[index];
-            second[index] = input * a2 - output * b2;
-            return output;
+        [[nodiscard]] double process(BiquadState& state, const double input) const noexcept {
+            const auto filtered = input * a0 + state.first;
+            state.first = input * a1 - filtered * b1 + state.second;
+            state.second = input * a2 - filtered * b2;
+            return filtered;
         }
     };
 
@@ -85,21 +102,28 @@ private:
         double flutFreq = 0.0;
         double bias = 0.0;
         double underBias = 0.0;
+        std::array<double, kBiasStages> biasSlew{};
         double headBumpDrive = 0.0;
+        double headBumpDecay = 0.0;
         double headBumpMix = 0.0;
     };
 
     void beginSegment(int samples) noexcept;
     void updateCoefficients() noexcept;
     void setHeadBumpCoefficients(HeadBumpFilter& filter, double frequency) const noexcept;
-    [[nodiscard]] double encodeDubly(Channel& channel, double sample) noexcept;
-    [[nodiscard]] double decodeDubly(Channel& channel, double sample) noexcept;
-    [[nodiscard]] TapeSample processTapeCore(Channel& channel, double sample) noexcept;
-    void applyBias(double& left, double& right) noexcept;
-    void processFlutter(double& left, double& right) noexcept;
-    void advanceFlutter(int samples) noexcept;
-    void advanceSweep(int channel) noexcept;
-    [[nodiscard]] double nextFlutterRate(int channel) noexcept;
+    /// Runs the whole tape path for one value of one oversampled position.
+    [[nodiscard]] double processTape(Channel& channel, std::size_t position,
+                                     double sample) noexcept;
+    [[nodiscard]] double encodeDubly(TapeState& state, double sample) const noexcept;
+    [[nodiscard]] double decodeDubly(TapeState& state, double sample) const noexcept;
+    [[nodiscard]] TapeSample processTapeCore(TapeState& state, double sample) const noexcept;
+    [[nodiscard]] double applyBias(TapeState& state, double sample) const noexcept;
+    [[nodiscard]] double processFlutter(Channel& channel, std::size_t position,
+                                        double sample) noexcept;
+    /// Moves the flutter delays of both channels on by one sample.
+    void advanceFlutter() noexcept;
+    void advanceSweep(std::size_t channel) noexcept;
+    [[nodiscard]] double nextFlutterRate(std::size_t channel) noexcept;
     void clearSignalState() noexcept;
 
     ParameterSmoother driveDb;
@@ -115,16 +139,13 @@ private:
     SegmentRamp mixAmount;
     OutputTrim output;
     Coefficients coefficients;
-    std::array<Channel, 2> channels{};
+    Oversampler oversampler;
+    std::array<Channel, 2> channels;
     HeadBumpFilter headBumpA;
     HeadBumpFilter headBumpB;
-    std::array<std::array<double, 1002>, 2> flutterBuffer{};
-    std::array<double, 2> sweep{std::numbers::pi, std::numbers::pi};
-    std::array<double, 2> nextMax{0.5, 0.5};
     int flutterCount = 0;
     DeterministicRng rngLeft{kDeterministicRngLeftSeed};
     DeterministicRng rngRight{kDeterministicRngRightSeed};
-    std::array<double, 27> gslew{};
     double sampleRate = 48000.0;
     double overallScale = 1.0;
     int tail = 0;

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 #include <utility>
 
 namespace riffra::effects {
@@ -18,35 +17,10 @@ inline constexpr std::size_t kOutputDb = catalogIndex(clipperParameters, "output
 /// Output the `output_mode` parameter selects, in its label order.
 enum class OutputMode : std::size_t { normal = 0, gainMatched = 1, overshoot = 2 };
 
-/// Delay of the filters that double the rate, in samples.
-constexpr int kSharpDelay = 32;
-/// Delay of the filters above the doubled rate, in samples of that rate.
-constexpr int kWideDelay = 8;
-/// Delay of the removed part behind the input, in samples.
-constexpr int kFilterLatency = 2 * kSharpDelay + kWideDelay;
 /// Time the ceiling gain moves ahead of a peak.
 constexpr double kLookaheadSeconds = 0.001;
 /// Step below which the mean between two positions is read at their midpoint.
 constexpr double kMinimumStep = 1.0e-6;
-
-/// Factor that follows the doubled rate, up to eight times 48 kHz in total.
-[[nodiscard]] std::size_t wideFactor(const double sampleRate) noexcept {
-    if (sampleRate < 96'000.0) return 4;
-    if (sampleRate < 192'000.0) return 2;
-    return 1;
-}
-
-/// Low-pass at half the rate, `distance` samples from the centre of a filter
-/// that reaches `delay` samples to both sides.
-[[nodiscard]] double lowPassResponse(const double distance, const int delay) noexcept {
-    if (distance == 0.0) return 1.0;
-    if (std::abs(distance) >= delay) return 0.0;
-    const auto turn = std::numbers::pi * distance / delay;
-    const auto window = 0.35875 + 0.48829 * std::cos(turn) + 0.14128 * std::cos(2.0 * turn) +
-                        0.01168 * std::cos(3.0 * turn);
-    const auto angle = std::numbers::pi * distance;
-    return window * std::sin(angle) / angle;
-}
 
 /// Signed part of one sample above full scale.
 [[nodiscard]] double overshootOf(const double sample) noexcept {
@@ -71,79 +45,6 @@ constexpr double kMinimumStep = 1.0e-6;
 
 }  // namespace
 
-void ClipperProcessor::RateFilter::prepare(const std::size_t factor, const int delay,
-                                           const double lead) {
-    const auto positions = static_cast<double>(factor);
-    length = 2 * static_cast<std::size_t>(delay) + 1;
-    const auto response = [&](const double offset, const double scale) {
-        // An offset of zero reads the input itself.
-        if (offset == 0.0) return Response{static_cast<std::size_t>(delay), {scale}};
-        Response result{0, std::vector<double>(length)};
-        for (std::size_t index = 0; index < length; ++index)
-            result.taps[index] =
-                scale * lowPassResponse(static_cast<double>(index) - delay + offset, delay);
-        return result;
-    };
-    up.clear();
-    down.clear();
-    for (std::size_t position = 0; position < factor; ++position) {
-        const auto offset = static_cast<double>(position);
-        up.push_back(response(offset / positions, 1.0));
-        down.push_back(response((lead - offset) / positions, 1.0 / positions));
-    }
-}
-
-void ClipperProcessor::ResponseSum::prepare(const std::size_t responseLength) {
-    length = responseLength;
-    sums.resize(4 * responseLength);
-    clear();
-}
-
-void ClipperProcessor::ResponseSum::clear() noexcept {
-    std::fill(sums.begin(), sums.end(), 0.0);
-    head = 0;
-}
-
-void ClipperProcessor::ResponseSum::add(const Response& response, const double scale) noexcept {
-    auto* const reached = sums.data() + head + response.first;
-    const auto* const taps = response.taps.data();
-    const auto count = response.taps.size();
-    for (std::size_t index = 0; index < count; ++index) reached[index] += scale * taps[index];
-}
-
-double ClipperProcessor::ResponseSum::take() noexcept {
-    const auto oldest = sums[head++];
-    if (head + length > sums.size()) {
-        const auto kept =
-            std::copy(sums.begin() + static_cast<std::ptrdiff_t>(head), sums.end(), sums.begin());
-        std::fill(kept, sums.end(), 0.0);
-        head = 0;
-    }
-    return oldest;
-}
-
-void ClipperProcessor::RateStage::prepare(const RateFilter& filter) {
-    raised.resize(filter.up.size());
-    for (auto& position : raised) position.prepare(filter.length);
-    lowered.prepare(filter.length);
-}
-
-void ClipperProcessor::RateStage::clear() noexcept {
-    for (auto& position : raised) position.clear();
-    lowered.clear();
-}
-
-template <typename Inner>
-double ClipperProcessor::RateStage::process(const RateFilter& filter, const double input,
-                                            const Inner& inner) noexcept {
-    for (std::size_t position = 0; position < raised.size(); ++position) {
-        raised[position].add(filter.up[position], input);
-        const auto value = inner(raised[position].take());
-        if (value != 0.0) lowered.add(filter.down[position], value);
-    }
-    return lowered.take();
-}
-
 void ClipperProcessor::SampleDelay::prepare(const int samples) {
     buffer.resize(static_cast<std::size_t>(samples));
     clear();
@@ -160,31 +61,26 @@ double ClipperProcessor::SampleDelay::process(const double input) noexcept {
     return delayed;
 }
 
-void ClipperProcessor::Channel::prepare(const RateFilter& sharp, const RateFilter& wide,
-                                        const int lookahead) {
-    sharpStage.prepare(sharp);
-    wideStage.prepare(wide);
-    input.prepare(kFilterLatency);
+void ClipperProcessor::Channel::prepare(const Oversampler& oversampler, const int lookahead) {
+    stage.prepare(oversampler);
+    input.prepare(Oversampler::kDelay);
     clipped.prepare(lookahead);
     removed.prepare(lookahead);
     previous = 0.0;
 }
 
 void ClipperProcessor::Channel::clear() noexcept {
-    sharpStage.clear();
-    wideStage.clear();
+    stage.clear();
     input.clear();
     clipped.clear();
     removed.clear();
     previous = 0.0;
 }
 
-double ClipperProcessor::Channel::overshoot(const double driven, const RateFilter& sharp,
-                                            const RateFilter& wide) noexcept {
-    return sharpStage.process(sharp, driven, [&](const double doubled) {
-        return wideStage.process(wide, doubled, [&](const double current) {
-            return meanOvershoot(std::exchange(previous, current), current);
-        });
+double ClipperProcessor::Channel::overshoot(const double driven,
+                                            const Oversampler& oversampler) noexcept {
+    return stage.process(oversampler, driven, [&](std::size_t, const double current) {
+        return meanOvershoot(std::exchange(previous, current), current);
     });
 }
 
@@ -193,11 +89,11 @@ void ClipperProcessor::prepare(const double value, const int) {
     const auto lookahead =
         std::max(1, static_cast<int>(std::lround(kLookaheadSeconds * sampleRate)));
     const auto peakDistance = TruePeakDetector::kDelay + lookahead;
-    latency = kFilterLatency + peakDistance;
-    sharpFilter.prepare(2, kSharpDelay, 0.0);
+    latency = Oversampler::kDelay + peakDistance;
     // The mean overshoot lies half a position behind; the filter makes up for it.
-    wideFilter.prepare(wideFactor(sampleRate), kWideDelay, 0.5);
-    for (auto& channel : channels) channel.prepare(sharpFilter, wideFilter, peakDistance);
+    oversampler.prepare(sampleRate, 0.5);
+    for (auto& channel : channels) channel.prepare(oversampler, peakDistance);
+    signalTail.prepare(latency);
     detector.prepare(sampleRate);
     peakHold.prepare(lookahead + 1);
     gainAverages[0].prepare(lookahead / 2 + 1);
@@ -253,15 +149,15 @@ void ClipperProcessor::process(const InternalEffectBlock& block) noexcept {
             const auto drive = driveGain.next();
             std::array<double, 2> clipped{};
             std::array<double, 2> removed{};
-            auto audible = false;
+            auto level = 0.0;
             for (auto channel = 0; channel < 2; ++channel) {
                 const auto driven = block.inputSample(channel, index) * drive;
-                audible = audible || std::abs(driven) > kDelaySignalFloor;
+                level = std::max(level, std::abs(driven));
                 auto& state = channels[static_cast<std::size_t>(channel)];
-                removed[channel] = state.overshoot(driven, sharpFilter, wideFilter);
+                removed[channel] = state.overshoot(driven, oversampler);
                 clipped[channel] = state.input.process(driven) - removed[channel];
             }
-            pendingSamples = audible ? latency : std::max(0, pendingSamples - 1);
+            signalTail.track(level);
 
             const auto peak = std::max(1.0, detector.process(clipped[0], clipped[1]));
             const auto ceilingHold =
@@ -307,7 +203,7 @@ void ClipperProcessor::clearSignal() noexcept {
     detector.reset();
     peakHold.reset();
     for (auto& average : gainAverages) average.reset();
-    pendingSamples = 0;
+    signalTail.reset();
 }
 
 }  // namespace riffra::effects

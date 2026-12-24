@@ -39,9 +39,20 @@ TEST(TapeSaturatorProcessorTest, GeneratesHarmonicsAtHighDrive) {
     const auto cleanThird = harmonicMagnitude(clean, 1000.0, 3.0);
 
     // Assert
-    EXPECT_EQ(test::makeRuntime(kType, kSampleRate, kMaximumBlockSize)->latencySamples(), 0);
     EXPECT_GT(drivenThird, 0.01);
     EXPECT_GT(drivenThird, cleanThird * 3.0);
+}
+
+TEST(TapeSaturatorProcessorTest, FoldsNoHarmonicIntoTheAudibleBand) {
+    // Arrange
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                    test::valuesWith(kType, {{"drive_db", 12.0}}));
+
+    // Act
+    const auto level = test::foldedHarmonicDecibels(*effect);
+
+    // Assert
+    EXPECT_LT(level, -50.0);
 }
 
 TEST(TapeSaturatorProcessorTest, BoostsLowFrequenciesWithTheHeadBump) {

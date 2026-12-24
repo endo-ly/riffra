@@ -45,6 +45,9 @@ void WavefoldSaturatorProcessor::prepare(const double value, const int) {
     mix.prepare(rate, ParameterSmoother::Domain::linear);
     stageBlend.prepare(rate);
     output.prepare(rate);
+    oversampler.prepare(rate);
+    for (auto& channel : channels) channel.prepare(oversampler);
+    signalTail.prepare(Oversampler::kDelay);
     setCatalogDefaults(*this, saturatorWavefoldParameters);
     reset();
 }
@@ -93,17 +96,21 @@ void WavefoldSaturatorProcessor::process(const InternalEffectBlock& block) noexc
             const auto trim = output.next();
             const auto blend = stageBlend.advance(1);
             const auto blending = previousStages != stages && blend < 1.0;
-            for (auto channel = 0; channel < channelCount; ++channel) {
-                auto* const destination = block.output[channel];
-                if (destination == nullptr) continue;
-                const auto input = block.inputSample(channel, index);
-                auto shaped = fold(input, density, stages, foldThreshold);
-                if (blending) {
-                    const auto previous = fold(input, density, previousStages, foldThreshold);
-                    shaped = previous + (shaped - previous) * blend;
-                }
+            signalTail.track(std::max(std::abs(block.inputSample(0, index)),
+                                      std::abs(block.inputSample(1, index))));
+            for (auto channel = 0; channel < 2; ++channel) {
+                const auto shaped = channels[static_cast<std::size_t>(channel)].process(
+                    oversampler, block.inputSample(channel, index),
+                    [&](std::size_t, const double value) {
+                        const auto folded = fold(value, density, stages, foldThreshold);
+                        if (!blending) return folded;
+                        const auto previous = fold(value, density, previousStages, foldThreshold);
+                        return previous + (folded - previous) * blend;
+                    });
+                if (channel >= channelCount || block.output[channel] == nullptr) continue;
                 const auto dry = block.drySample(channel, index);
-                destination[index] = static_cast<float>((dry + (shaped - dry) * wet) * trim);
+                block.output[channel][index] =
+                    static_cast<float>((dry + (shaped - dry) * wet) * trim);
             }
         }
         offset += segment;
@@ -119,6 +126,7 @@ void WavefoldSaturatorProcessor::advanceSilence(const int numSamples) noexcept {
     thresholdRamp.snapToTarget();
     mixAmount.snapToTarget();
     output.settleSegment();
+    clearSignal();
 }
 
 void WavefoldSaturatorProcessor::reset() noexcept {
@@ -132,6 +140,12 @@ void WavefoldSaturatorProcessor::reset() noexcept {
     densityRamp.snapToTarget();
     thresholdRamp.snapToTarget();
     mixAmount.snapToTarget();
+    clearSignal();
+}
+
+void WavefoldSaturatorProcessor::clearSignal() noexcept {
+    for (auto& channel : channels) channel.clear();
+    signalTail.reset();
 }
 
 }  // namespace riffra::effects

@@ -11,6 +11,7 @@
 
 #include "../InternalDspPrimitives.h"
 #include "../InternalEffectProcessor.h"
+#include "../Oversampler.h"
 
 namespace riffra::effects {
 
@@ -23,11 +24,21 @@ public:
     void process(const InternalEffectBlock& block) noexcept override;
     void advanceSilence(int numSamples) noexcept override;
     void reset() noexcept override;
-    [[nodiscard]] int latencySamples() const noexcept override { return 0; }
-    [[nodiscard]] int tailSamples() const noexcept override { return 0; }
+    [[nodiscard]] int latencySamples() const noexcept override { return Oversampler::kDelay; }
+    [[nodiscard]] int tailSamples() const noexcept override { return Oversampler::kDelay; }
+    [[nodiscard]] bool hasPendingActivity() const noexcept override { return signalTail.pending(); }
 
 private:
+    struct Channel final {
+        void clear() noexcept;
+
+        Oversampler::Channel stage;
+        /// Last saturated value of every oversampled position.
+        std::array<double, Oversampler::kMaximumFactor> previous{};
+    };
+
     void beginSegment(int samples) noexcept;
+    void clearSignal() noexcept;
 
     ParameterSmoother drive;
     ParameterSmoother mix;
@@ -35,7 +46,9 @@ private:
     SegmentRamp preGain;
     SegmentRamp mixAmount;
     OutputTrim output;
-    std::array<double, 2> previousSample{};
+    Oversampler oversampler;
+    std::array<Channel, 2> channels;
+    SignalTail signalTail;
 };
 
 }  // namespace riffra::effects
