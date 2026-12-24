@@ -335,6 +335,21 @@ static void encodeInline_InternalEffectType_Flanger(JsonObjectWriter& writer,
     static_cast<void>(value);
 }
 
+static bool decodeInline_InternalEffectType_Tremolo(const juce::var& value,
+                                                    const juce::String& path,
+                                                    InternalEffectType::Tremolo& output,
+                                                    juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"kind"}, error);
+}
+
+static void encodeInline_InternalEffectType_Tremolo(JsonObjectWriter& writer,
+                                                    const InternalEffectType::Tremolo& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
 static bool decodeInline_InternalEffectType_Clipper(const juce::var& value,
                                                     const juce::String& path,
                                                     InternalEffectType::Clipper& output,
@@ -1596,6 +1611,12 @@ bool decodeInternalEffectType(const juce::var& value, const juce::String& path,
         output.value = std::move(variant);
         return true;
     }
+    if (tag == "tremolo") {
+        InternalEffectType::Tremolo variant;
+        if (!decodeInline_InternalEffectType_Tremolo(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
     if (tag == "clipper") {
         InternalEffectType::Clipper variant;
         if (!decodeInline_InternalEffectType_Clipper(value, path, variant, error)) return false;
@@ -1689,6 +1710,12 @@ juce::var encodeInternalEffectType(const InternalEffectType& value) {
                               JsonObjectWriter writer;
                               writer.set("kind", juce::var("flanger"));
                               encodeInline_InternalEffectType_Flanger(writer, variant);
+                              return writer.build();
+                          },
+                          [](const InternalEffectType::Tremolo& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("kind", juce::var("tremolo"));
+                              encodeInline_InternalEffectType_Tremolo(writer, variant);
                               return writer.build();
                           },
                           [](const InternalEffectType::Clipper& variant) -> juce::var {

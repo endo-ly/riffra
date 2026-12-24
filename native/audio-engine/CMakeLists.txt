@@ -154,6 +154,8 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/PhaserProcessor.h
   src/effects/TransientShaperProcessor.cpp
   src/effects/TransientShaperProcessor.h
+  src/effects/TremoloProcessor.cpp
+  src/effects/TremoloProcessor.h
   src/effects/UtilityProcessor.cpp
   src/effects/UtilityProcessor.h
   src/effects/airwindows/AirwindowsCommon.h
@@ -591,6 +593,7 @@ if(BUILD_TESTING)
     tests/effects/PlateReverbProcessorTest.cpp
     tests/effects/TapeSaturatorProcessorTest.cpp
     tests/effects/TransientShaperProcessorTest.cpp
+    tests/effects/TremoloProcessorTest.cpp
     tests/effects/UtilityProcessorTest.cpp
     tests/effects/WavefoldSaturatorProcessorTest.cpp
     tests/device/AudioDeviceServiceTest.cpp

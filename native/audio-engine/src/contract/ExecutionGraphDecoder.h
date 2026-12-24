@@ -172,6 +172,9 @@ inline InternalEffectTypeSpec projectInternalEffectType(const wire::InternalEffe
             } else if constexpr (std::is_same_v<T, wire::InternalEffectType::Flanger>) {
                 result.kind = InternalEffectKindSpec::flanger;
                 result.mode = InternalEffectModeSpec::none;
+            } else if constexpr (std::is_same_v<T, wire::InternalEffectType::Tremolo>) {
+                result.kind = InternalEffectKindSpec::tremolo;
+                result.mode = InternalEffectModeSpec::none;
             } else if constexpr (std::is_same_v<T, wire::InternalEffectType::Clipper>) {
                 result.kind = InternalEffectKindSpec::clipper;
                 result.mode = InternalEffectModeSpec::none;

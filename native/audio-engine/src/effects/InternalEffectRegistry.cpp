@@ -12,6 +12,7 @@
 #include "LimiterProcessor.h"
 #include "PhaserProcessor.h"
 #include "TransientShaperProcessor.h"
+#include "TremoloProcessor.h"
 #include "UtilityProcessor.h"
 #include "airwindows/AmbientReverbProcessor.h"
 #include "airwindows/BitcrusherProcessor.h"
@@ -58,6 +59,9 @@ namespace {
             break;
         case InternalEffectKindSpec::flanger:
             result.kind = InternalEffectKind::flanger;
+            break;
+        case InternalEffectKindSpec::tremolo:
+            result.kind = InternalEffectKind::tremolo;
             break;
         case InternalEffectKindSpec::clipper:
             result.kind = InternalEffectKind::clipper;
@@ -140,6 +144,8 @@ std::unique_ptr<InternalEffectProcessor> createProcessor(const InternalEffectSpe
             return std::make_unique<PhaserProcessor>();
         case InternalEffectKind::flanger:
             return std::make_unique<FlangerProcessor>();
+        case InternalEffectKind::tremolo:
+            return std::make_unique<TremoloProcessor>();
         case InternalEffectKind::clipper:
             return std::make_unique<ClipperProcessor>();
         case InternalEffectKind::saturator:

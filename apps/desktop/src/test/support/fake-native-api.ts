@@ -59,6 +59,8 @@ function nativeEffectName(effectType: InternalEffectType): string {
       return 'Phaser';
     case 'flanger':
       return 'Flanger';
+    case 'tremolo':
+      return 'Tremolo';
     case 'clipper':
       return 'Clipper';
     case 'saturator':

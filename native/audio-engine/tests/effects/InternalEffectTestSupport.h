@@ -55,6 +55,9 @@ namespace riffra::effects::test {
         case InternalEffectKind::flanger:
             projected.kind = InternalEffectKindSpec::flanger;
             break;
+        case InternalEffectKind::tremolo:
+            projected.kind = InternalEffectKindSpec::tremolo;
+            break;
         case InternalEffectKind::clipper:
             projected.kind = InternalEffectKindSpec::clipper;
             break;

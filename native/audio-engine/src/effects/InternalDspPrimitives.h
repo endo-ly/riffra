@@ -769,10 +769,14 @@ public:
         snapWithoutCrossfade = true;
     }
 
+    /// Position of one channel inside its cycle, in `[0, 1)`.
+    [[nodiscard]] double cyclePosition(const int channel) const noexcept {
+        return cycleFraction(phase + (channel == 0 ? 0.0 : stereoPhase));
+    }
+
     /// Sine value of one channel at the current phase, in `-1..=1`.
     [[nodiscard]] double value(const int channel) const noexcept {
-        return std::sin(2.0 * std::numbers::pi *
-                        cycleFraction(phase + (channel == 0 ? 0.0 : stereoPhase)));
+        return std::sin(2.0 * std::numbers::pi * cyclePosition(channel));
     }
 
     /// Whether the last control grid snapped the phase onto the transport.

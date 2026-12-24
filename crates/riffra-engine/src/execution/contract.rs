@@ -620,6 +620,12 @@ mod tests {
                         bypassed: false,
                         parameter_values: vec![0.0, -1.0, 100.0],
                     },
+                    GraphEffectDevice::Internal {
+                        id: device_id_value("fx-tremolo"),
+                        effect_type: riffra_core::InternalEffectType::Tremolo,
+                        bypassed: false,
+                        parameter_values: vec![0.0, 4.0, 10.0, 50.0, 0.0, 0.0],
+                    },
                 ],
                 instrument,
                 audio_clips,

@@ -116,6 +116,7 @@ struct InternalEffectType final {
     struct Delay final {};
     struct Phaser final {};
     struct Flanger final {};
+    struct Tremolo final {};
     struct Clipper final {};
     struct Saturator final {
         SaturatorMode mode{};
@@ -126,7 +127,7 @@ struct InternalEffectType final {
     };
     struct Chorus final {};
     std::variant<Eq, Compressor, Gate, Limiter, Utility, TransientShaper, Filter, Delay, Phaser,
-                 Flanger, Clipper, Saturator, Bitcrusher, Reverb, Chorus>
+                 Flanger, Tremolo, Clipper, Saturator, Bitcrusher, Reverb, Chorus>
         value = Eq{};
 };
 

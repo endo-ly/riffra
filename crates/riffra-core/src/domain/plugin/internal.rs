@@ -31,6 +31,7 @@ pub enum InternalEffectType {
     Delay,
     Phaser,
     Flanger,
+    Tremolo,
     Clipper,
     Saturator(SaturatorMode),
     Bitcrusher,
@@ -148,6 +149,7 @@ impl InternalEffectType {
             Self::Delay => "delay",
             Self::Phaser => "phaser",
             Self::Flanger => "flanger",
+            Self::Tremolo => "tremolo",
             Self::Clipper => "clipper",
             Self::Saturator(_) => "saturator",
             Self::Bitcrusher => "bitcrusher",
@@ -175,6 +177,7 @@ impl InternalEffectType {
             | Self::Delay
             | Self::Phaser
             | Self::Flanger
+            | Self::Tremolo
             | Self::Clipper
             | Self::Bitcrusher
             | Self::Chorus => None,
@@ -200,6 +203,7 @@ impl InternalEffectType {
             | Self::Delay
             | Self::Phaser
             | Self::Flanger
+            | Self::Tremolo
             | Self::Clipper
             | Self::Bitcrusher
             | Self::Chorus => self.kind_name(),
@@ -471,7 +475,7 @@ impl InternalEffect {
 
 /// The parameter tables of every native effect.
 pub struct InternalEffectCatalog {
-    specs: [InternalEffectSpec; 19],
+    specs: [InternalEffectSpec; 20],
 }
 
 static CATALOG: LazyLock<InternalEffectCatalog> = LazyLock::new(InternalEffectCatalog::build);
@@ -592,6 +596,13 @@ impl InternalEffectCatalog {
                     supports_sidechain: false,
                     reports_gain_reduction: false,
                     parameters: flanger_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Tremolo,
+                    display_name: "Tremolo",
+                    supports_sidechain: false,
+                    reports_gain_reduction: false,
+                    parameters: tremolo_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Clipper,
@@ -1435,6 +1446,52 @@ fn flanger_parameters() -> Vec<InternalParameterSpec> {
     ]
 }
 
+fn tremolo_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        boolean("sync", "Sync", false, false),
+        number(
+            "rate_hz",
+            "Rate",
+            ParameterUnit::Hz,
+            (0.05, 20.0),
+            4.0,
+            ParameterCurve::Log2,
+        ),
+        choice_with_values(
+            "note_division",
+            "Note Division",
+            LFO_NOTE_DIVISIONS,
+            LFO_NOTE_DIVISION_BEATS,
+            "1/8",
+            false,
+        ),
+        number(
+            "depth",
+            "Depth",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "stereo_phase_deg",
+            "Stereo Phase",
+            ParameterUnit::Degrees,
+            (0.0, 180.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
 const CLIP_MODES: &[&str] = &[
     "normal",
     "gain_matched",
@@ -2094,6 +2151,17 @@ mod tests {
             ]
         );
         assert_eq!(
+            ids(InternalEffectType::Tremolo),
+            [
+                "sync",
+                "rate_hz",
+                "note_division",
+                "depth",
+                "stereo_phase_deg",
+                "output_db"
+            ]
+        );
+        assert_eq!(
             ids(InternalEffectType::Clipper),
             ["boost_db", "ceiling_db", "clip_mode", "mix", "output_db"]
         );
@@ -2250,6 +2318,7 @@ mod tests {
                 InternalEffectType::Delay,
                 InternalEffectType::Phaser,
                 InternalEffectType::Flanger,
+                InternalEffectType::Tremolo,
                 InternalEffectType::Clipper,
                 InternalEffectType::Saturator(SaturatorMode::Tape),
                 InternalEffectType::Saturator(SaturatorMode::Drive),
@@ -2287,6 +2356,7 @@ mod tests {
             InternalEffectType::Delay,
             InternalEffectType::Phaser,
             InternalEffectType::Flanger,
+            InternalEffectType::Tremolo,
             InternalEffectType::Clipper,
             InternalEffectType::Saturator(SaturatorMode::Tape),
             InternalEffectType::Saturator(SaturatorMode::Drive),
@@ -2376,6 +2446,7 @@ mod tests {
             "delay",
             "phaser",
             "flanger",
+            "tremolo",
             "clipper",
             "saturator",
             "bitcrusher",
@@ -2558,6 +2629,7 @@ enum class InternalEffectKind {
     delay,
     phaser,
     flanger,
+    tremolo,
     clipper,
     saturator,
     bitcrusher,
@@ -2645,6 +2717,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             InternalEffectType::Delay => "InternalEffectKind::delay",
             InternalEffectType::Phaser => "InternalEffectKind::phaser",
             InternalEffectType::Flanger => "InternalEffectKind::flanger",
+            InternalEffectType::Tremolo => "InternalEffectKind::tremolo",
             InternalEffectType::Clipper => "InternalEffectKind::clipper",
             InternalEffectType::Saturator(_) => "InternalEffectKind::saturator",
             InternalEffectType::Bitcrusher => "InternalEffectKind::bitcrusher",
@@ -2675,6 +2748,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             | InternalEffectType::Delay
             | InternalEffectType::Phaser
             | InternalEffectType::Flanger
+            | InternalEffectType::Tremolo
             | InternalEffectType::Clipper
             | InternalEffectType::Bitcrusher
             | InternalEffectType::Chorus => "InternalEffectMode::none",
@@ -2731,6 +2805,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             InternalEffectType::Delay => "delay",
             InternalEffectType::Phaser => "phaser",
             InternalEffectType::Flanger => "flanger",
+            InternalEffectType::Tremolo => "tremolo",
             InternalEffectType::Clipper => "clipper",
             InternalEffectType::Saturator(SaturatorMode::Tape) => "saturatorTape",
             InternalEffectType::Saturator(SaturatorMode::Drive) => "saturatorDrive",

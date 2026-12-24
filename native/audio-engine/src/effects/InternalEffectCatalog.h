@@ -24,6 +24,7 @@ enum class InternalEffectKind {
     delay,
     phaser,
     flanger,
+    tremolo,
     clipper,
     saturator,
     bitcrusher,
@@ -238,6 +239,18 @@ inline constexpr std::array<InternalParameterSpec, 9> flangerParameters {{
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
 
+/// Tremolo Note Division in label order.
+inline constexpr std::array<double, 12> tremoloNoteDivisionChoiceValues {{16.0, 8.0, 4.0, 3.0, 2.0, 1.3333333333333333, 1.5, 1.0, 0.6666666666666666, 0.75, 0.5, 0.25}};
+/// Tremolo parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 6> tremoloParameters {{
+    {"sync", "Sync", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, {}, false},
+    {"rate_hz", "Rate", ParameterUnit::hz, 0.05, 20.0, 4.0, ParameterCurve::log2, 0, {}, true},
+    {"note_division", "Note Division", ParameterUnit::discrete, 0.0, 11.0, 10.0, ParameterCurve::discrete, 12, tremoloNoteDivisionChoiceValues, false},
+    {"depth", "Depth", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"stereo_phase_deg", "Stereo Phase", ParameterUnit::degrees, 0.0, 180.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
 /// Clipper parameters in projection index order.
 inline constexpr std::array<InternalParameterSpec, 5> clipperParameters {{
     {"boost_db", "Boost", ParameterUnit::db, 0.0, 18.0, 0.0, ParameterCurve::linear, 0, {}, true},
@@ -329,7 +342,7 @@ struct InternalEffectSpec final {
     std::span<const InternalParameterSpec> parameters;
 };
 
-inline constexpr std::array<InternalEffectSpec, 19> internalEffectCatalog{{
+inline constexpr std::array<InternalEffectSpec, 20> internalEffectCatalog{{
     {{InternalEffectKind::eq, InternalEffectMode::none}, "eq", "EQ", false, false, eqParameters},
     {{InternalEffectKind::compressor, InternalEffectMode::clean}, "compressor:clean", "Compressor", true, true, compressorCleanParameters},
     {{InternalEffectKind::compressor, InternalEffectMode::character}, "compressor:character", "Compressor", false, true, compressorCharacterParameters},
@@ -341,6 +354,7 @@ inline constexpr std::array<InternalEffectSpec, 19> internalEffectCatalog{{
     {{InternalEffectKind::delay, InternalEffectMode::none}, "delay", "Delay", false, false, delayParameters},
     {{InternalEffectKind::phaser, InternalEffectMode::none}, "phaser", "Phaser", false, false, phaserParameters},
     {{InternalEffectKind::flanger, InternalEffectMode::none}, "flanger", "Flanger", false, false, flangerParameters},
+    {{InternalEffectKind::tremolo, InternalEffectMode::none}, "tremolo", "Tremolo", false, false, tremoloParameters},
     {{InternalEffectKind::clipper, InternalEffectMode::none}, "clipper", "Clipper", false, false, clipperParameters},
     {{InternalEffectKind::saturator, InternalEffectMode::tape}, "saturator:tape", "Saturator", false, false, saturatorTapeParameters},
     {{InternalEffectKind::saturator, InternalEffectMode::drive}, "saturator:drive", "Saturator", false, false, saturatorDriveParameters},

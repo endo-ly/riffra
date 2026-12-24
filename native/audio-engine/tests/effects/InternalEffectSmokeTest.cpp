@@ -53,6 +53,8 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
             return {"rate_hz", 5.0};
         case InternalEffectKindSpec::flanger:
             return {"depth", 100.0};
+        case InternalEffectKindSpec::tremolo:
+            return {"depth", 100.0};
         case InternalEffectKindSpec::clipper:
             return {"boost_db", 12.0};
         case InternalEffectKindSpec::saturator:

@@ -135,6 +135,7 @@ enum class InternalEffectKindSpec {
     delay,
     phaser,
     flanger,
+    tremolo,
     clipper,
     saturator,
     bitcrusher,
@@ -192,6 +193,8 @@ inline juce::String internalEffectKindName(const InternalEffectKindSpec kind) {
             return "phaser";
         case InternalEffectKindSpec::flanger:
             return "flanger";
+        case InternalEffectKindSpec::tremolo:
+            return "tremolo";
         case InternalEffectKindSpec::clipper:
             return "clipper";
         case InternalEffectKindSpec::saturator:

@@ -17,6 +17,7 @@ export const NATIVE_EFFECTS: readonly NativeEffectChoice[] = [
   { effectType: { kind: 'delay' }, label: 'Delay' },
   { effectType: { kind: 'phaser' }, label: 'Phaser' },
   { effectType: { kind: 'flanger' }, label: 'Flanger' },
+  { effectType: { kind: 'tremolo' }, label: 'Tremolo' },
   { effectType: { kind: 'clipper' }, label: 'Clipper' },
   { effectType: { kind: 'saturator', mode: 'tape' }, label: 'Saturator' },
   { effectType: { kind: 'bitcrusher' }, label: 'Bitcrusher' },
