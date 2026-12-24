@@ -17,6 +17,7 @@
 #include <windows.h>
 #endif
 
+#include "contract/generated/ExecutionGraph.gen.hpp"
 #include "plugins/TimelineTimebase.h"
 #include "timeline/TimelineEngine.h"
 
@@ -156,9 +157,11 @@ private:
 #endif
 };
 
-OfflineRenderer::OfflineRenderer(Plan renderPlan,
+OfflineRenderer::OfflineRenderer(Plan renderPlan, GainReductionTraces gainReductionTraces,
                                  std::unique_ptr<TimelineEngine> timelineEngine) noexcept
-    : plan(std::move(renderPlan)), engine(std::move(timelineEngine)) {}
+    : plan(std::move(renderPlan)),
+      traces(std::move(gainReductionTraces)),
+      engine(std::move(timelineEngine)) {}
 
 OfflineRenderer::~OfflineRenderer() = default;
 
@@ -178,8 +181,8 @@ std::unique_ptr<OfflineRenderer> OfflineRenderer::prepare(const OfflineRenderReq
         error = "Offline Render request is invalid.";
         return nullptr;
     }
-    if (!request.captures.empty() && (request.normalize || !request.stems.empty())) {
-        error = "Capture requires an unnormalized capture-only output.";
+    if (!request.captures.empty() && request.normalize) {
+        error = "Capture requires an unnormalized output.";
         return nullptr;
     }
     TimelineTimebase timelineTimebase;
@@ -218,8 +221,7 @@ std::unique_ptr<OfflineRenderer> OfflineRenderer::prepare(const OfflineRenderReq
         error = "Offline Render range has no samples.";
         return nullptr;
     }
-    if (request.stems.empty() && request.captures.empty() &&
-        !destination.getParentDirectory().createDirectory()) {
+    if (request.captures.empty() && !destination.getParentDirectory().createDirectory()) {
         error = "Offline Render output directory could not be created.";
         return nullptr;
     }
@@ -233,27 +235,27 @@ std::unique_ptr<OfflineRenderer> OfflineRenderer::prepare(const OfflineRenderReq
     if (timelineEngine->loadSnapshot(renderSnapshot, formats, sampleRate, blockSize, error) !=
         SnapshotLoadResult::prepared)
         return nullptr;
-    if (!request.stems.empty()) {
-        std::vector<OfflineCaptureTarget> targets;
-        for (const auto& stem : request.stems) {
-            if (!juce::File(stem.destination).getParentDirectory().createDirectory()) {
-                error = "Stem output directory could not be created: " + stem.destination;
-                return nullptr;
-            }
-            targets.push_back({OfflineCaptureKind::track, stem.trackId});
-        }
-        if (!timelineEngine->prepareOutputCapture(targets, error)) return nullptr;
-    }
+    const auto createCaptureDirectory = [&error](const juce::String& path) {
+        if (juce::File(path).getParentDirectory().createDirectory()) return true;
+        error = "Capture output directory could not be created: " + path;
+        return false;
+    };
     if (!request.captures.empty()) {
         std::vector<OfflineCaptureTarget> targets;
         for (const auto& capture : request.captures) {
-            if (!juce::File(capture.destination).getParentDirectory().createDirectory()) {
-                error = "Capture output directory could not be created: " + capture.destination;
-                return nullptr;
-            }
+            if (!createCaptureDirectory(capture.destination)) return nullptr;
             targets.push_back(capture.target);
         }
         if (!timelineEngine->prepareOutputCapture(targets, error)) return nullptr;
+    }
+    GainReductionTraces traces;
+    for (const auto& reduction : request.gainReductions) {
+        if (!createCaptureDirectory(reduction.destination)) return nullptr;
+        traces.push_back(std::make_unique<effects::GainReductionTrace>(
+            startSample, outputEndSample - startSample,
+            effects::GainReductionTrace::hopFramesFor(sampleRate)));
+        if (!timelineEngine->attachGainReductionTrace(reduction.deviceId, *traces.back(), error))
+            return nullptr;
     }
     const auto status = timelineEngine->status();
     const auto latencySamples = status.graph.has_value()
@@ -270,8 +272,8 @@ std::unique_ptr<OfflineRenderer> OfflineRenderer::prepare(const OfflineRenderReq
     const auto automationWarnings =
         status.graph ? status.graph->automationWarnings : std::vector<juce::String>{};
     Plan renderPlan{destination,
-                    request.stems,
                     request.captures,
+                    request.gainReductions,
                     sampleRate,
                     blockSize,
                     startSample,
@@ -285,7 +287,23 @@ std::unique_ptr<OfflineRenderer> OfflineRenderer::prepare(const OfflineRenderReq
                     latencySamples,
                     automationWarnings};
     return std::unique_ptr<OfflineRenderer>(
-        new OfflineRenderer(std::move(renderPlan), std::move(timelineEngine)));
+        new OfflineRenderer(std::move(renderPlan), std::move(traces), std::move(timelineEngine)));
+}
+
+juce::String OfflineRenderer::gainReductionDocument(const std::size_t index) const {
+    const auto& trace = *traces[index];
+    const wire::GainReductionTrace document{
+        1,
+        plan.gainReductions[index].deviceId,
+        static_cast<std::uint32_t>(plan.sampleRate),
+        static_cast<std::uint64_t>(plan.outputEndSample - plan.startSample),
+        static_cast<std::uint32_t>(effects::GainReductionTrace::hopFramesFor(plan.sampleRate)),
+        trace.peakDb(),
+        trace.averageDb()};
+    // Four decimals keep a long song compact and resolve far below audible differences.
+    return juce::JSON::toString(
+        wire::encodeGainReductionTrace(document),
+        juce::JSON::FormatOptions{}.withSpacing(juce::JSON::Spacing::none).withMaxDecimalPlaces(4));
 }
 
 bool OfflineRenderer::warmUpPlugins() {
@@ -362,8 +380,8 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
             }
         }
     } outputs;
-    auto addOutput = [&](const juce::File& destination) {
-        if ((!plan.stems.empty() || !plan.captures.empty()) && destination.exists()) {
+    const auto addOutput = [&](const juce::File& destination) {
+        if (!plan.captures.empty() && destination.exists()) {
             error = "Render output already exists: " + destination.getFullPathName();
             return false;
         }
@@ -374,19 +392,24 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
         output.normalized = destination.getSiblingFile(destination.getFileName() + ".normalized");
         output.partial.deleteFile();
         output.normalized.deleteFile();
-        output.writer = createWriter(output.partial, plan.sampleRate, error);
-        if (output.writer == nullptr) return false;
         return true;
     };
-    if (!plan.captures.empty()) {
-        for (const auto& capture : plan.captures)
-            if (!addOutput(juce::File(capture.destination))) return false;
-    } else if (plan.stems.empty()) {
-        if (!addOutput(plan.destination)) return false;
+    const auto addWave = [&](const juce::File& destination) {
+        if (!addOutput(destination)) return false;
+        auto& output = outputs.files.back();
+        output.writer = createWriter(output.partial, plan.sampleRate, error);
+        return output.writer != nullptr;
+    };
+    if (plan.captures.empty()) {
+        if (!addWave(plan.destination)) return false;
     } else {
-        for (const auto& stem : plan.stems)
-            if (!addOutput(juce::File(stem.destination))) return false;
+        for (const auto& capture : plan.captures)
+            if (!addWave(juce::File(capture.destination))) return false;
     }
+    // The WAVs come first in request order, followed by the gain reduction documents.
+    const auto waveCount = outputs.files.size();
+    for (const auto& reduction : plan.gainReductions)
+        if (!addOutput(juce::File(reduction.destination))) return false;
 
     juce::AudioBuffer<float> buffer(2, plan.blockSize);
     // Latency compensation shifts produced audio later in the callback stream, so the write
@@ -411,21 +434,18 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
                 std::min<std::int64_t>(plan.blockSize, plan.processingEnd - position));
             buffer.clear();
             engine->mix(buffer.getArrayOfWritePointers(), 2, count);
-            if (plan.stems.empty())
-                engine->applyMasterGain(buffer.getArrayOfWritePointers(), 2, count,
-                                        plan.masterGainDb);
+            engine->applyMasterGain(buffer.getArrayOfWritePointers(), 2, count, plan.masterGainDb);
             const auto stop = std::min(writeEnd, position + count);
             const auto from = std::max(writeBegin, position);
             if (stop > from) {
                 const auto offsetInBlock = static_cast<int>(from - position);
                 const auto writeCount = static_cast<int>(stop - from);
-                for (std::size_t i = 0; i < outputs.files.size(); ++i) {
+                for (std::size_t i = 0; i < waveCount; ++i) {
                     auto& output = outputs.files[i];
-                    const auto master = !plan.captures.empty() &&
-                                        plan.captures[i].target.kind == OfflineCaptureKind::master;
-                    const auto& source = master || (plan.stems.empty() && plan.captures.empty())
-                                             ? buffer
-                                             : engine->captureBuffer(i);
+                    const auto writesMaster =
+                        plan.captures.empty() ||
+                        plan.captures[i].target.kind == OfflineCaptureKind::master;
+                    const auto& source = writesMaster ? buffer : engine->captureBuffer(i);
                     if (const auto invalid =
                             scanOutput(source, offsetInBlock, writeCount, output.peak)) {
                         const auto frame = static_cast<double>(writtenFrames) + *invalid;
@@ -462,6 +482,14 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
         return false;
     }
 
+    for (std::size_t index = 0; index < plan.gainReductions.size(); ++index) {
+        const auto& output = outputs.files[waveCount + index];
+        if (!output.partial.replaceWithText(gainReductionDocument(index))) {
+            error = "Gain reduction could not be written: " + output.destination.getFullPathName();
+            return false;
+        }
+    }
+
     for (auto& output : outputs.files) {
         const auto normalizationGain =
             plan.normalize && output.peak > 0.0f ? 0.98f / output.peak : 1.0f;
@@ -474,7 +502,8 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
                 return false;
             }
         } else if (!output.partial.moveFileTo(output.destination)) {
-            error = "Offline Render WAV could not be finalized.";
+            error = "Offline Render output could not be finalized: " +
+                    output.destination.getFullPathName();
             return false;
         }
         output.published = true;

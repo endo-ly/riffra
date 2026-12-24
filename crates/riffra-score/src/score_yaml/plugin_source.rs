@@ -5,19 +5,63 @@ use base64::Engine as _;
 use riffra_api::output::{PluginEntry, PluginRole, PluginStateSnapshot};
 use riffra_core::Vst3Plugin;
 
+/// What a plugin the catalog cannot select means to the caller.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UnresolvedPlugins {
+    /// The Score cannot be used without it.
+    Reject,
+    /// The Score stays readable, and a warning names the plugin.
+    Report,
+}
+
+/// The plugin one Score use names.
 pub(super) struct ResolvedPlugin {
-    pub(super) entry: PluginEntry,
+    pub(super) name: String,
+    /// The catalog entry, or `None` when the catalog cannot select the plugin.
+    pub(super) entry: Option<PluginEntry>,
     pub(super) plugin: Vst3Plugin,
+}
+
+impl ResolvedPlugin {
+    /// Stands in for a plugin the catalog cannot select. No Host opens it.
+    pub(super) fn unresolved(vst3: &Vst3Spec) -> Self {
+        let mut plugin = Vst3Plugin::new(vst3.plugin.clone());
+        plugin.plugin_identifier = vst3.identifier.clone();
+        plugin.disabled_placeholder = true;
+        Self {
+            name: vst3.plugin.clone(),
+            entry: None,
+            plugin,
+        }
+    }
+}
+
+/// The `vst3` field a plugin could not be resolved from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ResolveField {
+    Plugin,
+    State,
+    Patch,
+}
+
+impl ResolveField {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Plugin => "plugin",
+            Self::State => "state",
+            Self::Patch => "patch",
+        }
+    }
 }
 
 #[derive(Debug)]
 pub(super) struct ResolveError {
-    pub(super) field: &'static str,
+    pub(super) field: ResolveField,
     pub(super) message: String,
 }
 
 impl ResolveError {
-    fn new(field: &'static str, message: impl ToString) -> Self {
+    fn new(field: ResolveField, message: impl ToString) -> Self {
         Self {
             field,
             message: message.to_string(),
@@ -39,33 +83,36 @@ pub(super) fn resolve_plugin(
         vst3.identifier.as_deref(),
         role,
     )
-    .map_err(|error| ResolveError::new("plugin", error))?;
+    .map_err(|error| ResolveError::new(ResolveField::Plugin, error))?;
     let mut plugin = Vst3Plugin::new(entry.path.clone());
     plugin.plugin_identifier = entry.identifier.clone();
     if let Some(path) = &vst3.state {
         let path = super::import::local_input_path(base, path)
-            .map_err(|error| ResolveError::new("state", error))?;
+            .map_err(|error| ResolveError::new(ResolveField::State, error))?;
         super::import::record_dependency(dependencies, &path)
-            .map_err(|error| ResolveError::new("state", error))?;
+            .map_err(|error| ResolveError::new(ResolveField::State, error))?;
         let bytes = std::fs::read(&path).map_err(|error| {
             ResolveError::new(
-                "state",
+                ResolveField::State,
                 format!("could not read plugin state {}: {error}", path.display()),
             )
         })?;
         let snapshot: PluginStateSnapshot = serde_json::from_slice(&bytes).map_err(|error| {
             ResolveError::new(
-                "state",
+                ResolveField::State,
                 format!("invalid plugin state {}: {error}", path.display()),
             )
         })?;
         riffra_catalog::plugins::validate_plugin_state(&snapshot, &entry)
-            .map_err(|error| ResolveError::new("state", error))?;
+            .map_err(|error| ResolveError::new(ResolveField::State, error))?;
         if let Some(data) = &snapshot.state_data {
             base64::engine::general_purpose::STANDARD
                 .decode(data)
                 .map_err(|error| {
-                    ResolveError::new("state", format!("invalid plugin state base64: {error}"))
+                    ResolveError::new(
+                        ResolveField::State,
+                        format!("invalid plugin state base64: {error}"),
+                    )
                 })?;
         }
         plugin.parameter_values = snapshot.parameter_values;
@@ -77,11 +124,15 @@ pub(super) fn resolve_plugin(
                 plugin.state_data.as_deref(),
                 &vst3.patch,
             )
-            .map_err(|error| ResolveError::new("patch", error))?
+            .map_err(|error| ResolveError::new(ResolveField::Patch, error))?
             .into(),
         );
     }
-    Ok(ResolvedPlugin { entry, plugin })
+    Ok(ResolvedPlugin {
+        name: entry.name.clone(),
+        entry: Some(entry),
+        plugin,
+    })
 }
 
 #[cfg(test)]

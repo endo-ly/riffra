@@ -5,6 +5,7 @@ use riffra_api::output::{HistoryDiff, ProjectActivationResult, ProjectState, Sco
 use riffra_api::{ControlOutput, ProjectCommand};
 use riffra_control::{ErrorCode, ProtocolError};
 use riffra_core::{CanonicalState, CommitSource, CreativeSession, Origin};
+use riffra_score::instrument::InstrumentDefinitions;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -29,18 +30,6 @@ pub(super) fn dispatch(
             ),
             current.sequence,
         )),
-        ProjectCommand::ProjectExportVisual(params) => Ok((
-            ControlOutput::VisualExport(
-                riffra_score::visual::export(
-                    &current.session,
-                    &current.work,
-                    &state.showcase_resources_root,
-                    &params,
-                )
-                .map_err(command_error)?,
-            ),
-            current.sequence,
-        )),
         ProjectCommand::ProjectVisualSnapshot(_) => Ok((
             ControlOutput::VisualSnapshot(
                 riffra_score::visual::snapshot_optional(&current.session, &current.work)
@@ -61,9 +50,12 @@ pub(super) fn dispatch(
             ),
             current.sequence,
         )),
-        ProjectCommand::ProjectRebuildScore(_) | ProjectCommand::ProjectExportScore(_) => Err(
-            command_error("long-running Project commands require staged dispatch"),
-        ),
+        ProjectCommand::ProjectRebuildScore(_)
+        | ProjectCommand::ProjectExportScore(_)
+        | ProjectCommand::ProjectExportVisual(_)
+        | ProjectCommand::ProjectExportEvents(_) => Err(command_error(
+            "long-running Project commands require staged dispatch",
+        )),
         ProjectCommand::ProjectCreate(params) => {
             let writer = context.writer();
             ensure_switch_allowed(state)?;
@@ -229,6 +221,14 @@ pub(super) fn dispatch_read(
     }
 }
 
+fn instrument_definitions(state: &HostState) -> InstrumentDefinitions<'_> {
+    InstrumentDefinitions::new(
+        &state.built_in_instruments,
+        &state.data_root,
+        &state.binaries.sonalloy,
+    )
+}
+
 pub(super) fn dispatch_staged(
     state: &HostState,
     command: ProjectCommand,
@@ -298,6 +298,31 @@ pub(super) fn dispatch_staged(
                 sequence,
             ))
         }
+        ProjectCommand::ProjectExportVisual(params) => Ok((
+            ControlOutput::VisualExport(
+                riffra_score::visual::export(
+                    &current.session,
+                    &current.work,
+                    &state.showcase_resources_root,
+                    &instrument_definitions(state),
+                    &params,
+                )
+                .map_err(command_error)?,
+            ),
+            current.sequence,
+        )),
+        ProjectCommand::ProjectExportEvents(params) => Ok((
+            ControlOutput::EventsExport(
+                projects::export_events(
+                    &current.session,
+                    &current.work,
+                    &instrument_definitions(state),
+                    &params,
+                )
+                .map_err(command_error)?,
+            ),
+            current.sequence,
+        )),
         _ => Err(command_error(
             "project command does not support staged dispatch",
         )),

@@ -24,7 +24,7 @@ pub use messages::{RenderMessage, SidecarError};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Protocol version announced by `ready` and required by every sidecar request.
-pub const SIDECAR_PROTOCOL_VERSION: u32 = 7;
+pub const SIDECAR_PROTOCOL_VERSION: u32 = 8;
 
 /// Maximum number of line bytes copied into protocol diagnostics.
 const DIAGNOSTIC_LINE_LIMIT: usize = 256;

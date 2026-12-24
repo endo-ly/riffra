@@ -43,6 +43,10 @@
       "group": "execution"
     },
     {
+      "name": "GainReductionTrace",
+      "group": "execution"
+    },
+    {
       "name": "GraphPluginState",
       "group": "execution"
     },
@@ -438,7 +442,26 @@
           "required": [
             "kind",
             "id"
-          ]
+          ],
+          "description": "Track output after its effects, fader, and pan."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/TrackId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "trackSource"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "description": "Signal entering the Track's effect chain: its instrument or Clips."
         },
         {
           "type": "object",
@@ -470,6 +493,42 @@
             "kind"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "effectInput"
+            }
+          },
+          "required": [
+            "kind",
+            "deviceId"
+          ],
+          "description": "Main input one effect receives."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "effectOutput"
+            }
+          },
+          "required": [
+            "kind",
+            "deviceId"
+          ],
+          "description": "Output of one effect, before the owning channel's fader."
         }
       ],
       "description": "A post-processing output observed during an offline render."
@@ -1292,6 +1351,61 @@
         "automation"
       ],
       "description": "Executable timeline state shared by live playback and offline rendering."
+    },
+    "GainReductionTrace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "deviceId": {
+          "$ref": "#/$defs/DeviceId"
+        },
+        "sampleRate": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "frames": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "hopFrames": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "peakDb": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "description": "Deepest reduction inside each hop."
+        },
+        "averageDb": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "description": "Mean reduction of each hop."
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "deviceId",
+        "sampleRate",
+        "frames",
+        "hopFrames",
+        "peakDb",
+        "averageDb"
+      ],
+      "description": "Gain reduction of one effect over a Capture, aligned with the WAVs written beside it.\n\nValue `i` covers the WAV frames from `i * hop_frames`. Values are zero or below, in dB."
     },
     "GraphAudioClip": {
       "type": "object",
@@ -2836,6 +2950,23 @@
         "destination"
       ]
     },
+    "OfflineGainReductionOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deviceId": {
+          "$ref": "#/$defs/DeviceId"
+        },
+        "destination": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "destination"
+      ],
+      "description": "Native effect whose gain reduction is written as a [`GainReductionTrace`] file."
+    },
     "OfflineRenderEnvelope": {
       "oneOf": [
         {
@@ -2890,27 +3021,13 @@
             "outputs": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/OfflineStemOutput"
+                "$ref": "#/$defs/OfflineCaptureOutput"
               }
             },
-            "kind": {
-              "type": "string",
-              "const": "stems"
-            }
-          },
-          "required": [
-            "kind",
-            "outputs"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "outputs": {
+            "gainReductions": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/OfflineCaptureOutput"
+                "$ref": "#/$defs/OfflineGainReductionOutput"
               }
             },
             "kind": {
@@ -2920,7 +3037,8 @@
           },
           "required": [
             "kind",
-            "outputs"
+            "outputs",
+            "gainReductions"
           ]
         }
       ]
@@ -2982,22 +3100,6 @@
         "renderMode"
       ],
       "description": "A request sent to `riffra-engine --render`."
-    },
-    "OfflineStemOutput": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "trackId": {
-          "$ref": "#/$defs/TrackId"
-        },
-        "destination": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "trackId",
-        "destination"
-      ]
     },
     "PanLaw": {
       "type": "string",

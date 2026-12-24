@@ -1,6 +1,8 @@
 //! Params of Project container commands.
 
+use super::runtime::RenderRange;
 use super::score::ScoreSpecTopic;
+use riffra_core::TrackId;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use ts_rs::TS;
@@ -107,4 +109,18 @@ pub struct ProjectExportScoreParams {
 pub struct ProjectExportVisualParams {
     /// Folder to create; it must not exist.
     pub path: PathBuf,
+}
+
+/// Writes what one built-in Instrument plays as a Sonalloy event sequence.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct ProjectExportEventsParams {
+    /// JSON file to create; it must not exist.
+    pub path: PathBuf,
+    pub track_id: TrackId,
+    #[serde(default)]
+    pub range: RenderRange,
+    /// Frame rate the event positions use; defaults to 48000.
+    pub sample_rate: Option<u32>,
 }

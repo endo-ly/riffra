@@ -5,8 +5,7 @@ use riffra_api::output::{
 };
 use riffra_api::params::AutomationEvaluateParams;
 use riffra_core::{
-    AutomationInterpolation, AutomationLane, AutomationTarget, BusMixParameter, CreativeSession,
-    ProjectTimebase, TrackMixParameter,
+    AutomationInterpolation, AutomationTarget, BusMixParameter, CreativeSession, TrackMixParameter,
 };
 
 const MAX_POINTS: usize = 4096;
@@ -38,11 +37,27 @@ pub(super) fn evaluate(
         .automation_lanes
         .iter()
         .find(|lane| lane.target == params.target);
-    let (unit, static_value) = static_value(session, &params.target);
+    let static_value = static_value(session, &params.target);
+    let amplitude = lane.is_some_and(|lane| {
+        matches!(
+            lane.interpolation,
+            AutomationInterpolation::LinearAmplitude { .. }
+        )
+    });
     let prepared = lane
-        .map(|lane| prepare_lane(lane, timebase, params.sample_rate))
-        .transpose()?;
-    if prepared.as_ref().is_none_or(|points| points.is_empty()) && static_value.is_none() {
+        .map(|lane| lane.breakpoints(timebase))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(seconds, value)| {
+            let value = if amplitude {
+                10.0_f64.powf(value / 20.0)
+            } else {
+                value
+            };
+            Ok((sample_at(seconds, params.sample_rate)?, value as f32))
+        })
+        .collect::<Result<Vec<_>, DispatchError>>()?;
+    if prepared.is_empty() && static_value.is_none() {
         return Err(DispatchError::invalid_request(
             "device parameter has no automation lane",
         ));
@@ -58,17 +73,14 @@ pub(super) fn evaluate(
         }
         None => AutomationEvaluationInterpolation::Static,
     };
-    let amplitude = matches!(
-        interpolation,
-        AutomationEvaluationInterpolation::LinearAmplitude { .. }
-    );
     let step = matches!(interpolation, AutomationEvaluationInterpolation::Step);
     let mut points = Vec::with_capacity(boundaries.len() - 1);
     for tick in boundaries.into_iter().take_while(|tick| *tick != end) {
-        let sample = sample_at(timebase, tick.0, params.sample_rate)?;
-        let value = match prepared.as_deref().filter(|points| !points.is_empty()) {
-            Some(points) => f64::from(value_at(points, sample, step, amplitude)),
-            None => static_value.expect("static value validated"),
+        let sample = sample_at(timebase.ticks_to_seconds(tick.0), params.sample_rate)?;
+        let value = if prepared.is_empty() {
+            static_value.expect("static value validated")
+        } else {
+            f64::from(value_at(&prepared, sample, step, amplitude))
         };
         points.push(AutomationEvaluationPoint {
             position: timebase
@@ -80,118 +92,62 @@ pub(super) fn evaluate(
         });
     }
     Ok(AutomationEvaluation {
+        unit: AutomationValueUnit::of(&params.target),
         target: params.target,
-        unit,
         sample_rate: params.sample_rate,
         interpolation,
         points,
     })
 }
 
-fn static_value(
-    session: &CreativeSession,
-    target: &AutomationTarget,
-) -> (AutomationValueUnit, Option<f64>) {
+fn static_value(session: &CreativeSession, target: &AutomationTarget) -> Option<f64> {
     let arrangement = &session.arrangement;
     match target {
         AutomationTarget::TrackMix {
             track_id,
             parameter,
-        } => {
-            let track = arrangement
-                .tracks
-                .iter()
-                .find(|track| track.id == *track_id)
-                .expect("target validated");
-            match parameter {
-                TrackMixParameter::Volume => (AutomationValueUnit::Db, Some(track.gain_db)),
-                TrackMixParameter::Pan => (AutomationValueUnit::Pan, Some(track.pan)),
-            }
-        }
-        AutomationTarget::BusMix { bus_id, parameter } => {
-            let bus = arrangement
-                .mixer
-                .buses
-                .iter()
-                .find(|bus| bus.id == *bus_id)
-                .expect("target validated");
-            match parameter {
-                BusMixParameter::Gain => (AutomationValueUnit::Db, Some(bus.gain_db)),
-                BusMixParameter::Pan => (AutomationValueUnit::Pan, Some(bus.pan)),
-            }
-        }
-        AutomationTarget::MasterGain => (AutomationValueUnit::Db, Some(session.settings.master_db)),
-        AutomationTarget::SendLevel { send_id } => (
-            AutomationValueUnit::Db,
-            Some(
-                arrangement
-                    .mixer
-                    .sends
-                    .iter()
-                    .find(|send| send.id == *send_id)
-                    .expect("target validated")
-                    .level_db,
-            ),
-        ),
-        AutomationTarget::SidechainSendLevel { sidechain_send_id } => (
-            AutomationValueUnit::Db,
-            Some(
-                arrangement
-                    .mixer
-                    .sidechain_sends
-                    .iter()
-                    .find(|send| send.id == *sidechain_send_id)
-                    .expect("target validated")
-                    .level_db,
-            ),
-        ),
-        AutomationTarget::DeviceParameter { .. } => (AutomationValueUnit::Normalized, None),
+        } => arrangement
+            .tracks
+            .iter()
+            .find(|track| track.id == *track_id)
+            .map(|track| match parameter {
+                TrackMixParameter::Volume => track.gain_db,
+                TrackMixParameter::Pan => track.pan,
+            }),
+        AutomationTarget::BusMix { bus_id, parameter } => arrangement
+            .mixer
+            .buses
+            .iter()
+            .find(|bus| bus.id == *bus_id)
+            .map(|bus| match parameter {
+                BusMixParameter::Gain => bus.gain_db,
+                BusMixParameter::Pan => bus.pan,
+            }),
+        AutomationTarget::MasterGain => Some(session.settings.master_db),
+        AutomationTarget::SendLevel { send_id } => arrangement
+            .mixer
+            .sends
+            .iter()
+            .find(|send| send.id == *send_id)
+            .map(|send| send.level_db),
+        AutomationTarget::SidechainSendLevel { sidechain_send_id } => arrangement
+            .mixer
+            .sidechain_sends
+            .iter()
+            .find(|send| send.id == *sidechain_send_id)
+            .map(|send| send.level_db),
+        AutomationTarget::DeviceParameter { .. } => None,
     }
 }
 
-fn sample_at(timebase: &ProjectTimebase, tick: u64, rate: u32) -> Result<u64, DispatchError> {
-    let sample = timebase.ticks_to_seconds(tick) * f64::from(rate);
+fn sample_at(seconds: f64, rate: u32) -> Result<u64, DispatchError> {
+    let sample = seconds * f64::from(rate);
     if !sample.is_finite() || sample >= (i64::MAX - i64::from(i32::MAX)) as f64 {
         return Err(DispatchError::invalid_request(
             "automation position exceeds the sample range",
         ));
     }
     Ok(sample.round() as u64)
-}
-
-fn prepare_lane(
-    lane: &AutomationLane,
-    timebase: &ProjectTimebase,
-    rate: u32,
-) -> Result<Vec<(u64, f32)>, DispatchError> {
-    let mut points: Vec<(u64, f32)> = Vec::new();
-    for point in &lane.points {
-        let sample = sample_at(timebase, point.tick.0, rate)?;
-        if let AutomationInterpolation::LinearAmplitude { duration_seconds } = lane.interpolation {
-            let value = 10.0_f64.powf(point.value / 20.0) as f32;
-            if let Some(previous) = points.last().map(|point| point.1) {
-                while points.last().is_some_and(|point| point.0 >= sample) {
-                    points.pop();
-                }
-                let duration = (duration_seconds * f64::from(rate)).round().max(1.0);
-                if !duration.is_finite()
-                    || duration >= i64::MAX as f64
-                    || sample > i64::MAX as u64 - duration as u64
-                {
-                    return Err(DispatchError::invalid_request(
-                        "automation transition exceeds the sample range",
-                    ));
-                }
-                points.push((sample, previous));
-                points.push((sample + duration as u64, value));
-            } else {
-                points.push((sample, value));
-            }
-        } else {
-            points.push((sample, point.value.max(-1000.0) as f32));
-        }
-    }
-    Ok(points)
 }
 
 fn value_at(points: &[(u64, f32)], sample: u64, step: bool, amplitude: bool) -> f32 {
@@ -223,7 +179,7 @@ fn value_at(points: &[(u64, f32)], sample: u64, step: bool, amplitude: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_core::{AutomationPoint, TimelineTick, Track};
+    use riffra_core::{AutomationLane, AutomationPoint, TimelineTick, Track};
 
     #[test]
     fn evaluation_uses_static_mix_values_and_sampled_lane_interpolation() {
@@ -277,14 +233,6 @@ mod tests {
             })
             .collect(),
         });
-        let prepared = prepare_lane(
-            &session.arrangement.automation_lanes[0],
-            &session.arrangement.timebase,
-            100,
-        )
-        .unwrap();
-        assert_eq!(prepared, [(0, 1.0), (50, 1.0), (75, 0.5), (125, 0.25)]);
-        assert!((value_at(&prepared, 100, false, true) - -8.519_375).abs() < 0.0001);
         let result = evaluate(
             &session,
             AutomationEvaluateParams {
@@ -302,7 +250,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             [50, 63, 75, 88]
         );
-        assert!((result.points[2].value - -6.0206).abs() < 0.0001);
+        // The second transition cuts the first one short, so 0.5 is reached at sample 75.
+        let interrupted = [1.0, 0.74, 0.5, 0.435].map(|gain: f64| 20.0 * gain.log10());
+        for (point, expected) in result.points.iter().zip(interrupted) {
+            assert!((point.value - expected).abs() < 0.0001);
+        }
         assert_eq!(value_at(&[(0, -3.0), (50, -9.0)], 25, true, false), -3.0);
         assert_eq!(value_at(&[(0, -3.0), (50, -9.0)], 25, false, false), -6.0);
         assert_eq!(value_at(&[(0, -3.0), (50, -9.0)], 50, true, false), -9.0);

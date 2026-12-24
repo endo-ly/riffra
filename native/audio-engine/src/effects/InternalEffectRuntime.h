@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 
+#include "GainReductionTrace.h"
 #include "InternalDspPrimitives.h"
 #include "InternalEffectProcessor.h"
 #include "InternalEffectRegistry.h"
@@ -82,6 +83,11 @@ public:
         return specification->reportsGainReduction;
     }
     [[nodiscard]] effects::InternalGainReduction consumeGainReduction() noexcept override;
+    /// Records the gain reduction of every played segment into `trace` instead of the meters.
+    /// `contentLatency` spans from the chain input to this effect's output. Call while the audio
+    /// thread is not processing; `trace` must outlive the processing that follows.
+    void attachGainReductionTrace(effects::GainReductionTrace* trace,
+                                  std::int64_t contentLatency) noexcept;
 
 private:
     InternalEffectRuntime(const NativeEffectSpec& device,
@@ -121,6 +127,8 @@ private:
     std::atomic<float> peakReductionDb{0.0f};
     std::atomic<float> averageReductionDb{0.0f};
     std::atomic<bool> driven{false};
+    effects::GainReductionTrace* gainReductionTrace = nullptr;
+    std::int64_t traceContentLatency = 0;
 };
 
 }  // namespace riffra

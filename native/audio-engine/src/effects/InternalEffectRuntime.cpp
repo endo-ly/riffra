@@ -350,6 +350,13 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
             averageReductionDb.store(0.0f, std::memory_order_release);
             return;
         }
+        if (gainReductionTrace != nullptr) {
+            const auto reduction = processor->consumeGainReduction();
+            // Segments a block boundary split share their grid position, so they reach one hop.
+            if (playing)
+                gainReductionTrace->record(timelineSample + offset - phase - traceContentLatency,
+                                           segment, reduction);
+        }
         if (fullyDry) {
             copySource(delayedChannels, dryChannelCount, outputChannels, channelCount, offset,
                        segment);
@@ -370,6 +377,7 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
         offset += segment;
         phase = (phase + segment) % effects::kControlGridSamples;
     }
+    if (gainReductionTrace != nullptr) return;
     const auto reduction = processor->consumeGainReduction();
     peakReductionDb.store(reduction.peakDb, std::memory_order_release);
     averageReductionDb.store(reduction.averageDb, std::memory_order_release);
@@ -414,6 +422,12 @@ void InternalEffectRuntime::reset() noexcept {
 effects::InternalGainReduction InternalEffectRuntime::consumeGainReduction() noexcept {
     return {peakReductionDb.load(std::memory_order_acquire),
             averageReductionDb.load(std::memory_order_acquire)};
+}
+
+void InternalEffectRuntime::attachGainReductionTrace(effects::GainReductionTrace* const trace,
+                                                     const std::int64_t contentLatency) noexcept {
+    gainReductionTrace = trace;
+    traceContentLatency = contentLatency;
 }
 
 }  // namespace riffra

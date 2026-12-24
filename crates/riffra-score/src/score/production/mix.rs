@@ -670,15 +670,8 @@ pub(in crate::score) fn expand_ducking(plan: &mut ScorePlan) -> Result<()> {
     let Some(mix) = &plan.mix else {
         return Ok(());
     };
-    let targets: BTreeSet<&str> = mix.ducking.iter().map(|item| item.to.as_str()).collect();
     let mut lanes = Vec::new();
-    for target in targets {
-        let entries: Vec<(usize, &Ducking)> = mix
-            .ducking
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| item.to == target)
-            .collect();
+    for entries in ducking_by_target(mix) {
         validate_ducking(plan, mix, &entries)?;
         lanes.extend(ducking_lanes(plan, mix, &entries)?);
     }
@@ -688,6 +681,50 @@ pub(in crate::score) fn expand_ducking(plan: &mut ScorePlan) -> Result<()> {
         .automation
         .extend(lanes);
     Ok(())
+}
+
+/// Groups the ducking declarations, with their index, by the track they duck.
+fn ducking_by_target(mix: &Mix) -> Vec<Vec<(usize, &Ducking)>> {
+    let mut targets = BTreeMap::<&str, Vec<_>>::new();
+    for (index, item) in mix.ducking.iter().enumerate() {
+        targets.entry(&item.to).or_default().push((index, item));
+    }
+    targets.into_values().collect()
+}
+
+/// A track that ducks under the notes of one trigger instrument.
+pub(crate) struct DuckedTrack<'a> {
+    pub(crate) from: &'a str,
+    pub(crate) to: &'a str,
+    pub(crate) dips: Vec<DuckingDip>,
+}
+
+/// One trigger note and the recovery it starts, in plan ticks.
+pub(crate) struct DuckingDip {
+    pub(crate) start_tick: u64,
+    /// Where the recovery completes unless another dip interrupts it.
+    pub(crate) end_tick: u64,
+    pub(crate) depth_db: f64,
+    /// Index of the declaration in effect.
+    declaration: usize,
+}
+
+/// Returns every track a compiled Score ducks.
+pub(crate) fn ducked_tracks(plan: &ScorePlan) -> Result<Vec<DuckedTrack<'_>>> {
+    let Some(mix) = &plan.mix else {
+        return Ok(Vec::new());
+    };
+    ducking_by_target(mix)
+        .into_iter()
+        .map(|entries| {
+            let first = entries[0].1;
+            Ok(DuckedTrack {
+                from: &first.from,
+                to: &first.to,
+                dips: ducking_dips(plan, &entries)?,
+            })
+        })
+        .collect()
 }
 
 /// Whether `id` names a kit track.
@@ -791,6 +828,59 @@ fn occurrence_numbers(plan: &ScorePlan) -> Vec<usize> {
         .collect()
 }
 
+/// Finds the declaration in effect at every trigger note and how long its dip lasts.
+fn ducking_dips(plan: &ScorePlan, entries: &[(usize, &Ducking)]) -> Result<Vec<DuckingDip>> {
+    let numbers = occurrence_numbers(plan);
+    // A declaration naming the occurrence wins over its section, which wins over the whole song.
+    let scopes: Vec<_> = plan
+        .sections
+        .iter()
+        .zip(numbers)
+        .map(|(occurrence, number)| {
+            entries
+                .iter()
+                .filter(|(_, item)| {
+                    item.section
+                        .as_ref()
+                        .is_none_or(|section| *section == occurrence.section)
+                        && item.occurrence.is_none_or(|n| n == number)
+                })
+                .max_by_key(|(_, item)| (item.section.is_some(), item.occurrence.is_some()))
+                .copied()
+        })
+        .collect();
+    let mut triggers: Vec<u64> = plan
+        .lanes
+        .iter()
+        .filter(|lane| lane.id == entries[0].1.from)
+        .flat_map(|lane| &lane.pattern.events)
+        .filter_map(|event| match event {
+            MusicalEvent::Note { tick, .. } => Some(*tick),
+            _ => None,
+        })
+        .collect();
+    triggers.sort_unstable();
+    triggers.dedup();
+
+    triggers
+        .into_iter()
+        .filter_map(|tick| {
+            let section = plan.sections.iter().position(|occurrence| {
+                (occurrence.start_tick..occurrence.end_tick).contains(&tick)
+            })?;
+            scopes[section].map(|declaration| (tick, declaration))
+        })
+        .map(|(tick, (declaration, item))| {
+            Ok(DuckingDip {
+                start_tick: tick,
+                end_tick: tick + time::tick(&item.release_quarters, plan.ticks_per_beat)?,
+                depth_db: item.depth_db,
+                declaration,
+            })
+        })
+        .collect()
+}
+
 fn ducking_lanes(
     plan: &ScorePlan,
     mix: &Mix,
@@ -816,53 +906,14 @@ fn ducking_lanes(
     } else {
         Owner::Instrument(first.to.clone())
     };
-    let numbers = occurrence_numbers(plan);
-    // A declaration naming the occurrence wins over its section, which wins over the whole song.
-    let scopes: Vec<_> = plan
-        .sections
-        .iter()
-        .zip(&numbers)
-        .map(|(occurrence, number)| {
-            entries
-                .iter()
-                .filter(|(_, item)| {
-                    item.section
-                        .as_ref()
-                        .is_none_or(|section| *section == occurrence.section)
-                        && item.occurrence.is_none_or(|n| n == *number)
-                })
-                .max_by_key(|(_, item)| (item.section.is_some(), item.occurrence.is_some()))
-                .copied()
-        })
-        .collect();
-    let mut triggers: Vec<u64> = plan
-        .lanes
-        .iter()
-        .filter(|lane| lane.id == first.from)
-        .flat_map(|lane| &lane.pattern.events)
-        .filter_map(|event| match event {
-            MusicalEvent::Note { tick, .. } => Some(*tick),
-            _ => None,
-        })
-        .collect();
-    triggers.sort_unstable();
-    triggers.dedup();
-
     let mut points: Vec<(u64, f64)> = Vec::new();
     // The trigger, its dipped value, and the tick where its release completes.
     let mut previous: Option<(u64, f64, u64)> = None;
-    for tick in triggers {
-        let Some((index, item)) = plan
-            .sections
-            .iter()
-            .position(|occurrence| (occurrence.start_tick..occurrence.end_tick).contains(&tick))
-            .and_then(|section| scopes[section])
-        else {
-            continue;
-        };
+    for dip in ducking_dips(plan, entries)? {
+        let tick = dip.start_tick;
         let ducked = gain(
-            base + item.depth_db,
-            &format!("mix.ducking[{index}].depth_db"),
+            base + dip.depth_db,
+            &format!("mix.ducking[{}].depth_db", dip.declaration),
         )?;
         if let Some((previous_tick, previous_value, previous_end)) = previous {
             if previous_end < tick {
@@ -879,11 +930,7 @@ fn ducking_lanes(
             points.push((tick - 1, base));
         }
         points.push((tick, ducked));
-        previous = Some((
-            tick,
-            ducked,
-            tick + time::tick(&item.release_quarters, plan.ticks_per_beat)?,
-        ));
+        previous = Some((tick, ducked, dip.end_tick));
     }
     if let Some((_, _, end)) = previous.filter(|(_, _, end)| *end < plan.length_ticks) {
         points.push((end, base));
@@ -893,7 +940,7 @@ fn ducking_lanes(
     Ok(plan
         .sections
         .iter()
-        .zip(numbers)
+        .zip(occurrence_numbers(plan))
         .filter_map(|(occurrence, number)| {
             let points: Vec<_> = points
                 .iter()

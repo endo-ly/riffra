@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <memory>
@@ -85,6 +86,62 @@ bool renderTestSnapshot(const ExecutionGraph& graph, juce::AudioFormatManager& f
     const auto renderer = OfflineRenderer::prepare(request, formats, error);
     return renderer != nullptr && renderer->render(formats, result, error);
 }
+
+/// Files of one offline capture, read back in request order.
+struct TestCapture final {
+    /// Left channel of every captured WAV.
+    std::vector<std::vector<float>> waves;
+    std::vector<wire::GainReductionTrace> gainReductions;
+};
+
+bool renderTestCapture(const ExecutionGraph& graph, juce::AudioFormatManager& formats,
+                       const juce::File& directory, const std::uint64_t startTick,
+                       const std::uint64_t endTick, const std::uint32_t blockSize,
+                       const std::vector<OfflineCaptureTarget>& targets,
+                       const std::vector<juce::String>& gainReductionDevices, TestCapture& capture,
+                       juce::String& error) {
+    OfflineRenderRequestSpec request;
+    request.graph = graph;
+    request.startTick = startTick;
+    request.endTick = endTick;
+    request.sampleRate = 48'000;
+    request.blockSize = blockSize;
+    const auto filePath = [&directory](const std::size_t index, const char* extension) {
+        return directory.getChildFile(juce::String(index) + extension).getFullPathName();
+    };
+    for (const auto& target : targets)
+        request.captures.push_back({target, filePath(request.captures.size(), ".wav")});
+    for (const auto& deviceId : gainReductionDevices)
+        request.gainReductions.push_back(
+            {deviceId, filePath(request.gainReductions.size(), ".json")});
+    const auto renderer = OfflineRenderer::prepare(request, formats, error);
+    OfflineRenderer::Result result;
+    if (renderer == nullptr || !renderer->render(formats, result, error)) return false;
+    for (const auto& output : request.captures) {
+        const auto reader = std::unique_ptr<juce::AudioFormatReader>(
+            formats.createReaderFor(juce::File(output.destination)));
+        if (reader == nullptr) return false;
+        const auto frames = static_cast<int>(reader->lengthInSamples);
+        juce::AudioBuffer<float> samples(2, frames);
+        if (!reader->read(&samples, 0, frames, 0, true, true)) return false;
+        capture.waves.emplace_back(samples.getReadPointer(0), samples.getReadPointer(0) + frames);
+    }
+    for (const auto& output : request.gainReductions)
+        if (!wire::decodeGainReductionTrace(juce::JSON::parse(juce::File(output.destination)),
+                                            "trace", capture.gainReductions.emplace_back(), error))
+            return false;
+    return true;
+}
+
+/// Frame of the largest absolute sample.
+std::ptrdiff_t peakFrame(const std::vector<float>& samples) {
+    return std::max_element(samples.begin(), samples.end(),
+                            [](const float left, const float right) {
+                                return std::abs(left) < std::abs(right);
+                            }) -
+           samples.begin();
+}
+
 bool writePcmWave(const juce::File& file, const std::uint32_t sampleRate,
                   const std::uint16_t channels, const std::uint32_t frames,
                   const std::int16_t sample) {
@@ -398,12 +455,14 @@ bool writeFloatWave(const juce::File& file, const std::vector<float>& samples) {
     return writer->writeFromFloatArrays(channels.data(), 2, static_cast<int>(samples.size()));
 }
 
-TimelineSnapshotSpec makeAudioClipSnapshot(const juce::File& file, const std::uint64_t frames) {
+TimelineSnapshotSpec makeAudioClipSnapshot(
+    const juce::File& file, const std::uint64_t frames,
+    const TakeVariantSpec takeVariant = TakeVariantSpec::processed) {
     auto snapshot = makeTestSnapshot();
     auto track = makeAudioTrack("track:audio");
-    track.audioClips.push_back(AudioClipSpec{
-        "clip:audio", file.getFullPathName(), 48'000, 0, frames, frames, 48'000, 0, 0, 0,
-        FadeShapeSpec::equalPower, 0.0, 0.0, TakeVariantSpec::processed, false, false});
+    track.audioClips.push_back(
+        AudioClipSpec{"clip:audio", file.getFullPathName(), 48'000, 0, frames, frames, 48'000, 0, 0,
+                      0, FadeShapeSpec::equalPower, 0.0, 0.0, takeVariant, false, false});
     snapshot.graph.tracks.push_back(std::move(track));
     return snapshot;
 }

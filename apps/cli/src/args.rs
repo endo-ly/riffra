@@ -1857,8 +1857,10 @@ pub enum ProjectCommand {
     Export(ProjectExportArgs),
     /// Write the active project as a Score YAML song folder.
     ExportScore(ProjectExportScoreArgs),
-    /// Write the active project's visual snapshot and the renderer that draws it into a new folder.
+    /// Write the active project's visual snapshot, its production data (controls, effects, routing, automation, ducking), and the renderer that draws it into a new folder.
     ExportVisual(ProjectExportVisualArgs),
+    /// Write the notes and controls one built-in instrument track plays as an event sequence for `sonalloy render events`.
+    ExportEvents(ProjectExportEventsArgs),
     /// Import a project file from disk and make it active.
     Import(ProjectImportArgs),
     /// Create and activate an editable project from Score YAML.
@@ -2047,6 +2049,33 @@ pub struct ProjectExportVisualArgs {
     /// Also render the full arrangement to `master.wav` inside the folder and wait for completion (requires --attach).
     #[arg(long)]
     pub with_audio: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectExportEventsArgs {
+    /// JSON file to create; it must not exist.
+    pub path: PathBuf,
+    /// Track whose built-in instrument plays the events; its mute is ignored.
+    #[arg(long)]
+    pub track_id: TrackId,
+    /// Exported range: `entire-arrangement` (default) or `loop-range`; supplying --start and --end selects a time range, which cannot be combined with `loop-range`.
+    #[arg(long, default_value = "entire-arrangement", value_parser = ["entire-arrangement", "loop-range"])]
+    pub range: String,
+    /// Range start as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; must be provided together with --end.
+    #[arg(long)]
+    pub start: Option<String>,
+    /// Range end as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; must be provided together with --start.
+    #[arg(long)]
+    pub end: Option<String>,
+    /// Score section name to export; requires --occurrence and cannot be combined with --start, --end, or --range loop-range.
+    #[arg(long)]
+    pub section: Option<String>,
+    /// One-based occurrence of --section among Score regions with the same name.
+    #[arg(long)]
+    pub occurrence: Option<u32>,
+    /// Frame rate the event positions use; pass the same rate to `sonalloy render events`. Defaults to 48000.
+    #[arg(long)]
+    pub sample_rate: Option<u32>,
 }
 
 #[derive(Debug, Args)]
@@ -2687,7 +2716,7 @@ pub struct AnalysisLevelsArgs {
     /// Optional exclusive end position in bar:beat notation.
     #[arg(long)]
     pub end: Option<String>,
-    /// Select master, mixdown, track:<id>, or bus:<id>; omit to measure every source.
+    /// Select master, mixdown, track:<id>, track-source:<id>, bus:<id>, effect-input:<id>, or effect-output:<id>; omit to measure every source.
     #[arg(long)]
     pub source: Option<String>,
     /// Wait for the background Job to finish.
@@ -3115,15 +3144,36 @@ pub struct RenderCaptureArgs {
     /// Wait for the background Job to finish.
     #[arg(long)]
     pub wait: bool,
-    /// Track output to capture; may be repeated.
+    /// Capture every Track output, including Tracks that stay silent; cannot be combined with --track-id.
+    #[arg(long)]
+    pub all_tracks: bool,
+    /// Track output after its effects, fader, and pan; may be repeated.
     #[arg(long)]
     pub track_id: Vec<TrackId>,
+    /// Signal entering a Track's effect chain: its instrument or Clips. Processed recordings join after the effects and are not part of it. May be repeated.
+    #[arg(long, value_name = "TRACK_ID")]
+    pub track_source: Vec<TrackId>,
+    /// Capture every Group and Return output; cannot be combined with --bus-id.
+    #[arg(long)]
+    pub all_buses: bool,
     /// Group or Return output to capture; may be repeated.
     #[arg(long)]
     pub bus_id: Vec<String>,
     /// Include the final Master output.
     #[arg(long)]
     pub master: bool,
+    /// Main input one effect receives, before it processes it; compare with --effect-output to judge what the effect changes. May be repeated.
+    #[arg(long, value_name = "DEVICE_ID")]
+    pub effect_input: Vec<DeviceId>,
+    /// Output of one effect, before the fader of the Track, Bus, or Master that owns it; may be repeated.
+    #[arg(long, value_name = "DEVICE_ID")]
+    pub effect_output: Vec<DeviceId>,
+    /// Record the gain reduction of one compressor, gate, or limiter as a JSON time series beside the WAVs; may be repeated.
+    #[arg(long, value_name = "DEVICE_ID")]
+    pub gain_reduction: Vec<DeviceId>,
+    /// Record the gain reduction of every active effect that reports it, to find where dynamics work too hard or not at all; cannot be combined with --gain-reduction.
+    #[arg(long)]
+    pub all_gain_reductions: bool,
     /// Render the entire arrangement or the enabled loop range.
     #[arg(long, default_value = "entire-arrangement", value_parser = ["entire-arrangement", "loop-range"])]
     pub range: String,
@@ -3133,7 +3183,13 @@ pub struct RenderCaptureArgs {
     /// Exclusive time-selection end in bar:beat notation; requires --start.
     #[arg(long)]
     pub end: Option<String>,
-    /// Copy completed WAVs and `render.json` to this directory, creating it when missing and never replacing files.
+    /// Score section name to capture; requires --occurrence and cannot be combined with --start, --end, or --range loop-range.
+    #[arg(long)]
+    pub section: Option<String>,
+    /// One-based occurrence of --section among Score regions with the same name.
+    #[arg(long)]
+    pub occurrence: Option<u32>,
+    /// Copy the completed files and `render.json` to this directory, creating it when missing and never replacing files.
     #[arg(long)]
     pub output_directory: Option<PathBuf>,
 }
@@ -4020,6 +4076,22 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
             ProjectCommand::ExportVisual(args) => {
                 Project::ProjectExportVisual(ProjectExportVisualParams { path: args.path }).into()
             }
+            ProjectCommand::ExportEvents(args) => {
+                Project::ProjectExportEvents(ProjectExportEventsParams {
+                    path: args.path,
+                    track_id: args.track_id,
+                    range: render_range(
+                        args.range,
+                        args.start,
+                        args.end,
+                        args.section,
+                        args.occurrence,
+                        "/range",
+                    )?,
+                    sample_rate: args.sample_rate,
+                })
+                .into()
+            }
             ProjectCommand::ImportScore(args) => {
                 let mut bindings = std::collections::BTreeMap::new();
                 for (id, path) in args.bindings {
@@ -4310,33 +4382,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
         },
         CliCommand::Analysis { command } => match command {
             AnalysisCommand::Levels(args) => {
-                let source = args
-                    .source
-                    .map(|source| {
-                        if source == "master" {
-                            Ok(LevelSource::Master)
-                        } else if source == "mixdown" {
-                            Ok(LevelSource::Mixdown {
-                                rendered_track_id: None,
-                            })
-                        } else if let Some(id) =
-                            source.strip_prefix("track:").filter(|id| !id.is_empty())
-                        {
-                            Ok(LevelSource::Track {
-                                id: id
-                                    .parse()
-                                    .map_err(|error: riffra_core::DomainError| error.to_string())?,
-                            })
-                        } else if let Some(id) =
-                            source.strip_prefix("bus:").filter(|id| !id.is_empty())
-                        {
-                            Ok(LevelSource::Bus { id: id.into() })
-                        } else {
-                            Err("source must be master, mixdown, track:<id>, or bus:<id>"
-                                .to_string())
-                        }
-                    })
-                    .transpose()?;
+                let source = args.source.as_deref().map(level_source).transpose()?;
                 Runtime::AnalysisLevels(AnalysisLevelsParams {
                     render_id: args.render_id,
                     grid: text("/grid", args.grid)?,
@@ -4472,21 +4518,42 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
             RenderCommand::Stems(args) => render_stems(args)?,
             RenderCommand::Remix(args) => render_remix(args)?,
             RenderCommand::Capture(args) => {
-                let mut targets = args
+                let targets = args
                     .track_id
                     .into_iter()
                     .map(|id| CaptureTarget::Track { id })
+                    .chain(
+                        args.track_source
+                            .into_iter()
+                            .map(|id| CaptureTarget::TrackSource { id }),
+                    )
                     .chain(args.bus_id.into_iter().map(|id| CaptureTarget::Bus { id }))
-                    .collect::<Vec<_>>();
-                if args.master {
-                    targets.push(CaptureTarget::Master);
-                }
-                if !(1..=16).contains(&targets.len()) {
-                    return Err("capture requires 1 to 16 targets".into());
-                }
+                    .chain(args.master.then_some(CaptureTarget::Master))
+                    .chain(
+                        args.effect_input
+                            .into_iter()
+                            .map(|device_id| CaptureTarget::EffectInput { device_id }),
+                    )
+                    .chain(
+                        args.effect_output
+                            .into_iter()
+                            .map(|device_id| CaptureTarget::EffectOutput { device_id }),
+                    )
+                    .collect();
                 Runtime::RenderCapture(RenderCaptureParams {
                     targets,
-                    range: render_range(args.range, args.start, args.end, None, None, "/range")?,
+                    all_tracks: args.all_tracks,
+                    all_buses: args.all_buses,
+                    gain_reduction: args.gain_reduction,
+                    all_gain_reductions: args.all_gain_reductions,
+                    range: render_range(
+                        args.range,
+                        args.start,
+                        args.end,
+                        args.section,
+                        args.occurrence,
+                        "/range",
+                    )?,
                     output_directory: args
                         .output_directory
                         .map(|path| path.to_string_lossy().into_owned()),
@@ -4701,6 +4768,30 @@ fn render_remix(args: RenderRemixArgs) -> Result<ControlCommand, RequestError> {
             .map(|path| path.to_string_lossy().into_owned()),
     })
     .into())
+}
+
+fn level_source(source: &str) -> Result<LevelSource, String> {
+    fn typed<T: std::str::FromStr<Err = riffra_core::DomainError>>(id: &str) -> Result<T, String> {
+        id.parse().map_err(|error: T::Err| error.to_string())
+    }
+    match source.split_once(':') {
+        None if source == "master" => Ok(LevelSource::Master),
+        None if source == "mixdown" => Ok(LevelSource::Mixdown {
+            rendered_track_id: None,
+        }),
+        Some(("track", id)) if !id.is_empty() => Ok(LevelSource::Track { id: typed(id)? }),
+        Some(("track-source", id)) if !id.is_empty() => {
+            Ok(LevelSource::TrackSource { id: typed(id)? })
+        }
+        Some(("bus", id)) if !id.is_empty() => Ok(LevelSource::Bus { id: id.into() }),
+        Some(("effect-input", id)) if !id.is_empty() => Ok(LevelSource::EffectInput {
+            device_id: typed(id)?,
+        }),
+        Some(("effect-output", id)) if !id.is_empty() => Ok(LevelSource::EffectOutput {
+            device_id: typed(id)?,
+        }),
+        _ => Err("source must be master, mixdown, track:<id>, track-source:<id>, bus:<id>, effect-input:<id>, or effect-output:<id>".into()),
+    }
 }
 
 fn render_range(
@@ -5475,13 +5566,21 @@ mod tests {
                 "track:1",
                 "--track-id",
                 "track:2",
+                "--track-source",
+                "track:1",
                 "--bus-id",
                 "bus:1",
                 "--master",
-                "--start",
-                "9:1",
-                "--end",
-                "13:1",
+                "--effect-input",
+                "device:1",
+                "--effect-output",
+                "device:1",
+                "--gain-reduction",
+                "device:1",
+                "--section",
+                "chorus",
+                "--occurrence",
+                "2",
             ])
             .unwrap(),
         );
@@ -5490,19 +5589,32 @@ mod tests {
             capture.params["targets"],
             json!([
                 {"kind":"track","id":"track:1"}, {"kind":"track","id":"track:2"},
-                {"kind":"bus","id":"bus:1"}, {"kind":"master"}
+                {"kind":"trackSource","id":"track:1"},
+                {"kind":"bus","id":"bus:1"}, {"kind":"master"},
+                {"kind":"effectInput","deviceId":"device:1"},
+                {"kind":"effectOutput","deviceId":"device:1"}
             ])
         );
+        assert_eq!(capture.params["gainReduction"], json!(["device:1"]));
         assert_eq!(
             capture.params["range"],
-            json!({"kind":"timeSelection","start":"9:1","end":"13:1"})
+            json!({"kind":"section","name":"chorus","occurrence":2})
         );
-        assert!(
-            Cli::try_parse_from(["riffra", "render", "capture"])
-                .unwrap()
-                .request()
-                .is_err()
+        let capture_all = wire(
+            Cli::try_parse_from([
+                "riffra",
+                "render",
+                "capture",
+                "--all-tracks",
+                "--all-buses",
+                "--all-gain-reductions",
+            ])
+            .unwrap(),
         );
+        assert_eq!(capture_all.params["targets"], json!([]));
+        for flag in ["allTracks", "allBuses", "allGainReductions"] {
+            assert_eq!(capture_all.params[flag], json!(true), "{flag}");
+        }
         let levels = wire(
             Cli::try_parse_from([
                 "riffra",
@@ -5513,7 +5625,7 @@ mod tests {
                 "--grid",
                 "1/16",
                 "--source",
-                "bus:bus:1",
+                "effect-output:device:1",
                 "--start",
                 "9:1",
                 "--end",
@@ -5523,7 +5635,10 @@ mod tests {
             .unwrap(),
         );
         assert_eq!(levels.name, "analysis.levels");
-        assert_eq!(levels.params["source"], json!({"kind":"bus","id":"bus:1"}));
+        assert_eq!(
+            levels.params["source"],
+            json!({"kind":"effectOutput","deviceId":"device:1"})
+        );
         assert_eq!(levels.params["grid"], "1/16");
     }
 

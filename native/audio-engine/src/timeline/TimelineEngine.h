@@ -28,6 +28,7 @@
 #include "contract/ExecutionGraph.h"
 #include "contract/LoadProgress.h"
 #include "contract/SidecarMessages.h"
+#include "effects/GainReductionTrace.h"
 #include "instruments/InstrumentRuntime.h"
 #include "instruments/SonalloyInstrumentRuntime.h"
 #include "plugins/PluginChain.h"
@@ -267,9 +268,14 @@ public:
 
     /// Returns a previously prepared offline output capture buffer.
     [[nodiscard]] const juce::AudioBuffer<float>& captureBuffer(std::size_t index) const noexcept;
-    /// Prepares aligned Track and Bus observation buffers for offline rendering.
+    /// Prepares observation buffers aligned with the Master output for offline rendering.
     bool prepareOutputCapture(const std::vector<OfflineCaptureTarget>& targets,
                               juce::String& error);
+    /// Records the gain reduction of one native effect, aligned with the output captures, while
+    /// the offline graph plays. `trace` must outlive this engine.
+    [[nodiscard]] bool attachGainReductionTrace(const juce::String& deviceId,
+                                                effects::GainReductionTrace& trace,
+                                                juce::String& error);
 
 private:
     friend class TimelineEngineTestPeer;
@@ -435,8 +441,10 @@ private:
     std::shared_ptr<CancellationToken> activeSnapshotLoad;
     PluginStepDispatch pluginStepDispatch;
     struct OutputCapture final {
-        TrackRuntime* track = nullptr;
-        MixerChannel* bus = nullptr;
+        /// Observed graph buffer; null for Master, which the renderer writes itself.
+        const juce::AudioBuffer<float>* source = nullptr;
+        /// Track whose Mute silences the capture.
+        const TrackRuntime* mutedBy = nullptr;
         MixRouteDelay delay;
         juce::AudioBuffer<float> scratch;
         juce::AudioBuffer<float> output;

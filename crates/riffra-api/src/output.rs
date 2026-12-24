@@ -10,6 +10,7 @@ mod device;
 mod host;
 mod job;
 mod library;
+mod production;
 mod project;
 mod recording;
 mod rig;
@@ -24,6 +25,7 @@ pub use device::*;
 pub use host::*;
 pub use job::*;
 pub use library::*;
+pub use production::*;
 pub use project::*;
 pub use recording::*;
 pub use rig::*;
@@ -87,6 +89,7 @@ pub enum ControlOutput {
     ScoreInspection(ScoreInspection),
     ScoreSpec(ScoreSpec),
     MidiExport(MidiExport),
+    EventsExport(EventsExport),
     VisualExport(VisualExport),
     VisualSnapshot(Option<VisualSnapshot>),
     InstrumentLibrary(Vec<InstrumentLibraryItem>),

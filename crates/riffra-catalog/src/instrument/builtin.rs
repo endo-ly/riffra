@@ -23,6 +23,7 @@ pub struct BuiltInInstrumentSummary {
 pub struct BuiltInInstrumentDefinition {
     pub summary: BuiltInInstrumentSummary,
     pub definition_json: String,
+    pub definition_path: PathBuf,
     pub base_dir: PathBuf,
 }
 
@@ -162,6 +163,7 @@ impl BuiltInInstrumentCatalog {
                         preview,
                     },
                     definition_json,
+                    definition_path,
                     base_dir,
                 },
             );

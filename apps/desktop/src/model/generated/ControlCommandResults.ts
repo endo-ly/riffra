@@ -147,6 +147,7 @@ export type ControlCommandResults = {
   'project.export': OutputValue<'projectExport'>;
   'project.export-score': OutputValue<'scoreExport'>;
   'project.export-visual': OutputValue<'visualExport'>;
+  'project.export-events': OutputValue<'eventsExport'>;
   'project.visual-snapshot': OutputValue<'visualSnapshot'>;
   'host.status': OutputValue<'hostStatus'>;
   'host.info': OutputValue<'hostInfo'>;

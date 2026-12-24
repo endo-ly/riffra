@@ -1,5 +1,5 @@
 use riffra_core::{ClipId, DeviceId, TrackId};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 /// A complete versioned timeline snapshot sent to the native audio engine.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -381,19 +381,19 @@ pub struct OfflineRenderRequest {
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum OfflineRenderOutput {
-    Mixdown { destination: String },
-    Stems { outputs: Vec<OfflineStemOutput> },
-    Capture { outputs: Vec<OfflineCaptureOutput> },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
-#[schemars(deny_unknown_fields)]
-#[serde(rename_all = "camelCase")]
-pub struct OfflineStemOutput {
-    pub track_id: TrackId,
-    pub destination: String,
+    Mixdown {
+        destination: String,
+    },
+    Capture {
+        outputs: Vec<OfflineCaptureOutput>,
+        gain_reductions: Vec<OfflineGainReductionOutput>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
@@ -402,6 +402,32 @@ pub struct OfflineStemOutput {
 pub struct OfflineCaptureOutput {
     pub target: riffra_api::params::CaptureTarget,
     pub destination: String,
+}
+
+/// Native effect whose gain reduction is written as a [`GainReductionTrace`] file.
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub struct OfflineGainReductionOutput {
+    pub device_id: DeviceId,
+    pub destination: String,
+}
+
+/// Gain reduction of one effect over a Capture, aligned with the WAVs written beside it.
+///
+/// Value `i` covers the WAV frames from `i * hop_frames`. Values are zero or below, in dB.
+#[derive(Clone, Debug, PartialEq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GainReductionTrace {
+    pub schema_version: u32,
+    pub device_id: DeviceId,
+    pub sample_rate: u32,
+    pub frames: u64,
+    pub hop_frames: u32,
+    /// Deepest reduction inside each hop.
+    pub peak_db: Vec<f64>,
+    /// Mean reduction of each hop.
+    pub average_db: Vec<f64>,
 }
 
 #[cfg(test)]
@@ -1005,7 +1031,29 @@ mod tests {
                                 target: riffra_api::params::CaptureTarget::Master,
                                 destination: "renders/master.wav".into(),
                             },
+                            OfflineCaptureOutput {
+                                target: riffra_api::params::CaptureTarget::TrackSource {
+                                    id: "track-audio".try_into().unwrap(),
+                                },
+                                destination: "renders/track-source.wav".into(),
+                            },
+                            OfflineCaptureOutput {
+                                target: riffra_api::params::CaptureTarget::EffectInput {
+                                    device_id: "device-compressor".try_into().unwrap(),
+                                },
+                                destination: "renders/compressor-input.wav".into(),
+                            },
+                            OfflineCaptureOutput {
+                                target: riffra_api::params::CaptureTarget::EffectOutput {
+                                    device_id: "device-compressor".try_into().unwrap(),
+                                },
+                                destination: "renders/compressor-output.wav".into(),
+                            },
                         ],
+                        gain_reductions: vec![OfflineGainReductionOutput {
+                            device_id: "device-compressor".try_into().unwrap(),
+                            destination: "renders/compressor.json".into(),
+                        }],
                     },
                     start_tick: 0,
                     end_tick: 7_680,

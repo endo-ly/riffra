@@ -148,6 +148,7 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/InternalEffectProcessor.h
   src/effects/InternalEffectRegistry.cpp
   src/effects/InternalEffectRegistry.h
+  src/effects/GainReductionTrace.h
   src/effects/InternalEffectRuntime.cpp
   src/effects/InternalEffectRuntime.h
   src/effects/LimiterProcessor.cpp

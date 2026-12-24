@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "effects/InternalEffectTestSupport.h"
 #include "support/TimelineTestSupport.h"
 
 namespace riffra {
@@ -1297,6 +1298,73 @@ TEST(MixerRoutingTest, KeepsBusAndMasterEffectsProcessingEveryOfflineBlock) {
     // Assert: an offline render never suspends the mixer chains.
     EXPECT_EQ(busTrace.processBlockCount, kBlocks);
     EXPECT_EQ(masterTrace.processBlockCount, kBlocks);
+}
+
+TEST(MixerRoutingTest, CapturesTheSignalAroundBusAndMasterEffects) {
+    // Arrange: a silent key Track with a longer latency makes the keyed Bus effect delay its
+    // main input. Bus and Master faders halve the signal after their effects.
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    test::TemporaryDirectory directory;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    constexpr auto kImpulseFrame = 1'000;
+    constexpr auto kHalfGainDb = -6.020599913;
+    std::vector<float> impulse(2'400, 0.0f);
+    impulse[kImpulseFrame] = 0.25f;
+    const auto source = directory.get().getChildFile("impulse.wav");
+    ASSERT_TRUE(writeFloatWave(source, impulse));
+    const auto limiterType = effects::test::effectType(effects::InternalEffectKind::limiter);
+    const auto compressorType = effects::test::effectType(effects::InternalEffectKind::compressor);
+    const auto limiter = [&](const char* id) {
+        return effects::test::nativeEffect(id, limiterType,
+                                           effects::test::defaultValues(limiterType));
+    };
+    auto graph = makeAudioClipSnapshot(source, impulse.size(), TakeVariantSpec::raw).graph;
+    graph.pluginWarmUpSeconds = 0.0;
+    graph.masterGainDb = kHalfGainDb;
+    graph.tracks.front().panLaw = "unityCenterStereo";
+    graph.tracks.front().outputBusId = "group";
+    auto key = makeAudioTrack("track:key");
+    key.effects = {limiter("fx:key:1"), limiter("fx:key:2"), limiter("fx:key:3")};
+    graph.tracks.push_back(key);
+    graph.mixer.buses = {{"group",
+                          MixBusKindSpec::group,
+                          kHalfGainDb,
+                          0.0,
+                          "unityCenterStereo",
+                          false,
+                          false,
+                          {limiter("fx:bus"), effects::test::nativeEffect(
+                                                  "fx:keyed", compressorType,
+                                                  effects::test::defaultValues(compressorType))}}};
+    graph.mixer.sidechainSends = {
+        {"send:key", "track:key", "fx:keyed", 0.0, SendPositionSpec::postFader, true}};
+    graph.mixer.masterEffects = {limiter("fx:master")};
+    const std::vector<std::pair<OfflineCaptureTarget, float>> expected{
+        {{OfflineCaptureKind::effectInput, "fx:bus"}, 0.25f},
+        {{OfflineCaptureKind::effectOutput, "fx:bus"}, 0.25f},
+        {{OfflineCaptureKind::effectInput, "fx:keyed"}, 0.25f},
+        {{OfflineCaptureKind::effectOutput, "fx:keyed"}, 0.25f},
+        {{OfflineCaptureKind::bus, "group"}, 0.125f},
+        {{OfflineCaptureKind::effectInput, "fx:master"}, 0.125f},
+        {{OfflineCaptureKind::effectOutput, "fx:master"}, 0.125f},
+        {{OfflineCaptureKind::master, {}}, 0.0625f}};
+    std::vector<OfflineCaptureTarget> targets;
+    for (const auto& [target, amplitude] : expected) targets.push_back(target);
+
+    // Act
+    TestCapture capture;
+    juce::String error;
+    ASSERT_TRUE(
+        renderTestCapture(graph, formats, directory.get(), 0, 240, 64, targets, {}, capture, error))
+        << error;
+
+    // Assert
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        SCOPED_TRACE(index);
+        EXPECT_EQ(peakFrame(capture.waves[index]), kImpulseFrame);
+        EXPECT_NEAR(capture.waves[index][kImpulseFrame], expected[index].second, 1.0e-4f);
+    }
 }
 
 }  // namespace riffra

@@ -491,16 +491,11 @@ struct RigProjectionSpec final {
     bool operator==(const RigProjectionSpec&) const = default;
 };
 
-struct OfflineStemOutputSpec final {
-    juce::String trackId;
-    juce::String destination;
-    bool operator==(const OfflineStemOutputSpec&) const = default;
-};
-
-enum class OfflineCaptureKind { track, bus, master };
+enum class OfflineCaptureKind { track, trackSource, bus, master, effectInput, effectOutput };
 
 struct OfflineCaptureTarget final {
     OfflineCaptureKind kind = OfflineCaptureKind::master;
+    /// Track, Bus, or Device ID that `kind` names; empty for Master.
     juce::String id;
     bool operator==(const OfflineCaptureTarget&) const = default;
 };
@@ -509,6 +504,12 @@ struct OfflineCaptureOutputSpec final {
     OfflineCaptureTarget target;
     juce::String destination;
     bool operator==(const OfflineCaptureOutputSpec&) const = default;
+};
+
+struct OfflineGainReductionOutputSpec final {
+    juce::String deviceId;
+    juce::String destination;
+    bool operator==(const OfflineGainReductionOutputSpec&) const = default;
 };
 
 /// Pacing of the offline render's production loop.
@@ -524,8 +525,8 @@ struct OfflineRenderRequestSpec final {
     bool normalize = false;
     double tailSeconds = 0.0;
     bool includeEndEvents = false;
-    std::vector<OfflineStemOutputSpec> stems;
     std::vector<OfflineCaptureOutputSpec> captures;
+    std::vector<OfflineGainReductionOutputSpec> gainReductions;
     /// Pacing of the production loop. Offline runs without wall-clock constraints; realtime
     /// runs at 1.0x speed so asynchronous synthesizers keep their pipeline fed.
     RenderMode renderMode = RenderMode::offline;

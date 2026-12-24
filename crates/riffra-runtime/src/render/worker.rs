@@ -3,8 +3,8 @@
 use crate::render::{OfflineRenderRequest, OfflineRenderTarget};
 use riffra_engine::audio::wire::{OfflineRenderEnvelope, RenderMessage, SIDECAR_PROTOCOL_VERSION};
 use riffra_engine::execution::{
-    OfflineCaptureOutput, OfflineRenderOutput, OfflineRenderRequest as OfflineRenderRequestSpec,
-    OfflineStemOutput,
+    OfflineCaptureOutput, OfflineGainReductionOutput, OfflineRenderOutput,
+    OfflineRenderRequest as OfflineRenderRequestSpec,
 };
 use std::{
     collections::VecDeque,
@@ -161,20 +161,21 @@ impl RenderWorker {
                     OfflineRenderTarget::Mixdown(destination) => OfflineRenderOutput::Mixdown {
                         destination: destination.to_string_lossy().into_owned(),
                     },
-                    OfflineRenderTarget::Stems(outputs) => OfflineRenderOutput::Stems {
-                        outputs: outputs
-                            .into_iter()
-                            .map(|(track_id, destination)| OfflineStemOutput {
-                                track_id: track_id.clone(),
-                                destination: destination.to_string_lossy().into_owned(),
-                            })
-                            .collect(),
-                    },
-                    OfflineRenderTarget::Captures(outputs) => OfflineRenderOutput::Capture {
+                    OfflineRenderTarget::Captures {
+                        outputs,
+                        gain_reductions,
+                    } => OfflineRenderOutput::Capture {
                         outputs: outputs
                             .into_iter()
                             .map(|(target, destination)| OfflineCaptureOutput {
                                 target,
+                                destination: destination.to_string_lossy().into_owned(),
+                            })
+                            .collect(),
+                        gain_reductions: gain_reductions
+                            .into_iter()
+                            .map(|(device_id, destination)| OfflineGainReductionOutput {
+                                device_id,
                                 destination: destination.to_string_lossy().into_owned(),
                             })
                             .collect(),

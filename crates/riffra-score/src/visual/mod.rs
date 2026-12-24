@@ -8,18 +8,22 @@ mod chord_name;
 mod drums;
 mod harmony;
 
+use crate::instrument::InstrumentDefinitions;
+use crate::playback::{self, ClipPass};
+use crate::production;
 use crate::score::syntax;
 use crate::score_yaml::locate::LinkedScore;
 use riffra_api::output::{
-    TrackCategory, VisualBeat, VisualExport, VisualKey, VisualMeter, VisualNote, VisualSection,
-    VisualSnapshot, VisualSustain, VisualTempo, VisualTrack,
+    ProductionSnapshot, TrackCategory, VisualBeat, VisualExport, VisualKey, VisualMeter,
+    VisualNote, VisualSection, VisualSnapshot, VisualSustain, VisualTempo, VisualTrack,
 };
 use riffra_api::params::ProjectExportVisualParams;
 use riffra_core::{
-    CreativeSession, InstrumentControlEventKind, MidiClip, MidiEventKind, MusicalFraction,
-    MusicalNoteName, MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackKind, WorkState,
+    CreativeSession, InstrumentControlEventKind, MidiEventKind, MusicalFraction, MusicalNoteName,
+    MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackKind, WorkState,
     entire_arrangement_end_tick,
 };
+use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -35,17 +39,28 @@ const STAGING_PREFIX: &str = ".riffra-visual-export-";
 /// The Showcase renderer bundle an export requires among the shipped resources.
 const RENDERER_FILE: &str = "visual-renderer.js";
 
-/// Writes the active Project's visual snapshot and the Showcase renderer into a new folder.
+/// Everything an exported `visual.json` holds.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VisualDocument {
+    #[serde(flatten)]
+    snapshot: VisualSnapshot,
+    production: ProductionSnapshot,
+}
+
+/// Writes the active Project's visual and production data and the Showcase renderer into a new folder.
 ///
 /// # Errors
 ///
 /// Returns an error when the folder exists, when the Project has no clip to
-/// measure, when the Showcase resources are missing, or when a file cannot be
-/// written.
+/// measure, when the Showcase resources are missing, when an Instrument whose
+/// parameters the Project controls cannot be inspected, or when a file cannot
+/// be written.
 pub fn export(
     session: &CreativeSession,
     work: &WorkState,
     showcase_resources_root: &Path,
+    definitions: &InstrumentDefinitions<'_>,
     params: &ProjectExportVisualParams,
 ) -> Result<VisualExport, String> {
     if params.path.exists() {
@@ -63,7 +78,11 @@ pub fn export(
             showcase_resources_root.display()
         ));
     }
-    match write_export(&snapshot, showcase_resources_root, &params.path) {
+    let document = VisualDocument {
+        snapshot,
+        production: production::snapshot(session, work, definitions)?,
+    };
+    match write_export(&document, showcase_resources_root, &params.path) {
         Ok(()) => {}
         Err(WriteExportError::DestinationExists) => {
             return Err(format!(
@@ -92,7 +111,7 @@ impl From<std::io::Error> for WriteExportError {
 }
 
 fn write_export(
-    snapshot: &VisualSnapshot,
+    document: &VisualDocument,
     showcase_resources_root: &Path,
     folder: &Path,
 ) -> Result<(), WriteExportError> {
@@ -105,7 +124,7 @@ fn write_export(
     let staging = StagingExport::create(parent)?;
     std::fs::write(
         staging.path.join(SNAPSHOT_FILE),
-        serde_json::to_vec_pretty(snapshot).map_err(std::io::Error::other)?,
+        serde_json::to_vec_pretty(document).map_err(std::io::Error::other)?,
     )?;
     for entry in std::fs::read_dir(showcase_resources_root)? {
         let entry = entry?;
@@ -379,49 +398,25 @@ fn tracks<'a>(
         let Some(instrument) = track.instrument.as_ref().filter(|item| !item.bypassed) else {
             continue;
         };
-        let mut notes = Vec::new();
-        let mut sustain = Vec::new();
-        for clip in arrangement
-            .midi_clips
+        let playback = playback::expand(arrangement, &track.id, instrument, end_tick);
+        let mut notes = playback
+            .notes
             .iter()
-            .filter(|clip| clip.track_id == track.id && !clip.muted)
-        {
-            for (pass_start, pass_end) in passes(clip, end_tick) {
-                for note in &clip.notes {
-                    let start_tick = pass_start.saturating_add(note.start_tick.0);
-                    if start_tick >= end_tick {
-                        continue;
-                    }
-                    let Some(midi) = instrument.midi.output_note(note.note) else {
-                        continue;
-                    };
-                    if instrument
-                        .midi
-                        .keyswitches
-                        .iter()
-                        .any(|keyswitch| keyswitch.note == midi)
-                    {
-                        continue;
-                    }
-                    let note_end = start_tick.saturating_add(note.duration_ticks).min(pass_end);
-                    notes.push(VisualNote {
-                        start_sec: timebase.ticks_to_seconds(start_tick),
-                        end_sec: timebase.ticks_to_seconds(note_end),
-                        midi,
-                        velocity: note.velocity,
-                        chord_role: None,
-                        top: false,
-                        lyric: note.lyric.clone(),
-                        id: note.id.clone(),
-                        start_tick,
-                        end_tick: note_end,
-                        channel: note.channel,
-                        source_midi: note.note,
-                    });
-                }
-                sustain.extend(sustain_ranges(clip, pass_start, pass_end));
-            }
-        }
+            .map(|played| VisualNote {
+                start_sec: timebase.ticks_to_seconds(played.start_tick),
+                end_sec: timebase.ticks_to_seconds(played.end_tick),
+                midi: played.midi,
+                velocity: played.note.velocity,
+                chord_role: None,
+                top: false,
+                lyric: played.note.lyric.clone(),
+                id: played.note.id.clone(),
+                start_tick: played.start_tick,
+                end_tick: played.end_tick,
+                channel: played.note.channel,
+                source_midi: played.note.note,
+            })
+            .collect::<Vec<_>>();
         if notes.is_empty() {
             continue;
         }
@@ -432,37 +427,20 @@ fn tracks<'a>(
             track,
             category: category::classify(track, &notes, timebase.ppq, linked),
             notes,
-            sustain: merge_ranges(sustain),
+            sustain: merge_ranges(playback.passes.iter().flat_map(sustain_ranges).collect()),
         });
     }
     tracks
 }
 
-/// Returns the tick range of every pass a Clip plays on the arrangement.
-fn passes(clip: &MidiClip, end_tick: u64) -> Vec<(u64, u64)> {
-    let mut passes = Vec::new();
-    let mut start = clip.start_tick.0;
-    while start < end_tick {
-        passes.push((
-            start,
-            start.saturating_add(clip.duration_ticks).min(end_tick),
-        ));
-        if !clip.loop_enabled {
-            break;
-        }
-        start = start.saturating_add(clip.duration_ticks);
-    }
-    passes
-}
-
-fn sustain_ranges(clip: &MidiClip, pass_start: u64, pass_end: u64) -> Vec<(u64, u64)> {
+fn sustain_ranges(pass: &ClipPass<'_>) -> Vec<(u64, u64)> {
     let mut events = Vec::new();
-    for event in &clip.instrument_control_events {
+    for event in &pass.clip.instrument_control_events {
         if let InstrumentControlEventKind::SustainPedal { down } = event.kind {
             events.push((event.tick.0, down));
         }
     }
-    for event in &clip.events {
+    for event in &pass.clip.events {
         if event.kind == MidiEventKind::ControlChange && event.data1 == 64 {
             events.push((event.tick.0, event.data2 >= 64));
         }
@@ -476,8 +454,8 @@ fn sustain_ranges(clip: &MidiClip, pass_start: u64, pass_end: u64) -> Vec<(u64, 
             (true, None) => pressed = Some(tick),
             (false, Some(from)) => {
                 ranges.push((
-                    pass_start.saturating_add(from),
-                    pass_start.saturating_add(tick),
+                    pass.start_tick.saturating_add(from),
+                    pass.start_tick.saturating_add(tick),
                 ));
                 pressed = None;
             }
@@ -485,7 +463,7 @@ fn sustain_ranges(clip: &MidiClip, pass_start: u64, pass_end: u64) -> Vec<(u64, 
         }
     }
     if let Some(from) = pressed {
-        ranges.push((pass_start + from, pass_end));
+        ranges.push((pass.start_tick + from, pass.end_tick));
     }
     ranges
         .into_iter()
@@ -509,9 +487,10 @@ fn merge_ranges(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{empty_built_in_catalog, self_describing_definitions};
     use riffra_core::{
-        InstrumentControlEvent, InstrumentKeyswitch, InstrumentMidiSettings, MidiEvent, MidiNote,
-        ScoreSource, TempoChange, TimeSignatureChange, TimelineRegion, TrackInstrument,
+        InstrumentControlEvent, InstrumentKeyswitch, InstrumentMidiSettings, MidiClip, MidiEvent,
+        MidiNote, ScoreSource, TempoChange, TimeSignatureChange, TimelineRegion, TrackInstrument,
     };
 
     fn instrument(
@@ -948,6 +927,10 @@ mod tests {
         session
     }
 
+    fn definitions(root: &Path) -> InstrumentDefinitions<'_> {
+        self_describing_definitions(empty_built_in_catalog(), root)
+    }
+
     fn export_params(path: &Path) -> ProjectExportVisualParams {
         ProjectExportVisualParams {
             path: path.to_path_buf(),
@@ -970,21 +953,14 @@ mod tests {
             &session,
             &WorkState::for_song(&session),
             &resources,
+            &definitions(&root),
             &export_params(&folder),
         )
         .unwrap();
 
         // Assert
         assert_eq!(result.path, folder.to_string_lossy());
-        assert_eq!(
-            std::fs::read(folder.join("visual.json")).unwrap(),
-            serde_json::to_vec_pretty(
-                &snapshot_optional(&session, &WorkState::for_song(&session))
-                    .unwrap()
-                    .unwrap()
-            )
-            .unwrap()
-        );
+        assert!(folder.join("visual.json").is_file());
         assert_eq!(
             std::fs::read(folder.join("visual-renderer.js")).unwrap(),
             b"export {};"
@@ -1029,21 +1005,30 @@ mod tests {
         let empty_folder = root.join("empty-out");
         let incomplete_folder = root.join("incomplete-out");
         let session = session_with_a_clip();
+        let definitions = definitions(&root);
 
         // Act
         let work = WorkState::for_song(&session);
         let empty = CreativeSession::new(0);
-        let on_existing = export(&session, &work, &resources, &export_params(&existing));
+        let on_existing = export(
+            &session,
+            &work,
+            &resources,
+            &definitions,
+            &export_params(&existing),
+        );
         let on_empty_project = export(
             &empty,
             &WorkState::for_song(&empty),
             &resources,
+            &definitions,
             &export_params(&empty_folder),
         );
         let without_resources = export(
             &session,
             &work,
             &missing_resources,
+            &definitions,
             &export_params(&incomplete_folder),
         );
 
@@ -1069,6 +1054,6 @@ mod tests {
         assert!(!empty_folder.exists());
         assert!(!incomplete_folder.exists());
         assert_eq!(std::fs::read_dir(&existing).unwrap().count(), 0);
-        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

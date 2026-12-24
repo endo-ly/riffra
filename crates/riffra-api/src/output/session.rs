@@ -2,11 +2,11 @@
 
 use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use riffra_core::{
-    AudioInputRoute, BusWork, CreativeSession, DeviceId, EffectDevice, HistoryState,
-    InstrumentMidiSettings, InstrumentMidiWarning, LoudnessMastering, MidiInputRoute, MixBus,
-    MixBusKind, MixdownSettings, Mixer, MonitoringState, MusicalDuration, MusicalPitch,
-    MusicalPosition, PanLaw, RenderConditions, Send, SidechainSend, Track, TrackId,
-    TrackInstrument, TrackInstrumentSource, TrackKind, TrackWork, WorkState,
+    AudioInputRoute, AutomationTarget, BusMixParameter, BusWork, CreativeSession, DeviceId,
+    EffectDevice, HistoryState, InstrumentMidiSettings, InstrumentMidiWarning, LoudnessMastering,
+    MidiInputRoute, MixBus, MixBusKind, MixdownSettings, Mixer, MonitoringState, MusicalDuration,
+    MusicalPitch, MusicalPosition, PanLaw, RenderConditions, Send, SidechainSend, Track, TrackId,
+    TrackInstrument, TrackInstrumentSource, TrackKind, TrackMixParameter, TrackWork, WorkState,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -154,6 +154,34 @@ pub enum AutomationValueUnit {
     Db,
     Pan,
     Normalized,
+}
+
+impl AutomationValueUnit {
+    /// Returns the unit the lanes of one target are stored in.
+    pub fn of(target: &AutomationTarget) -> Self {
+        match target {
+            AutomationTarget::TrackMix {
+                parameter: TrackMixParameter::Pan,
+                ..
+            }
+            | AutomationTarget::BusMix {
+                parameter: BusMixParameter::Pan,
+                ..
+            } => Self::Pan,
+            AutomationTarget::TrackMix {
+                parameter: TrackMixParameter::Volume,
+                ..
+            }
+            | AutomationTarget::BusMix {
+                parameter: BusMixParameter::Gain,
+                ..
+            }
+            | AutomationTarget::MasterGain
+            | AutomationTarget::SendLevel { .. }
+            | AutomationTarget::SidechainSendLevel { .. } => Self::Db,
+            AutomationTarget::DeviceParameter { .. } => Self::Normalized,
+        }
+    }
 }
 
 /// Interpolation applied to the scheduled values.
