@@ -204,7 +204,7 @@ jobs:
             native/audio-engine/build-tsan/sonalloy-cargo-target
             native/audio-engine/build-tsan/sonalloy-capi
             native/audio-engine/build-tsan/sonalloy-cli
-          key: ${{ runner.os }}-native-tsan-sonalloy-2026.12.12-v1
+          key: ${{ runner.os }}-native-tsan-sonalloy-2026.12.24-v1
 
       - uses: actions/cache@v6
         with:
@@ -292,7 +292,7 @@ jobs:
             native/audio-engine/build/sonalloy-cargo-target
             native/audio-engine/build/sonalloy-capi
             native/audio-engine/build/sonalloy-cli
-          key: ${{ runner.os }}-native-sonalloy-2026.12.12-v1
+          key: ${{ runner.os }}-native-sonalloy-2026.12.24-v1
 
       - uses: actions/cache@v6
         with:
