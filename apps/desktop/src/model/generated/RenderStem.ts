@@ -8,7 +8,7 @@ import type { TrackId } from "./TrackId";
  */
 export type RenderStem = { 
 /**
- * Measurements of this completed WAV; no individual loudness mastering is applied.
+ * Measurements of this completed WAV.
  */
 measurements: AudioMeasurements, warnings: Array<string>, 
 /**

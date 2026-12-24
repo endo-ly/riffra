@@ -343,19 +343,19 @@ export function MixdownDialog(props: Props) {
             </DialogRow>
             {stems && (
               <p className={controls.hint}>
-                Stems include track effects, volume and pan. Group, Return and Master processing and
-                loudness mastering are excluded.
+                Stems include track effects, volume and pan. Group, Return and Master processing are
+                excluded.
               </p>
             )}
           </DialogSection>
           <DialogSection
-            title="Loudness Mastering"
+            title="Loudness Target"
             action={
               <input
                 type="checkbox"
                 role="switch"
                 className={controls.switch}
-                aria-label="Loudness Mastering"
+                aria-label="Loudness Target"
                 checked={enabled}
                 onChange={(e) => {
                   setEnabled(e.currentTarget.checked);
@@ -365,8 +365,8 @@ export function MixdownDialog(props: Props) {
             }
           >
             <p className={controls.hint}>
-              Master FX and Gain process the production mix. Loudness Mastering processes the
-              rendered WAV.
+              The finished file is measured against this target. The audio is not changed; use a
+              Limiter on the Master to set the level.
             </p>
             <fieldset disabled={!enabled} className={styles.numbers}>
               <NumberField
@@ -462,13 +462,6 @@ export function MixdownDialog(props: Props) {
                     result.mastering.deviation.integratedLufs
                   ).toFixed(2)}{' '}
                   LUFS
-                  {result.mastering.truePeakCorrectionDb > 0 && (
-                    <>
-                      {' '}
-                      · True Peak output gain correction{' '}
-                      {result.mastering.truePeakCorrectionDb.toFixed(2)} dB
-                    </>
-                  )}
                 </p>
               )}
             </article>

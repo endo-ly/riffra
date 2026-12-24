@@ -48,9 +48,9 @@ pub(crate) struct AuditionRenderContext<'a> {
 ///
 /// # Errors
 ///
-/// Returns an error when the range cannot be rendered, the worker fails, or the
-/// output cannot be mastered. The cache file then stays absent, so the next
-/// audition renders again instead of playing the audio that is left.
+/// Returns an error when the range cannot be rendered or the worker fails. The
+/// cache file then stays absent, so the next audition renders again instead of
+/// playing the audio that is left.
 pub(crate) fn render_audition(
     renderer: &RenderWorker,
     context: AuditionRenderContext<'_>,
@@ -104,7 +104,6 @@ fn render_audition_with(
             file: &staging.path,
             include_end_events: false,
             normalize: false,
-            mastering: session.settings.mixdown.mastering.as_ref(),
             cancelled,
         },
         render,

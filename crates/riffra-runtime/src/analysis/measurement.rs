@@ -6,11 +6,12 @@ use riffra_api::{
     params::MeasurementRange,
 };
 use std::fs::File;
-use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const CHUNK_FRAMES: usize = 8192;
+const CANCEL_MESSAGE: &str = "audio measurement was cancelled";
 
 fn empty_section(
     name: Option<String>,
@@ -37,14 +38,14 @@ struct LoudnessFrame {
     true_peak_db: f64,
 }
 
-pub(crate) struct LoudnessSummary {
-    pub(crate) integrated_lufs: f64,
-    pub(crate) true_peak_db: f64,
-    pub(crate) loudness_range_lu: f64,
+struct LoudnessSummary {
+    integrated_lufs: f64,
+    true_peak_db: f64,
+    loudness_range_lu: f64,
 }
 
 impl LoudnessSummary {
-    pub(crate) fn to_measurement(&self) -> Result<LoudnessMeasurement, String> {
+    fn to_measurement(&self) -> Result<LoudnessMeasurement, String> {
         let finite = |value: f64, field: &str| {
             value
                 .is_finite()
@@ -59,12 +60,12 @@ impl LoudnessSummary {
     }
 }
 
-pub(crate) struct MeterOutput {
-    pub(crate) loudness: LoudnessSummary,
+struct MeterOutput {
+    loudness: LoudnessSummary,
     frames: Vec<LoudnessFrame>,
 }
 
-pub(crate) struct LoudnessMeter {
+struct LoudnessMeter {
     analyzer: EbuR128,
     channels: usize,
     sample_rate: u32,
@@ -91,7 +92,7 @@ fn max_true_peak_db(
 }
 
 impl LoudnessMeter {
-    pub(crate) fn new(channels: u32, sample_rate: u32) -> Result<Self, String> {
+    fn new(channels: u32, sample_rate: u32) -> Result<Self, String> {
         let analyzer =
             EbuR128::new(channels, sample_rate, Mode::I | Mode::LRA | Mode::TRUE_PEAK)
                 .map_err(|error| format!("loudness meter could not be initialized: {error}"))?;
@@ -108,7 +109,7 @@ impl LoudnessMeter {
         })
     }
 
-    pub(crate) fn push_frames(&mut self, interleaved: &[f64]) -> Result<(), String> {
+    fn push_frames(&mut self, interleaved: &[f64]) -> Result<(), String> {
         if !interleaved.len().is_multiple_of(self.channels) {
             return Err("loudness meter received an incomplete frame".into());
         }
@@ -147,7 +148,7 @@ impl LoudnessMeter {
         Ok(())
     }
 
-    pub(crate) fn finish(mut self) -> Result<MeterOutput, String> {
+    fn finish(mut self) -> Result<MeterOutput, String> {
         let block_samples = self.block_frames * self.channels;
         self.pending.resize(block_samples, 0.0);
         Self::process_block(
@@ -209,7 +210,7 @@ impl LoudnessMeter {
     }
 }
 
-pub(crate) struct DecodedWav {
+struct DecodedWav {
     metadata: riffra_host::WavMetadata,
     file: File,
     width: usize,
@@ -220,12 +221,7 @@ pub(crate) struct DecodedWav {
 }
 
 impl DecodedWav {
-    pub(crate) fn open(input: &Path) -> Result<Self, String> {
-        let wav = validate_wav(input, &[])?;
-        Self::from_metadata(input, wav)
-    }
-
-    fn from_metadata(input: &Path, wav: riffra_host::WavMetadata) -> Result<Self, String> {
+    fn open(input: &Path, wav: riffra_host::WavMetadata) -> Result<Self, String> {
         let mut file = File::open(input)
             .map_err(|error| format!("completed wav could not be opened: {error}"))?;
         file.seek(SeekFrom::Start(wav.data_offset as u64))
@@ -243,19 +239,11 @@ impl DecodedWav {
         })
     }
 
-    pub(crate) fn metadata(&self) -> riffra_host::WavMetadata {
-        self.metadata
-    }
-
-    pub(crate) fn next_chunk(
-        &mut self,
-        cancelled: Option<&AtomicBool>,
-        cancel_message: &str,
-    ) -> Result<Option<&[f64]>, String> {
+    fn next_chunk(&mut self, cancelled: Option<&AtomicBool>) -> Result<Option<&[f64]>, String> {
         if self.remaining_frames == 0 {
             return Ok(None);
         }
-        check_cancelled(cancelled, cancel_message)?;
+        check_cancelled(cancelled)?;
         let frames = self.remaining_frames.min(CHUNK_FRAMES as u64) as usize;
         let bytes = frames * self.frame_bytes;
         if self.byte_buffer.len() < bytes {
@@ -277,123 +265,32 @@ impl DecodedWav {
     }
 }
 
-pub(crate) struct FloatWavWriter {
-    writer: BufWriter<File>,
-    channels: usize,
-    expected_frames: u64,
-    written_frames: u64,
-    scratch: Vec<u8>,
-}
-
-impl FloatWavWriter {
-    pub(crate) fn create(
-        path: &Path,
-        channels: u16,
-        sample_rate: u32,
-        frame_count: u64,
-    ) -> Result<Self, String> {
-        let channels_usize = usize::from(channels);
-        let frame_bytes = channels_usize
-            .checked_mul(4)
-            .ok_or("wav frame size overflows")?;
-        let block_align =
-            u16::try_from(frame_bytes).map_err(|_| "wav channel count is unsupported")?;
-        let byte_rate = sample_rate
-            .checked_mul(u32::from(block_align))
-            .ok_or("wav byte rate overflows")?;
-        let (data_len, riff_size) = frame_count
-            .checked_mul(frame_bytes as u64)
-            .and_then(|value| u32::try_from(value).ok())
-            .and_then(|value| value.checked_add(36).map(|riff_size| (value, riff_size)))
-            .ok_or("wav exceeds the RIFF size limit")?;
-        let mut header = Vec::with_capacity(44);
-        header.extend_from_slice(b"RIFF");
-        header.extend_from_slice(&riff_size.to_le_bytes());
-        header.extend_from_slice(b"WAVEfmt ");
-        header.extend_from_slice(&16_u32.to_le_bytes());
-        header.extend_from_slice(&3_u16.to_le_bytes());
-        header.extend_from_slice(&channels.to_le_bytes());
-        header.extend_from_slice(&sample_rate.to_le_bytes());
-        header.extend_from_slice(&byte_rate.to_le_bytes());
-        header.extend_from_slice(&block_align.to_le_bytes());
-        header.extend_from_slice(&32_u16.to_le_bytes());
-        header.extend_from_slice(b"data");
-        header.extend_from_slice(&data_len.to_le_bytes());
-        let file =
-            File::create(path).map_err(|error| format!("wav could not be created: {error}"))?;
-        let mut writer = BufWriter::new(file);
-        writer
-            .write_all(&header)
-            .map_err(|error| format!("wav header could not be written: {error}"))?;
-        Ok(Self {
-            writer,
-            channels: channels_usize,
-            expected_frames: frame_count,
-            written_frames: 0,
-            scratch: Vec::new(),
-        })
-    }
-
-    pub(crate) fn write_frames(&mut self, samples: &[f64]) -> Result<(), String> {
-        if !samples.len().is_multiple_of(self.channels) {
-            return Err("wav received an incomplete frame".into());
-        }
-        self.scratch.clear();
-        self.scratch.reserve(samples.len() * 4);
-        for &sample in samples {
-            self.scratch
-                .extend_from_slice(&(sample as f32).to_le_bytes());
-        }
-        self.writer
-            .write_all(&self.scratch)
-            .map_err(|error| format!("wav samples could not be written: {error}"))?;
-        self.written_frames += (samples.len() / self.channels) as u64;
-        Ok(())
-    }
-
-    pub(crate) fn finish(mut self) -> Result<(), String> {
-        self.writer
-            .flush()
-            .map_err(|error| format!("wav could not be flushed: {error}"))?;
-        if self.written_frames != self.expected_frames {
-            return Err(format!(
-                "wav frame count mismatch: expected {} got {}",
-                self.expected_frames, self.written_frames
-            ));
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn write_float_wav(path: &Path, sample_rate: u32, channels: u16, samples: &[f32]) {
-    let frames = (samples.len() / usize::from(channels)) as u64;
-    let mut writer = FloatWavWriter::create(path, channels, sample_rate, frames).unwrap();
-    let samples: Vec<f64> = samples.iter().map(|&sample| f64::from(sample)).collect();
-    writer.write_frames(&samples).unwrap();
-    writer.finish().unwrap();
+    let block_align = channels * 4;
+    let data_len = u32::try_from(samples.len() * 4).unwrap();
+    let mut bytes = Vec::with_capacity(44 + samples.len() * 4);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&3_u16.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&(sample_rate * u32::from(block_align)).to_le_bytes());
+    bytes.extend_from_slice(&block_align.to_le_bytes());
+    bytes.extend_from_slice(&32_u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    bytes.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+    std::fs::write(path, bytes).unwrap();
 }
 
-pub(crate) fn check_cancelled(cancelled: Option<&AtomicBool>, message: &str) -> Result<(), String> {
+fn check_cancelled(cancelled: Option<&AtomicBool>) -> Result<(), String> {
     if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-        return Err(message.into());
+        return Err(CANCEL_MESSAGE.into());
     }
     Ok(())
-}
-
-pub(crate) fn measure_wav_loudness(
-    input: &Path,
-    cancelled: Option<&AtomicBool>,
-    cancel_message: &str,
-) -> Result<LoudnessSummary, String> {
-    let mut reader = DecodedWav::open(input)?;
-    let metadata = reader.metadata();
-    let mut meter = LoudnessMeter::new(u32::from(metadata.channels), metadata.sample_rate)?;
-    while let Some(samples) = reader.next_chunk(cancelled, cancel_message)? {
-        meter.push_frames(samples)?;
-    }
-    check_cancelled(cancelled, cancel_message)?;
-    Ok(meter.finish()?.loudness)
 }
 
 fn measure_sections(
@@ -635,11 +532,10 @@ pub(crate) fn measure(
     ranges: &[MeasurementRange],
     cancelled: Option<&AtomicBool>,
 ) -> Result<AnalysisMeasuredSource, String> {
-    const CANCEL_MESSAGE: &str = "audio measurement was cancelled";
     let wav = validate_wav(input, ranges)?;
     let sample_rate = wav.sample_rate;
     let duration_seconds = duration(&wav);
-    let mut reader = DecodedWav::from_metadata(input, wav)?;
+    let mut reader = DecodedWav::open(input, wav)?;
     let mut peak = 0.0_f64;
     let mut sections = ranges
         .iter()
@@ -647,7 +543,7 @@ pub(crate) fn measure(
         .collect::<Vec<_>>();
     let mut bands = BandMeter::new(wav.sample_rate, wav.channels, &sections);
     let mut meter_result = LoudnessMeter::new(u32::from(wav.channels), sample_rate);
-    while let Some(samples) = reader.next_chunk(cancelled, CANCEL_MESSAGE)? {
+    while let Some(samples) = reader.next_chunk(cancelled)? {
         for &value in samples {
             peak = peak.max(value.abs());
             bands.push(value);
@@ -661,7 +557,7 @@ pub(crate) fn measure(
         }
     }
     bands.finish(&mut sections);
-    check_cancelled(cancelled, CANCEL_MESSAGE)?;
+    check_cancelled(cancelled)?;
     let sample_peak_dbfs = (peak > 0.0).then(|| 20.0 * peak.log10());
     let (loudness, section_loudness_state) = match meter_result.and_then(LoudnessMeter::finish) {
         Ok(output) => {

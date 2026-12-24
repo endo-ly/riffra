@@ -2,7 +2,7 @@
 //!
 //! Each stem replaces the Track it was rendered from as an audio Clip. The Track keeps its
 //! Group Bus, Sends, and Sidechain routes, and the Buses and Master keep their processing, so
-//! the render is measured and mastered like any other. The stems already contain the Tracks'
+//! the render is measured like any other. The stems already contain the Tracks'
 //! instruments, effects, gain, and pan, which is why none of them is loaded again.
 
 use super::{
