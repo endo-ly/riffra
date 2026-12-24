@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 namespace riffra::effects {
 namespace {
@@ -17,59 +16,13 @@ constexpr double kLookaheadSeconds = 0.005;
 /// gain adds.
 constexpr double kCeilingMarginDb = 0.1;
 
-/// Positions the peak detector evaluates per sample.
-[[nodiscard]] int detectorOversampling(const double sampleRate) noexcept {
-    if (sampleRate < 96'000.0) return 8;
-    if (sampleRate < 192'000.0) return 4;
-    return 2;
-}
-
 }  // namespace
-
-void LimiterProcessor::MovingAverage::prepare(const int windowSamples) {
-    recent.resize(static_cast<std::size_t>(windowSamples));
-    reset();
-}
-
-void LimiterProcessor::MovingAverage::reset() noexcept {
-    std::fill(recent.begin(), recent.end(), 1.0);
-    index = 0;
-    sum = static_cast<double>(recent.size());
-    lapSum = 0.0;
-}
-
-double LimiterProcessor::MovingAverage::process(const double input) noexcept {
-    sum += input - recent[index];
-    lapSum += input;
-    recent[index] = input;
-    if (++index == recent.size()) {
-        index = 0;
-        sum = lapSum;
-        lapSum = 0.0;
-    }
-    return sum / static_cast<double>(recent.size());
-}
 
 void LimiterProcessor::prepare(const double value, const int) {
     sampleRate = std::max(1.0, value);
-    const auto factor = detectorOversampling(sampleRate);
-    interpolatedPhases = factor - 1;
-    for (auto phase = 0; phase < interpolatedPhases; ++phase) {
-        auto& taps = interpolation[static_cast<std::size_t>(phase)];
-        auto sum = 0.0;
-        for (auto tap = 0; tap < kInterpolationTaps; ++tap) {
-            const auto distance =
-                tap - kInterpolationDelay + static_cast<double>(phase + 1) / factor;
-            const auto window =
-                0.5 * (1.0 + std::cos(std::numbers::pi * distance / kInterpolationDelay));
-            const auto angle = std::numbers::pi * distance;
-            taps[static_cast<std::size_t>(tap)] = window * std::sin(angle) / angle;
-            sum += taps[static_cast<std::size_t>(tap)];
-        }
-        for (auto& coefficient : taps) coefficient /= sum;
-    }
+    detector.prepare(sampleRate);
     const auto lookahead = static_cast<int>(std::lround(kLookaheadSeconds * sampleRate));
-    latency = lookahead + kInterpolationDelay;
+    latency = lookahead + TruePeakDetector::kDelay;
     for (auto& channel : line) channel.assign(static_cast<std::size_t>(latency) + 1, 0.0);
     overshootHold.prepare(lookahead + 1);
     gainAverage.prepare(lookahead + 1);
@@ -101,31 +54,12 @@ void LimiterProcessor::clearLine() noexcept {
     for (auto& channel : line) std::fill(channel.begin(), channel.end(), 0.0);
     newestFrame = 0;
     pendingSamples = 0;
-    previousInterpolatedPeak = 0.0;
+    detector.reset();
 }
 
 std::size_t LimiterProcessor::frameIndex(const int distance) const noexcept {
     const auto index = newestFrame - distance;
     return static_cast<std::size_t>(index < 0 ? index + latency + 1 : index);
-}
-
-double LimiterProcessor::linkedPeakAt(const int distance) const noexcept {
-    const auto index = frameIndex(distance);
-    return std::max(std::abs(line[0][index]), std::abs(line[1][index]));
-}
-
-double LimiterProcessor::interpolatedPeak() const noexcept {
-    auto peak = 0.0;
-    for (const auto& channel : line) {
-        for (auto phase = 0; phase < interpolatedPhases; ++phase) {
-            const auto& taps = interpolation[static_cast<std::size_t>(phase)];
-            auto value = 0.0;
-            for (auto tap = 0; tap < kInterpolationTaps; ++tap)
-                value += taps[static_cast<std::size_t>(tap)] * channel[frameIndex(tap)];
-            peak = std::max(peak, std::abs(value));
-        }
-    }
-    return peak;
 }
 
 double LimiterProcessor::followGain(const double overshoot) noexcept {
@@ -155,15 +89,12 @@ void LimiterProcessor::process(const InternalEffectBlock& block) noexcept {
             const auto newest = frameIndex(0);
             line[0][newest] = block.inputSample(0, index) * boost;
             line[1][newest] = block.inputSample(1, index) * boost;
-            if (linkedPeakAt(0) > kDelaySignalFloor)
+            if (std::max(std::abs(line[0][newest]), std::abs(line[1][newest])) > kDelaySignalFloor)
                 pendingSamples = latency;
             else if (pendingSamples > 0)
                 --pendingSamples;
 
-            const auto nextInterpolatedPeak = interpolatedPeak();
-            const auto peak = std::max({linkedPeakAt(kInterpolationDelay), previousInterpolatedPeak,
-                                        nextInterpolatedPeak});
-            previousInterpolatedPeak = nextInterpolatedPeak;
+            const auto peak = detector.process(line[0][newest], line[1][newest]);
             const auto gain = followGain(std::max(1.0, peak / ceilingGain.next()));
             reductionMeter.record(gainToDecibels(gain));
 

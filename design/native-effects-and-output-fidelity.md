@@ -233,12 +233,21 @@ T0 = 154,832,109,685,33,12, 27,30,339,499,296,169, 169,831,15,411,238,68,
 - **大きさ**：遅延長は `max(1, int(原典長·(1.77·size + 0.1)·(fs/N)/22050))`。`lofi` を動かしても残響の長さは変わらない
 - `kCombCapacities` は表をやめ、`int(原典長·1.87·1.25) + 2` で求める
 
-### 3.7 `clipper` の変更
+### 3.7 `clipper`（`ClipperProcessor.{h,cpp}`）
 
-- 段のゲインは `s = (G − 1)/stages + 1`。`gain_matched` は出力を `s^stages` で割る
-- `overshoot` は段を通さず、`sign(x)·max(0, |x·G| − 1)·ceiling` を 6 サンプル遅らせて出す。符号を保つので直流を生まない。`stages` の影響は受けない
-- 切り替え用の 2 系統は `(output_mode, stages)` の組を持ち、どちらかが変わったら 15 ms で入れ替える
-- レイテンシは 6 サンプルのまま変えない
+超えた分だけを高いサンプルレートで求めて入力から引くハードクリッパーとする。引く側だけがフィルターを通るので、クリップしない入力は遅れるだけで変わらない。
+
+1. 入力に `drive = ((G − 1)/stages + 1)^stages` を掛ける。`G` は `boost_db` のゲイン。等しいゲインの段でクリップを繰り返すことは、合計のゲインで 1 回クリップすることと同じになる
+2. サンプルレートを上げる。96 kHz 未満は 8 倍、192 kHz 未満は 4 倍、それ以上は 2 倍。まず 2 倍に上げ（前後 32 サンプル）、残りをその後で上げる（2 倍のレートで前後 8 サンプル）。どちらも 4 項 Blackman-Harris 窓の sinc とする
+3. 超えた分 `sign(x)·max(0, |x| − 1)` を、隣り合う 2 点を結ぶ直線上の平均で求める。上げたレートでも折り返す高調波を抑えるためで、半サンプルの遅れは戻す側のフィルターで打ち消す
+4. 同じ長さのフィルターで元のレートへ戻し、72 サンプル遅らせた入力から引く
+5. 帯域を絞った波形は角が天井を超えるため、真のピークを `TruePeakDetector` で測り、`L = round(0.001·fs)` サンプル先読みしたゲインで天井に収める。ゲインは直近 `L + 1` サンプルの最小値を、合わせて `L` サンプルの 2 段の平均でならす
+
+`TruePeakDetector` は `3.3` の検出と同じもので、両者で共有する。
+
+- `normal` はクリップした音に `ceiling` を掛ける。`gain_matched` はさらに `drive` で割る。`overshoot` は `normal` で引く分に `ceiling` を掛けて出し、`stages` の影響も同じように受ける
+- `boost_db` と `stages` は `drive` の dB 値、`output_mode` は出力の比率として平滑化する
+- `latencySamples()` と `tailSamples()` は `72 + 16 + L`（48 kHz で 136、96 kHz で 184、192 kHz で 280）
 
 ### 3.8 接続
 
@@ -392,7 +401,7 @@ Offline Render produced a non-finite sample at <秒、小数 3 桁> s: <出力�
 | `TremoloProcessorTest`         | 周期の先頭で最大。位相差 180 度で左右のゲインの和が一定。テンポ同期で拍に合う                                                                                                                                                                       |
 | `RoomReverbProcessorTest`      | 48 kHz と 96 kHz の RT60 の差が 5% 以内、200 Hz 〜 5 kHz の Wet の電力差が 0.5 dB 以内。`decay` と `damping` が名前どおりに働く。`decay` 100% で発散しない。10 kHz の音に別の周波数が混ざらない                                                     |
 | `AmbientReverbProcessorTest`   | `freeze` 中は 5 秒後も Wet の RMS が ±1 dB。`decay` 100% でも新しい入力が残響に入る。`lofi` を 0 から 50% にしても RT60 の差が 10% 以内。5 kHz の音の復元のイメージが 40 dB 以上低い                                                                |
-| `ClipperProcessorTest`         | `gain_matched` が全段数で小信号のゲインを 1 に保つ。`overshoot` に直流が無く、段数で変わらない                                                                                                                                                      |
+| `ClipperProcessorTest`         | 全サンプルレートで天井を超えない。クリップしない入力は遅延だけ。9 kHz の音を 6 段でクリップしても、3 kHz への折り返しが 60 dB 以上低い。`gain_matched` が全段数で小信号のゲインを 1 に保つ。`overshoot` に直流が無い。切り替えでクリック音が出ない  |
 | `CompressorProcessorTest`      | `band_pass` で、指定帯域の音だけが圧縮を起こす                                                                                                                                                                                                      |
 | `AudioRenderPipelineTest`      | 0 dBFS を超え +18 dBFS 以下の値がそのまま出る。+18 dBFS 超と非有限値で、そのブロックから無音になりビットが立つ。止めたブロックのピークと個数を読める                                                                                                |
 | `AudioCommandDispatcherTest`   | `resetOutputOverload` が他のミュート理由を残し、初期化後に解除する。パニックを適用できなければミュートを保つ                                                                                                                                        |
@@ -437,7 +446,7 @@ npm run gen:contracts
 | `native/audio-engine/README.md`          | 安全チェーンの説明、部品の表、診断項目                                                                                |
 | `agents/skills/riffra-headless/SKILL.md` | 書き出しの目標値の読み方、目標に合わせる手順（`limiter` の `boost_db`）、停止時の解除操作                             |
 | `README.md`・`AGENTS.md`                 | 内蔵エフェクトの種類数を 16 にし、README の一覧へ 3 種を加える                                                        |
-| `THIRD_PARTY_NOTICES.md`                 | `reverb` のモードに `room`、取り込んだアルゴリズムに `kWoodRoom` を加える                                             |
+| `THIRD_PARTY_NOTICES.md`                 | `reverb` のモードに `room`、取り込んだアルゴリズムに `kWoodRoom` を加え、`clipper` と `ADClip8` を外す                |
 
 ### 8.2 完了条件
 
@@ -488,4 +497,4 @@ git grep -nE '"replace"' -- crates/riffra-core/src/domain/plugin native/audio-en
 - **`replace` の自動化に 0% の点がある曲**：残響を保持したい区間に `freeze` のレーンを加える
 - **`clip_mode: clip_only` を使う曲**：差分に符号が付き、音が変わる
 
-このほか、`reverb:ambient` は 48 kHz で残響の間隔が約 9% 長くなり、`clip_mode: gain_matched` は変わらない。最終段のリミッターや 0.98 の上限に触れていた曲は、その加工が外れた音になる。
+このほか、`reverb:ambient` は 48 kHz で残響の間隔が約 9% 長くなり、`clipper` は高い音のにごりが減る。角の立つ音では、天井を守る分だけ音量がわずかに下がる。最終段のリミッターや 0.98 の上限に触れていた曲は、その加工が外れた音になる。

@@ -129,6 +129,8 @@ target_sources(riffra-engine-core PRIVATE
   src/protocol/ProtocolChannel.h
   src/automation/AutomationRuntime.h
   src/automation/MixAutomation.h
+  src/effects/ClipperProcessor.cpp
+  src/effects/ClipperProcessor.h
   src/effects/CompressorProcessor.cpp
   src/effects/CompressorProcessor.h
   src/effects/DelayProcessor.cpp
@@ -156,6 +158,8 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/TransientShaperProcessor.h
   src/effects/TremoloProcessor.cpp
   src/effects/TremoloProcessor.h
+  src/effects/TruePeakDetector.cpp
+  src/effects/TruePeakDetector.h
   src/effects/UtilityProcessor.cpp
   src/effects/UtilityProcessor.h
   src/effects/airwindows/AirwindowsCommon.h
@@ -167,8 +171,6 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/airwindows/CharacterCompressorProcessor.h
   src/effects/airwindows/ChorusProcessor.cpp
   src/effects/airwindows/ChorusProcessor.h
-  src/effects/airwindows/ClipperProcessor.cpp
-  src/effects/airwindows/ClipperProcessor.h
   src/effects/airwindows/DriveSaturatorProcessor.cpp
   src/effects/airwindows/DriveSaturatorProcessor.h
   src/effects/airwindows/PlateReverbProcessor.cpp

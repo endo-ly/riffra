@@ -568,6 +568,22 @@ private:
     int window = 1;
 };
 
+/// Mean of the most recent gains. The running sum is replaced by a freshly
+/// accumulated one on every lap, so rounding never builds up.
+class MovingAverage final {
+public:
+    void prepare(int windowSamples);
+    /// Fills the window with unity gain.
+    void reset() noexcept;
+    [[nodiscard]] double process(double input) noexcept;
+
+private:
+    std::vector<double> recent;
+    std::size_t index = 0;
+    double sum = 0.0;
+    double lapSum = 0.0;
+};
+
 /// Peak envelope follower with independent attack and release time constants.
 ///
 /// Each time constant is the 63.2% reach time of a step, so a detector window in
@@ -892,6 +908,30 @@ inline double PeakHold::process(const double input) noexcept {
     queue[static_cast<std::size_t>((head + size) % window)] = index;
     ++size;
     return recent[static_cast<std::size_t>(queue[static_cast<std::size_t>(head)] % window)];
+}
+
+inline void MovingAverage::prepare(const int windowSamples) {
+    recent.resize(static_cast<std::size_t>(windowSamples));
+    reset();
+}
+
+inline void MovingAverage::reset() noexcept {
+    std::fill(recent.begin(), recent.end(), 1.0);
+    index = 0;
+    sum = static_cast<double>(recent.size());
+    lapSum = 0.0;
+}
+
+inline double MovingAverage::process(const double input) noexcept {
+    sum += input - recent[index];
+    lapSum += input;
+    recent[index] = input;
+    if (++index == recent.size()) {
+        index = 0;
+        sum = lapSum;
+        lapSum = 0.0;
+    }
+    return sum / static_cast<double>(recent.size());
 }
 
 }  // namespace riffra::effects

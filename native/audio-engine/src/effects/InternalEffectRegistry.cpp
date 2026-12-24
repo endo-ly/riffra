@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "ClipperProcessor.h"
 #include "CompressorProcessor.h"
 #include "DelayProcessor.h"
 #include "EqProcessor.h"
@@ -18,7 +19,6 @@
 #include "airwindows/BitcrusherProcessor.h"
 #include "airwindows/CharacterCompressorProcessor.h"
 #include "airwindows/ChorusProcessor.h"
-#include "airwindows/ClipperProcessor.h"
 #include "airwindows/DriveSaturatorProcessor.h"
 #include "airwindows/PlateReverbProcessor.h"
 #include "airwindows/RoomReverbProcessor.h"

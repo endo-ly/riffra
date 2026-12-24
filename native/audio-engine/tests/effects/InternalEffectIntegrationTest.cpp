@@ -731,9 +731,10 @@ TEST(InternalEffectIntegrationTest, AlignsAClipperChainToTheTimelineWhenBypassed
     constexpr int kFrames = 4000;
     constexpr int kImpulseFrame = 100;
     constexpr float kImpulse = 0.25f;
-    constexpr std::uint64_t kClipperLatency = 6;
     ASSERT_TRUE(writeImpulseWave(clip, kSampleRate, kFrames, kImpulseFrame, kImpulse));
     const auto clipperValues = effects::test::defaultValues(kClipperType);
+    const auto clipperLatency = static_cast<std::uint64_t>(
+        effects::test::makeRuntime(kClipperType, kSampleRate, kMaximumBlockSize)->latencySamples());
     const auto render = [&](const std::vector<EffectDeviceSpec>& effects) {
         auto snapshot = makeTestSnapshot();
         auto track = makeAudioTrack("track:audio");
@@ -776,14 +777,14 @@ TEST(InternalEffectIntegrationTest, AlignsAClipperChainToTheTimelineWhenBypassed
     const auto [bypassedPeak, bypassedIndex, bypassedLatency] =
         render({nativeEffect("fx:clipper", kClipperType, clipperValues, true)});
 
-    // Assert: the clipper reports its fixed six samples and both the wet and
+    // Assert: the clipper reports its latency and both the wet and
     // the bypassed paths land exactly there; bypass passes the dry signal.
     EXPECT_EQ(plainLatency, 0u);
     EXPECT_EQ(plainIndex, static_cast<std::size_t>(kImpulseFrame));
-    EXPECT_EQ(wetLatency, kClipperLatency);
-    EXPECT_EQ(wetIndex, static_cast<std::size_t>(kImpulseFrame) + kClipperLatency);
-    EXPECT_EQ(bypassedLatency, kClipperLatency);
-    EXPECT_EQ(bypassedIndex, static_cast<std::size_t>(kImpulseFrame) + kClipperLatency);
+    EXPECT_EQ(wetLatency, clipperLatency);
+    EXPECT_EQ(wetIndex, static_cast<std::size_t>(kImpulseFrame) + clipperLatency);
+    EXPECT_EQ(bypassedLatency, clipperLatency);
+    EXPECT_EQ(bypassedIndex, static_cast<std::size_t>(kImpulseFrame) + clipperLatency);
     EXPECT_GT(plainPeak, 0.0f);
     EXPECT_NEAR(bypassedPeak, plainPeak, 1.0e-6f);
     EXPECT_GT(wetPeak, 0.0f);
