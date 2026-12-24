@@ -228,7 +228,7 @@ TEST(AudioRenderPipelineTest, MixesTheRigAfterMasterGain) {
     EXPECT_NEAR(output[0] - baseline, 0.05f, 1e-3f);
     EXPECT_NEAR(output[kBlockSize - 2] - baseline, 0.05f, 1e-3f);
 
-    // Act: a rig gain whose output exceeds the ceiling on its own.
+    // Act: a rig gain whose output exceeds full scale on its own.
     RigProjectionSpec loud = projection;
     loud.revision = 2;
     loud.gainDb = 30.0;
@@ -236,12 +236,93 @@ TEST(AudioRenderPipelineTest, MixesTheRigAfterMasterGain) {
     for (int block = 0; block < 200; ++block)
         callback.processBlock(inputs.data(), 1, outputs.data(), 1, kBlockSize, context);
 
-    // Assert: the rig enters the mix before the safety processing, which holds
-    // the summed output at the limiter ceiling.
+    // Assert: the output keeps the level above full scale.
     const auto rigLevel = 0.05f * 10.0f * std::sqrt(10.0f);
-    EXPECT_GT(rigLevel, AudioRenderPipelineTestPeer::limiterCeiling());
-    EXPECT_LE(std::abs(output[0]), AudioRenderPipelineTestPeer::limiterCeiling());
-    EXPECT_GT(std::abs(output[0]), 0.9f * AudioRenderPipelineTestPeer::limiterCeiling());
+    EXPECT_NEAR(output[0] - baseline, rigLevel, 1e-2f);
+    EXPECT_FALSE(callback.isMuted());
+}
+
+TEST(AudioRenderPipelineTest, MutesTheWholeBlockThatOverloadsTheOutput) {
+    for (const auto overload : {4.0f, std::numeric_limits<float>::quiet_NaN()}) {
+        // Arrange: the auditioned effect doubles its input, here to just below +18 dBFS.
+        TimelineEngine timeline;
+        AudioRenderPipeline callback(timeline);
+        AudioRenderPipelineTestPeer::prepare(callback, 48'000.0, kBlockSize);
+        ProcessorTrace trace;
+        juce::String error;
+        auto rack = PluginRackTestPeer::install(std::make_unique<TestProcessor>(trace), 48'000.0,
+                                                kBlockSize, error);
+        ASSERT_NE(rack, nullptr) << error;
+        callback.audition().install(std::move(rack), 48'000.0, kBlockSize);
+        std::array<float, kBlockSize> input{};
+        input.fill(3.9f);
+        std::array<float, kBlockSize> output{};
+        const std::array<const float*, 1> inputs{input.data()};
+        const std::array<float*, 1> outputs{output.data()};
+        const auto process = [&] {
+            callback.processBlock(inputs.data(), 1, outputs.data(), 1, kBlockSize, {});
+        };
+        for (int block = 0; block < 100; ++block) process();
+        ASSERT_FLOAT_EQ(output.front(), 7.8f);
+        ASSERT_FALSE(callback.isMuted());
+        const auto epoch = timeline.activeProjectMeterIdentity().meterEpoch;
+        (void)callback.consumeTransientMeters(epoch);
+        const auto clippedBefore = callback.getClippedSamples();
+        const auto invalidBefore = callback.getInvalidSampleCount();
+
+        // Act: one overloading sample at the end of a block, then a muted block.
+        input.back() = overload;
+        process();
+        const auto overloadedOutput = output;
+        process();
+
+        // Assert
+        for (const auto sample : overloadedOutput) EXPECT_FLOAT_EQ(sample, 0.0f);
+        EXPECT_EQ(callback.getMuteReasons(),
+                  static_cast<std::uint32_t>(MuteReason::OutputOverload));
+        const auto finite = std::isfinite(overload);
+        EXPECT_FLOAT_EQ(callback.peekTransientMeters(epoch).outputPeak, finite ? 8.0f : 7.8f);
+        EXPECT_EQ(callback.getClippedSamples() - clippedBefore,
+                  static_cast<std::uint64_t>(finite ? kBlockSize : kBlockSize - 1));
+        EXPECT_EQ(callback.getInvalidSampleCount() > invalidBefore, !finite);
+    }
+}
+
+TEST(AudioRenderPipelineTest, ReleasingAnOverloadDoesNotReplayDelayedInvalidSamples) {
+    // Arrange: a clip that starts invalid and reaches the output through a compensation delay.
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    test::TemporaryDirectory directory;
+    const auto file = directory.get().getChildFile("invalid.wav");
+    std::vector<float> samples(4'800, 0.0f);
+    std::fill_n(samples.begin(), 3 * kBlockSize, std::numeric_limits<float>::quiet_NaN());
+    ASSERT_TRUE(writeFloatWave(file, samples));
+    TimelineEngine timeline;
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(timeline, makeAudioClipSnapshot(file, samples.size()), formats,
+                                 48'000.0, kBlockSize, error))
+        << error;
+    ASSERT_TRUE(TimelineEngineTestPeer::setPlaybackCompensationForTest(timeline, "track:audio",
+                                                                       2 * kBlockSize));
+    AudioRenderPipeline callback(timeline);
+    AudioRenderPipelineTestPeer::prepare(callback, 48'000.0, kBlockSize);
+    std::array<float, kBlockSize> left{};
+    std::array<float, kBlockSize> right{};
+    const std::array<float*, 2> outputs{left.data(), right.data()};
+    const auto process = [&] {
+        callback.processBlock(nullptr, 0, outputs.data(), 2, kBlockSize, {});
+    };
+    ASSERT_TRUE(timeline.play().has_value());
+    for (int block = 0; block < 3; ++block) process();
+    ASSERT_TRUE(callback.hasMuteReason(MuteReason::OutputOverload));
+
+    // Act
+    callback.clearOutputOverload();
+    process();
+
+    // Assert
+    EXPECT_FALSE(callback.isMuted());
 }
 
 TEST(AudioRenderPipelineTest, DetectsFeedbackOnTheRigInput) {

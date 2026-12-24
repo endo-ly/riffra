@@ -61,6 +61,7 @@ fn print_audio_diagnostics(value: &Value) -> Result<(), String> {
     field(value, &["mute", "engineTransition"]).print_line("  Engine Transition");
     field(value, &["mute", "deviceFault"]).print_line("  Device Fault");
     field(value, &["mute", "feedbackProtection"]).print_line("  Feedback Protection");
+    field(value, &["mute", "outputOverload"]).print_line("  Output Overload");
 
     println!();
     println!("Realtime");
@@ -96,10 +97,7 @@ fn print_audio_diagnostics(value: &Value) -> Result<(), String> {
     }
     println!();
     println!("Output");
-    field(value, &["output", "preLimiterPeak"]).print_line("  Pre-Limiter Peak");
-    field(value, &["output", "limiterGainReductionDb"])
-        .print_line_with("  Limiter Reduction", " dB");
-    field(value, &["output", "hardClipSamples"]).print_line("  Hard Clips");
+    field(value, &["output", "clippedSamples"]).print_line("  Clipped Samples");
     field(value, &["output", "outputPeak"]).print_line("  Output Peak");
     field(value, &["output", "invalidSamples"]).print_line("  Invalid Samples");
 

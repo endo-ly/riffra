@@ -442,6 +442,14 @@ export function createSessionActions(
         fail('Feedback reset failed', error);
       }
     },
+    async resetOutputOverload() {
+      const fail = reporter();
+      try {
+        await api.resetOutputOverload();
+      } catch (error) {
+        fail('Overload reset failed', error);
+      }
+    },
   };
 
   let refreshSerial = 0;

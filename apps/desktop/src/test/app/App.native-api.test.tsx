@@ -275,6 +275,31 @@ describe('App native boundary', () => {
     expect(screen.getByRole('button', { name: 'Reset feedback protection' })).toBeInTheDocument();
   });
 
+  it('names an output overload and releases it from the global safety control', async () => {
+    // Arrange
+    const api = createFakeNativeApi();
+    await renderApp(api);
+    await waitFor(() => expect(api.calls).toContain('onAudioStatus'));
+    expect(
+      screen.queryByRole('button', { name: 'Reset output overload protection' }),
+    ).not.toBeInTheDocument();
+
+    // Act
+    api.audio = fakeAudioStatus({ state: 'muted', muteReasons: 16 });
+    act(() => api.emitAudioStatus(api.audio));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Reset output overload protection' }),
+    );
+
+    // Assert
+    expect(api.calls).toContain('resetOutputOverload');
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Reset output overload protection' }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
   it('offers the checked application update again after Later and pauses editing while it installs', async () => {
     const api = createFakeNativeApi({ responses: { checkForAppUpdate: '9.9.9' } });
 

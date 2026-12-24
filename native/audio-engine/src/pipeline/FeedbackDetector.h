@@ -1,54 +1,10 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <atomic>
-#include <cmath>
 #include <cstdint>
 
 namespace riffra {
-
-/// One-pole, one-zero DC blocking filter. Removes sub-sonic / DC offset from
-/// the output path so the brick-wall limiter does not waste headroom on a
-/// constant offset introduced by hardware or plugins. The coefficient 0.999
-/// yields a cutoff well below 1 Hz at typical sample rates, leaving audio
-/// content untouched.
-class DCBlocker {
-public:
-    void prepare(const int numChannels) noexcept {
-        activeChannels = std::min(numChannels, static_cast<int>(kMaxChannels));
-        reset();
-    }
-
-    void reset() noexcept {
-        prevInput.fill(0.0f);
-        prevOutput.fill(0.0f);
-    }
-
-    void processBlock(float* const* data, const int numChannels, const int numSamples) noexcept {
-        const auto channels = std::min(numChannels, activeChannels);
-        for (int ch = 0; ch < channels; ++ch) {
-            auto* channel = data[ch];
-            if (channel == nullptr) continue;
-            auto& pIn = prevInput[static_cast<std::size_t>(ch)];
-            auto& pOut = prevOutput[static_cast<std::size_t>(ch)];
-            for (int s = 0; s < numSamples; ++s) {
-                const auto in = channel[s];
-                const auto out = kCoefficient * (pOut + in - pIn);
-                pIn = in;
-                pOut = out;
-                channel[s] = out;
-            }
-        }
-    }
-
-private:
-    static constexpr int kMaxChannels = 32;
-    static constexpr float kCoefficient = 0.999f;
-    std::array<float, static_cast<std::size_t>(kMaxChannels)> prevInput{};
-    std::array<float, static_cast<std::size_t>(kMaxChannels)> prevOutput{};
-    int activeChannels = 0;
-};
 
 /// Detects sustained near-clipping input levels that indicate acoustic
 /// feedback (howl) when software monitoring with a microphone and speakers.

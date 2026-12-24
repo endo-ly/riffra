@@ -23,6 +23,9 @@ use std::sync::{Arc, Mutex};
 
 pub(crate) use riffra_host::recording::normalize_sample_rate;
 
+/// Native mute bit engaged by the output overload check.
+const OUTPUT_OVERLOAD_MUTE: u32 = 1 << 4;
+
 /// Derives the Host output state: a fault wins, otherwise any mute owner
 /// keeps the output muted.
 fn audio_state_from_wire(state: WireAudioState, mute_reasons: u32) -> AudioState {
@@ -103,7 +106,7 @@ fn audio_status_from_wire(status: WireAudioStatus) -> AudioStatus {
         midi_messages: status.midi_messages,
         last_midi_note: status.last_midi_note,
         input_peak: status.input_peak.clamp(0.0, 1.0),
-        output_peak: status.output_peak.clamp(0.0, 1.0),
+        output_peak: status.output_peak.max(0.0),
         invalid_samples: status.invalid_samples,
         feedback_suspected: status.feedback_suspected,
         previewing: status.previewing,
@@ -121,9 +124,7 @@ fn audio_status_from_wire(status: WireAudioStatus) -> AudioStatus {
         diagnostics: AudioDiagnostics {
             realtime: diagnostics.realtime,
             track_loads: diagnostics.track_loads,
-            pre_limiter_peak: diagnostics.pre_limiter_peak,
-            limiter_gain_reduction_db: diagnostics.limiter_gain_reduction_db,
-            hard_clip_samples: diagnostics.hard_clip_samples,
+            clipped_samples: diagnostics.clipped_samples,
             live_midi_drops: diagnostics.live_midi_drops,
             graph_revision: diagnostics.graph_revision,
             graph_publish_count: diagnostics.graph_publish_count,
@@ -156,9 +157,12 @@ fn apply_meters(current: &mut AudioStatus, meters: &WireAudioMeters) -> bool {
         let next_state = audio_state_from_wire(WireAudioState::Ready, meters.mute_reasons);
         if current.state != next_state || current.mute_reasons != meters.mute_reasons {
             changed = true;
-            current.message = match next_state {
-                AudioState::Muted => "Native audio is connected and muted.",
-                _ => "Native audio is ready through the safety chain.",
+            current.message = if meters.mute_reasons & OUTPUT_OVERLOAD_MUTE != 0 {
+                "Output exceeded +18 dBFS or was not a finite number; it stays muted until the protection is reset."
+            } else if meters.mute_reasons != 0 {
+                "Native audio is connected and muted."
+            } else {
+                "Native audio is ready."
             }
             .into();
         }
@@ -166,12 +170,10 @@ fn apply_meters(current: &mut AudioStatus, meters: &WireAudioMeters) -> bool {
         current.mute_reasons = meters.mute_reasons;
     }
     current.input_peak = meters.input_peak.clamp(0.0, 1.0);
-    current.output_peak = meters.output_peak.clamp(0.0, 1.0);
+    current.output_peak = meters.output_peak.max(0.0);
     current.invalid_samples = meters.invalid_samples;
     current.feedback_suspected = meters.feedback_suspected;
-    current.diagnostics.pre_limiter_peak = meters.pre_limiter_peak;
-    current.diagnostics.limiter_gain_reduction_db = meters.limiter_gain_reduction_db;
-    current.diagnostics.hard_clip_samples = meters.hard_clip_samples;
+    current.diagnostics.clipped_samples = meters.clipped_samples;
     changed
 }
 
@@ -183,9 +185,7 @@ fn meter_frame(meters: WireAudioMeters) -> Option<AudioMeterFrame> {
         output_peak: meters.output_peak,
         output_peak_left: meters.output_peak_left,
         output_peak_right: meters.output_peak_right,
-        pre_limiter_peak: meters.pre_limiter_peak,
-        limiter_gain_reduction_db: meters.limiter_gain_reduction_db,
-        hard_clip_samples: meters.hard_clip_samples,
+        clipped_samples: meters.clipped_samples,
         invalid_samples: meters.invalid_samples,
         feedback_suspected: meters.feedback_suspected,
         bus_meters: meters.bus_meters,
@@ -525,7 +525,7 @@ mod tests {
         assert!(matches!(
             supervisor.process.startup_failure(generation),
             Some(NativeAudioError::Protocol { message })
-                if message == "sidecar protocol version mismatch: expected 6, got 2"
+                if message == "sidecar protocol version mismatch: expected 7, got 2"
         ));
     }
 
@@ -562,9 +562,14 @@ mod tests {
             serde_json::from_str(&fixture("event.audioMeters.json")).unwrap();
 
         // Act / Assert: meter mute reasons move the status between Ready and Muted.
-        meters["event"]["muteReasons"] = serde_json::json!(16);
+        meters["event"]["muteReasons"] = serde_json::json!(32);
         ready.handle_sidecar_line(1, &line(meters.clone()));
         assert_eq!(ready.status().unwrap().state, AudioState::Muted);
+
+        // An output overload names its cause even while other mute owners remain.
+        meters["event"]["muteReasons"] = serde_json::json!(17);
+        ready.handle_sidecar_line(1, &line(meters.clone()));
+        assert!(ready.status().unwrap().message.contains("+18 dBFS"));
 
         meters["event"]["muteReasons"] = serde_json::json!(0);
         ready.handle_sidecar_line(1, &line(meters.clone()));

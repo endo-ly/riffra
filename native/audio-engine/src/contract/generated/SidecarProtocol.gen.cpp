@@ -908,6 +908,20 @@ static void encodeInline_LifecycleCommand_SetFeedbackProtection(
     writer.set("active", juce::var(value.active));
 }
 
+static bool decodeInline_LifecycleCommand_ResetOutputOverload(
+    const juce::var& value, const juce::String& path, LifecycleCommand::ResetOutputOverload& output,
+    juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_LifecycleCommand_ResetOutputOverload(
+    JsonObjectWriter& writer, const LifecycleCommand::ResetOutputOverload& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
 static bool decodeInline_LifecycleCommand_SetEngineTransitionMute(
     const juce::var& value, const juce::String& path,
     LifecycleCommand::SetEngineTransitionMute& output, juce::String& error) {
@@ -1401,16 +1415,8 @@ static bool decodeInline_ProbeMessage_AudioDeviceProbe(const juce::var& value,
                                  error))
             return false;
     }
-    juce::var fieldValue84;
-    if (!readRequiredField(value, "limiterCeiling", path, fieldValue84, error)) return false;
-    {
-        if (!decodeDoubleValue(fieldValue84, childPath(path, "limiterCeiling"),
-                               output.limiterCeiling, error))
-            return false;
-    }
-    return finishObject(
-        value, path,
-        {"type", "drivers", "refreshedAtMs", "message", "muteReasons", "limiterCeiling"}, error);
+    return finishObject(value, path, {"type", "drivers", "refreshedAtMs", "message", "muteReasons"},
+                        error);
 }
 
 static void encodeInline_ProbeMessage_AudioDeviceProbe(
@@ -1421,7 +1427,6 @@ static void encodeInline_ProbeMessage_AudioDeviceProbe(
     writer.set("refreshedAtMs", juce::var(static_cast<juce::int64>(value.refreshedAtMs)));
     writer.set("message", juce::var(value.message));
     writer.set("muteReasons", juce::var(static_cast<juce::int64>(value.muteReasons)));
-    writer.set("limiterCeiling", juce::var(value.limiterCeiling));
 }
 
 static bool decodeInline_ProbeMessage_DeviceChannels(const juce::var& value,
@@ -2561,86 +2566,71 @@ static bool decodeInline_SidecarEvent_AudioMeters(const juce::var& value, const 
             return false;
     }
     juce::var fieldValue126;
-    if (!readRequiredField(value, "preLimiterPeak", path, fieldValue126, error)) return false;
+    if (!readRequiredField(value, "clippedSamples", path, fieldValue126, error)) return false;
     {
-        if (!decodeDoubleValue(fieldValue126, childPath(path, "preLimiterPeak"),
-                               output.preLimiterPeak, error))
+        if (!decodeUnsignedValue(fieldValue126, childPath(path, "clippedSamples"),
+                                 output.clippedSamples, error))
             return false;
     }
     juce::var fieldValue147;
-    if (!readRequiredField(value, "limiterGainReductionDb", path, fieldValue147, error))
-        return false;
+    if (!readRequiredField(value, "muteReasons", path, fieldValue147, error)) return false;
     {
-        if (!decodeDoubleValue(fieldValue147, childPath(path, "limiterGainReductionDb"),
-                               output.limiterGainReductionDb, error))
-            return false;
-    }
-    juce::var fieldValue168;
-    if (!readRequiredField(value, "hardClipSamples", path, fieldValue168, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue168, childPath(path, "hardClipSamples"),
-                                 output.hardClipSamples, error))
-            return false;
-    }
-    juce::var fieldValue189;
-    if (!readRequiredField(value, "muteReasons", path, fieldValue189, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue189, childPath(path, "muteReasons"), output.muteReasons,
+        if (!decodeUnsignedValue(fieldValue147, childPath(path, "muteReasons"), output.muteReasons,
                                  error))
             return false;
     }
-    juce::var fieldValue210;
-    if (!readRequiredField(value, "feedbackSuspected", path, fieldValue210, error)) return false;
+    juce::var fieldValue168;
+    if (!readRequiredField(value, "feedbackSuspected", path, fieldValue168, error)) return false;
     {
-        if (!decodeBoolValue(fieldValue210, childPath(path, "feedbackSuspected"),
+        if (!decodeBoolValue(fieldValue168, childPath(path, "feedbackSuspected"),
                              output.feedbackSuspected, error))
             return false;
     }
-    juce::var fieldValue231;
-    if (!readRequiredField(value, "previewing", path, fieldValue231, error)) return false;
+    juce::var fieldValue189;
+    if (!readRequiredField(value, "previewing", path, fieldValue189, error)) return false;
     {
-        if (!decodeBoolValue(fieldValue231, childPath(path, "previewing"), output.previewing,
+        if (!decodeBoolValue(fieldValue189, childPath(path, "previewing"), output.previewing,
                              error))
             return false;
     }
-    juce::var fieldValue252;
-    if (!readRequiredField(value, "instrumentPreviewing", path, fieldValue252, error)) return false;
+    juce::var fieldValue210;
+    if (!readRequiredField(value, "instrumentPreviewing", path, fieldValue210, error)) return false;
     {
-        if (!decodeBoolValue(fieldValue252, childPath(path, "instrumentPreviewing"),
+        if (!decodeBoolValue(fieldValue210, childPath(path, "instrumentPreviewing"),
                              output.instrumentPreviewing, error))
             return false;
     }
-    juce::var fieldValue273;
-    if (!readRequiredField(value, "trackMeters", path, fieldValue273, error)) return false;
+    juce::var fieldValue231;
+    if (!readRequiredField(value, "trackMeters", path, fieldValue231, error)) return false;
     {
-        if (!fieldValue273.isArray())
+        if (!fieldValue231.isArray())
             return fail(error, childPath(path, "trackMeters"), "expected array");
         {
-            const auto& items274 = *fieldValue273.getArray();
+            const auto& items232 = *fieldValue231.getArray();
             output.trackMeters.clear();
-            output.trackMeters.resize(static_cast<std::size_t>(items274.size()));
-            for (int index274 = 0; index274 < items274.size(); ++index274) {
-                if (!decodeWireTrackMeter(items274.getReference(index274),
-                                          elementPath(childPath(path, "trackMeters"), index274),
-                                          output.trackMeters[static_cast<std::size_t>(index274)],
+            output.trackMeters.resize(static_cast<std::size_t>(items232.size()));
+            for (int index232 = 0; index232 < items232.size(); ++index232) {
+                if (!decodeWireTrackMeter(items232.getReference(index232),
+                                          elementPath(childPath(path, "trackMeters"), index232),
+                                          output.trackMeters[static_cast<std::size_t>(index232)],
                                           error))
                     return false;
             }
         }
     }
-    juce::var fieldValue294;
-    if (!readRequiredField(value, "busMeters", path, fieldValue294, error)) return false;
+    juce::var fieldValue252;
+    if (!readRequiredField(value, "busMeters", path, fieldValue252, error)) return false;
     {
-        if (!fieldValue294.isArray())
+        if (!fieldValue252.isArray())
             return fail(error, childPath(path, "busMeters"), "expected array");
         {
-            const auto& items295 = *fieldValue294.getArray();
+            const auto& items253 = *fieldValue252.getArray();
             output.busMeters.clear();
-            output.busMeters.resize(static_cast<std::size_t>(items295.size()));
-            for (int index295 = 0; index295 < items295.size(); ++index295) {
-                if (!decodeBusAudioMeter(items295.getReference(index295),
-                                         elementPath(childPath(path, "busMeters"), index295),
-                                         output.busMeters[static_cast<std::size_t>(index295)],
+            output.busMeters.resize(static_cast<std::size_t>(items253.size()));
+            for (int index253 = 0; index253 < items253.size(); ++index253) {
+                if (!decodeBusAudioMeter(items253.getReference(index253),
+                                         elementPath(childPath(path, "busMeters"), index253),
+                                         output.busMeters[static_cast<std::size_t>(index253)],
                                          error))
                     return false;
             }
@@ -2649,9 +2639,8 @@ static bool decodeInline_SidecarEvent_AudioMeters(const juce::var& value, const 
     return finishObject(
         value, path,
         {"type", "projectId", "inputPeak", "outputPeak", "outputPeakLeft", "outputPeakRight",
-         "invalidSamples", "preLimiterPeak", "limiterGainReductionDb", "hardClipSamples",
-         "muteReasons", "feedbackSuspected", "previewing", "instrumentPreviewing", "trackMeters",
-         "busMeters"},
+         "invalidSamples", "clippedSamples", "muteReasons", "feedbackSuspected", "previewing",
+         "instrumentPreviewing", "trackMeters", "busMeters"},
         error);
 }
 
@@ -2665,9 +2654,7 @@ static void encodeInline_SidecarEvent_AudioMeters(JsonObjectWriter& writer,
     writer.set("outputPeakLeft", juce::var(value.outputPeakLeft));
     writer.set("outputPeakRight", juce::var(value.outputPeakRight));
     writer.set("invalidSamples", juce::var(static_cast<juce::int64>(value.invalidSamples)));
-    writer.set("preLimiterPeak", juce::var(value.preLimiterPeak));
-    writer.set("limiterGainReductionDb", juce::var(value.limiterGainReductionDb));
-    writer.set("hardClipSamples", juce::var(static_cast<juce::int64>(value.hardClipSamples)));
+    writer.set("clippedSamples", juce::var(static_cast<juce::int64>(value.clippedSamples)));
     writer.set("muteReasons", juce::var(static_cast<juce::int64>(value.muteReasons)));
     writer.set("feedbackSuspected", juce::var(value.feedbackSuspected));
     writer.set("previewing", juce::var(value.previewing));
@@ -4784,6 +4771,13 @@ bool decodeLifecycleCommand(const juce::var& value, const juce::String& path,
         output.value = std::move(variant);
         return true;
     }
+    if (tag == "resetOutputOverload") {
+        LifecycleCommand::ResetOutputOverload variant;
+        if (!decodeInline_LifecycleCommand_ResetOutputOverload(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
     if (tag == "setEngineTransitionMute") {
         LifecycleCommand::SetEngineTransitionMute variant;
         if (!decodeInline_LifecycleCommand_SetEngineTransitionMute(value, path, variant, error))
@@ -4821,6 +4815,12 @@ juce::var encodeLifecycleCommand(const LifecycleCommand& value) {
                 JsonObjectWriter writer;
                 writer.set("type", juce::var("setFeedbackProtection"));
                 encodeInline_LifecycleCommand_SetFeedbackProtection(writer, variant);
+                return writer.build();
+            },
+            [](const LifecycleCommand::ResetOutputOverload& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("resetOutputOverload"));
+                encodeInline_LifecycleCommand_ResetOutputOverload(writer, variant);
                 return writer.build();
             },
             [](const LifecycleCommand::SetEngineTransitionMute& variant) -> juce::var {
@@ -5956,120 +5956,105 @@ bool decodeWireAudioDiagnostics(const juce::var& value, const juce::String& path
         }
     }
     juce::var fieldValue42;
-    if (!readRequiredField(value, "preLimiterPeak", path, fieldValue42, error)) return false;
+    if (!readRequiredField(value, "clippedSamples", path, fieldValue42, error)) return false;
     {
-        if (!decodeDoubleValue(fieldValue42, childPath(path, "preLimiterPeak"),
-                               output.preLimiterPeak, error))
+        if (!decodeUnsignedValue(fieldValue42, childPath(path, "clippedSamples"),
+                                 output.clippedSamples, error))
             return false;
     }
     juce::var fieldValue63;
-    if (!readRequiredField(value, "limiterGainReductionDb", path, fieldValue63, error))
-        return false;
+    if (!readRequiredField(value, "liveMidiDrops", path, fieldValue63, error)) return false;
     {
-        if (!decodeDoubleValue(fieldValue63, childPath(path, "limiterGainReductionDb"),
-                               output.limiterGainReductionDb, error))
-            return false;
-    }
-    juce::var fieldValue84;
-    if (!readRequiredField(value, "hardClipSamples", path, fieldValue84, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue84, childPath(path, "hardClipSamples"),
-                                 output.hardClipSamples, error))
-            return false;
-    }
-    juce::var fieldValue105;
-    if (!readRequiredField(value, "liveMidiDrops", path, fieldValue105, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue105, childPath(path, "liveMidiDrops"),
+        if (!decodeUnsignedValue(fieldValue63, childPath(path, "liveMidiDrops"),
                                  output.liveMidiDrops, error))
             return false;
     }
-    juce::var fieldValue126;
-    if (!readRequiredField(value, "graphRevision", path, fieldValue126, error)) return false;
+    juce::var fieldValue84;
+    if (!readRequiredField(value, "graphRevision", path, fieldValue84, error)) return false;
     {
-        if (!decodeUnsignedValue(fieldValue126, childPath(path, "graphRevision"),
+        if (!decodeUnsignedValue(fieldValue84, childPath(path, "graphRevision"),
                                  output.graphRevision, error))
             return false;
     }
-    juce::var fieldValue147;
-    if (!readRequiredField(value, "graphPublishCount", path, fieldValue147, error)) return false;
+    juce::var fieldValue105;
+    if (!readRequiredField(value, "graphPublishCount", path, fieldValue105, error)) return false;
     {
-        if (!decodeUnsignedValue(fieldValue147, childPath(path, "graphPublishCount"),
+        if (!decodeUnsignedValue(fieldValue105, childPath(path, "graphPublishCount"),
                                  output.graphPublishCount, error))
             return false;
     }
-    juce::var fieldValue168;
-    if (!readRequiredField(value, "trackCount", path, fieldValue168, error)) return false;
+    juce::var fieldValue126;
+    if (!readRequiredField(value, "trackCount", path, fieldValue126, error)) return false;
     {
-        if (!decodeUnsignedValue(fieldValue168, childPath(path, "trackCount"), output.trackCount,
+        if (!decodeUnsignedValue(fieldValue126, childPath(path, "trackCount"), output.trackCount,
+                                 error))
+            return false;
+    }
+    juce::var fieldValue147;
+    if (!readRequiredField(value, "instrumentRuntimeCount", path, fieldValue147, error))
+        return false;
+    {
+        if (!decodeUnsignedValue(fieldValue147, childPath(path, "instrumentRuntimeCount"),
+                                 output.instrumentRuntimeCount, error))
+            return false;
+    }
+    juce::var fieldValue168;
+    if (!readRequiredField(value, "pluginCount", path, fieldValue168, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue168, childPath(path, "pluginCount"), output.pluginCount,
                                  error))
             return false;
     }
     juce::var fieldValue189;
-    if (!readRequiredField(value, "instrumentRuntimeCount", path, fieldValue189, error))
+    if (!readRequiredField(value, "maximumLatencySamples", path, fieldValue189, error))
         return false;
     {
-        if (!decodeUnsignedValue(fieldValue189, childPath(path, "instrumentRuntimeCount"),
-                                 output.instrumentRuntimeCount, error))
-            return false;
-    }
-    juce::var fieldValue210;
-    if (!readRequiredField(value, "pluginCount", path, fieldValue210, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue210, childPath(path, "pluginCount"), output.pluginCount,
-                                 error))
-            return false;
-    }
-    juce::var fieldValue231;
-    if (!readRequiredField(value, "maximumLatencySamples", path, fieldValue231, error))
-        return false;
-    {
-        if (!decodeUnsignedValue(fieldValue231, childPath(path, "maximumLatencySamples"),
+        if (!decodeUnsignedValue(fieldValue189, childPath(path, "maximumLatencySamples"),
                                  output.maximumLatencySamples, error))
             return false;
     }
-    juce::var fieldValue252;
-    if (!readRequiredField(value, "automationWarnings", path, fieldValue252, error)) return false;
+    juce::var fieldValue210;
+    if (!readRequiredField(value, "automationWarnings", path, fieldValue210, error)) return false;
     {
-        if (!fieldValue252.isArray())
+        if (!fieldValue210.isArray())
             return fail(error, childPath(path, "automationWarnings"), "expected array");
         {
-            const auto& items253 = *fieldValue252.getArray();
+            const auto& items211 = *fieldValue210.getArray();
             output.automationWarnings.clear();
-            output.automationWarnings.resize(static_cast<std::size_t>(items253.size()));
-            for (int index253 = 0; index253 < items253.size(); ++index253) {
+            output.automationWarnings.resize(static_cast<std::size_t>(items211.size()));
+            for (int index211 = 0; index211 < items211.size(); ++index211) {
                 if (!decodeStringValue(
-                        items253.getReference(index253),
-                        elementPath(childPath(path, "automationWarnings"), index253),
-                        output.automationWarnings[static_cast<std::size_t>(index253)], error))
+                        items211.getReference(index211),
+                        elementPath(childPath(path, "automationWarnings"), index211),
+                        output.automationWarnings[static_cast<std::size_t>(index211)], error))
                     return false;
             }
         }
     }
-    juce::var fieldValue273;
-    if (!readRequiredField(value, "instrumentFaults", path, fieldValue273, error)) return false;
+    juce::var fieldValue231;
+    if (!readRequiredField(value, "instrumentFaults", path, fieldValue231, error)) return false;
     {
-        if (!fieldValue273.isArray())
+        if (!fieldValue231.isArray())
             return fail(error, childPath(path, "instrumentFaults"), "expected array");
         {
-            const auto& items274 = *fieldValue273.getArray();
+            const auto& items232 = *fieldValue231.getArray();
             output.instrumentFaults.clear();
-            output.instrumentFaults.resize(static_cast<std::size_t>(items274.size()));
-            for (int index274 = 0; index274 < items274.size(); ++index274) {
+            output.instrumentFaults.resize(static_cast<std::size_t>(items232.size()));
+            for (int index232 = 0; index232 < items232.size(); ++index232) {
                 if (!decodeWireInstrumentFault(
-                        items274.getReference(index274),
-                        elementPath(childPath(path, "instrumentFaults"), index274),
-                        output.instrumentFaults[static_cast<std::size_t>(index274)], error))
+                        items232.getReference(index232),
+                        elementPath(childPath(path, "instrumentFaults"), index232),
+                        output.instrumentFaults[static_cast<std::size_t>(index232)], error))
                     return false;
             }
         }
     }
-    return finishObject(value, path,
-                        {"realtime", "trackLoads", "preLimiterPeak", "limiterGainReductionDb",
-                         "hardClipSamples", "liveMidiDrops", "graphRevision", "graphPublishCount",
-                         "trackCount", "instrumentRuntimeCount", "pluginCount",
-                         "maximumLatencySamples", "automationWarnings", "instrumentFaults"},
-                        error);
+    return finishObject(
+        value, path,
+        {"realtime", "trackLoads", "clippedSamples", "liveMidiDrops", "graphRevision",
+         "graphPublishCount", "trackCount", "instrumentRuntimeCount", "pluginCount",
+         "maximumLatencySamples", "automationWarnings", "instrumentFaults"},
+        error);
 }
 
 juce::var encodeWireAudioDiagnostics(const WireAudioDiagnostics& value) {
@@ -6078,9 +6063,7 @@ juce::var encodeWireAudioDiagnostics(const WireAudioDiagnostics& value) {
     writer.set("trackLoads", encodeArray(value.trackLoads, [](const auto& item) -> juce::var {
                    return encodeAudioTrackLoad(item);
                }));
-    writer.set("preLimiterPeak", juce::var(value.preLimiterPeak));
-    writer.set("limiterGainReductionDb", juce::var(value.limiterGainReductionDb));
-    writer.set("hardClipSamples", juce::var(static_cast<juce::int64>(value.hardClipSamples)));
+    writer.set("clippedSamples", juce::var(static_cast<juce::int64>(value.clippedSamples)));
     writer.set("liveMidiDrops", juce::var(static_cast<juce::int64>(value.liveMidiDrops)));
     writer.set("graphRevision", juce::var(static_cast<juce::int64>(value.graphRevision)));
     writer.set("graphPublishCount", juce::var(static_cast<juce::int64>(value.graphPublishCount)));

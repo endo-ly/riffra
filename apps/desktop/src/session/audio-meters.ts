@@ -19,9 +19,7 @@ const initialMeters: AudioMeters = {
   outputPeak: 0,
   outputPeakLeft: 0,
   outputPeakRight: 0,
-  preLimiterPeak: 0,
-  limiterGainReductionDb: 0,
-  hardClipSamples: 0,
+  clippedSamples: 0,
   invalidSamples: 0,
   feedbackSuspected: false,
   trackMeters: [],
@@ -49,9 +47,7 @@ function sameMeters(left: AudioMeters, right: AudioMeters): boolean {
     left.outputPeak === right.outputPeak &&
     left.outputPeakLeft === right.outputPeakLeft &&
     left.outputPeakRight === right.outputPeakRight &&
-    left.preLimiterPeak === right.preLimiterPeak &&
-    left.limiterGainReductionDb === right.limiterGainReductionDb &&
-    left.hardClipSamples === right.hardClipSamples &&
+    left.clippedSamples === right.clippedSamples &&
     left.invalidSamples === right.invalidSamples &&
     left.feedbackSuspected === right.feedbackSuspected
   ) {

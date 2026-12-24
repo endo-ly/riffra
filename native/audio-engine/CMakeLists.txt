@@ -250,7 +250,7 @@ target_sources(riffra-serve-core PRIVATE
   src/pipeline/AudioMetrics.h
   src/pipeline/AudioRenderPipeline.cpp
   src/pipeline/AudioRenderPipeline.h
-  src/pipeline/AudioSafetyDsp.h
+  src/pipeline/FeedbackDetector.h
   src/pipeline/RecordingController.cpp
   src/pipeline/RecordingController.h
   src/device/AudioConfiguration.h
@@ -595,7 +595,7 @@ if(BUILD_TESTING)
     tests/instruments/SonalloyInstrumentRuntimeTest.cpp
     tests/pipeline/AudioMetricsTest.cpp
     tests/pipeline/AudioRenderPipelineTest.cpp
-    tests/pipeline/AudioSafetyDspTest.cpp
+    tests/pipeline/FeedbackDetectorTest.cpp
     tests/plugins/CrashBreadcrumbTest.cpp
     tests/plugins/LivePluginRackConcurrencyTest.cpp
     tests/plugins/PluginChainInternalEffectTest.cpp

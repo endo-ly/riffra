@@ -67,6 +67,11 @@ void PluginAudition::panic() noexcept {
     current->rack->allNotesOff();
 }
 
+void PluginAudition::resetDevice() noexcept {
+    const Use use(*this);
+    if (auto* current = use.get()) current->rack->reset();
+}
+
 bool PluginAudition::monitorsInput() noexcept {
     const Use use(*this);
     const auto* current = use.get();

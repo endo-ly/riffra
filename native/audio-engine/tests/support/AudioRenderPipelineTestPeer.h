@@ -17,9 +17,8 @@ public:
         pipeline.resetGainOnNextCallback.store(true, std::memory_order_release);
     }
 
-    /// Ceiling the safety processing applies to the final output.
-    [[nodiscard]] static constexpr float limiterCeiling() {
-        return AudioRenderPipeline::kLimiterCeiling;
+    static void tripOutputOverload(AudioRenderPipeline& pipeline) {
+        pipeline.tripProtection(MuteReason::OutputOverload);
     }
 };
 

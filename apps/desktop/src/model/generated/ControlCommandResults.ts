@@ -178,6 +178,7 @@ export type ControlCommandResults = {
   'audio.driver.set': OutputValue<'audioStatus'>;
   'audio.emergency-mute': OutputValue<'audioStatus'>;
   'audio.feedback-protection.reset': OutputValue<'audioStatus'>;
+  'audio.output-overload.reset': OutputValue<'audioStatus'>;
   'asset.preview': OutputValue<'audioStatus'>;
   'asset.stop-preview': OutputValue<'audioStatus'>;
   'instrument.preview': OutputValue<'audioStatus'>;

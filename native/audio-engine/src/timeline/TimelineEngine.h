@@ -247,7 +247,7 @@ public:
     // Audio thread only. These methods use preallocated realtime state.
     /// Applies queued commands and opens the recording window of one block.
     [[nodiscard]] RealtimeBlock beginBlock(int sampleCount) noexcept;
-    /// Silences every instrument of the active graph.
+    /// Silences every instrument of the active graph and discards the audio its delays hold.
     void panicActiveGraph() noexcept;
     [[nodiscard]] std::uint64_t activeMeterEpoch() const noexcept;
     [[nodiscard]] bool monitoringEnabled() const noexcept;

@@ -4,4 +4,4 @@ import type { AudioState } from "./AudioState";
 /**
  * Native mute ownership expanded into stable named flags for diagnosis.
  */
-export type AudioDiagnosticsMute = { state: AudioState, rawReasons: number, userEmergency: boolean, engineTransition: boolean, deviceFault: boolean, feedbackProtection: boolean, };
+export type AudioDiagnosticsMute = { state: AudioState, rawReasons: number, userEmergency: boolean, engineTransition: boolean, deviceFault: boolean, feedbackProtection: boolean, outputOverload: boolean, };

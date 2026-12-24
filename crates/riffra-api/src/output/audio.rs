@@ -185,9 +185,7 @@ pub struct AudioStatus {
 pub struct AudioDiagnostics {
     pub realtime: AudioDiagnosticsRealtime,
     pub track_loads: Vec<AudioTrackLoad>,
-    pub pre_limiter_peak: f64,
-    pub limiter_gain_reduction_db: f64,
-    pub hard_clip_samples: u64,
+    pub clipped_samples: u64,
     pub live_midi_drops: u64,
     pub graph_revision: u64,
     pub graph_publish_count: u64,
@@ -273,6 +271,7 @@ pub struct AudioDiagnosticsMute {
     pub engine_transition: bool,
     pub device_fault: bool,
     pub feedback_protection: bool,
+    pub output_overload: bool,
 }
 
 /// Internal projection values used while diagnosing audio lifecycle failures.
@@ -322,9 +321,7 @@ pub struct AudioTrackLoad {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioDiagnosticsOutput {
-    pub pre_limiter_peak: f64,
-    pub limiter_gain_reduction_db: f64,
-    pub hard_clip_samples: u64,
+    pub clipped_samples: u64,
     pub output_peak: f64,
     pub invalid_samples: u64,
 }

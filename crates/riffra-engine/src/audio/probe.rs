@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn parses_audio_probe_with_unicode_device_names() {
         let ProbeMessage::AudioDeviceProbe { drivers, .. } = parse_probe(
-            br#"{"type":"audioDeviceProbe","drivers":[{"name":"ASIO","accessMode":"driverManaged","devicePairing":"sameDevice","inputs":[{"name":"Focusrite","channels":[{"index":0,"name":"Input 1"}]}],"outputs":[{"name":"Focusrite","channels":[{"index":0,"name":"Output 1"}]}]},{"name":"WASAPI","accessMode":"shared","devicePairing":"independent","inputs":[],"outputs":[]}],"refreshedAtMs":1,"message":"","muteReasons":0,"limiterCeiling":0.98}"#,
+            br#"{"type":"audioDeviceProbe","drivers":[{"name":"ASIO","accessMode":"driverManaged","devicePairing":"sameDevice","inputs":[{"name":"Focusrite","channels":[{"index":0,"name":"Input 1"}]}],"outputs":[{"name":"Focusrite","channels":[{"index":0,"name":"Output 1"}]}]},{"name":"WASAPI","accessMode":"shared","devicePairing":"independent","inputs":[],"outputs":[]}],"refreshedAtMs":1,"message":"","muteReasons":0}"#,
             "audioDeviceProbe",
         )
         .unwrap() else { panic!("device probe expected") };

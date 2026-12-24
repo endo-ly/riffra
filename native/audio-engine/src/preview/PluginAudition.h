@@ -30,6 +30,10 @@ public:
     [[nodiscard]] std::shared_ptr<LivePluginRack> uninstall() noexcept;
     [[nodiscard]] LivePluginRack* installed() const noexcept;
 
+    // Message thread only.
+    /// Resets the installed plug-in's processing state while no block processes it.
+    void resetDevice() noexcept;
+
     // MIDI callback threads.
     /// Queues live MIDI for an installed instrument; false when there is none.
     [[nodiscard]] bool enqueueMidi(const juce::MidiMessage& message) noexcept;

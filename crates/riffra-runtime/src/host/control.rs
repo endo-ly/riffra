@@ -973,6 +973,9 @@ impl HostState {
             RuntimeCommand::FeedbackProtectionReset(_) => {
                 audio_status(self.audio.lifecycle().reset_feedback_protection())?
             }
+            RuntimeCommand::OutputOverloadReset(_) => {
+                audio_status(self.audio.lifecycle().reset_output_overload())?
+            }
             RuntimeCommand::AssetPreview(params) => {
                 if self.safe_mode {
                     return Err(runtime_unavailable("Safe Mode blocks live sample preview"));
@@ -3469,6 +3472,7 @@ mod tests {
         for (command, params) in [
             ("audio.emergency-mute", serde_json::json!({"muted": true})),
             ("audio.feedback-protection.reset", serde_json::json!({})),
+            ("audio.output-overload.reset", serde_json::json!({})),
         ] {
             let response = state.dispatch_request(native_request(&state, command, params));
             assert!(response.ok, "{command}: {:?}", response.error);

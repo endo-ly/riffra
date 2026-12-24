@@ -27,8 +27,6 @@ public:
         float outputPeak = 0.0f;
         float outputPeakLeft = 0.0f;
         float outputPeakRight = 0.0f;
-        float preLimiterPeak = 0.0f;
-        float limiterGainReductionDb = 0.0f;
     };
 
     // Thread-safe. Writers run on the Audio thread and readers run on a
@@ -42,17 +40,17 @@ public:
     [[nodiscard]] std::uint64_t callbackCount() const noexcept;
     [[nodiscard]] CallbackWindow callbackWindow() const noexcept { return closedWindow.read(); }
     [[nodiscard]] std::uint64_t callbackOverruns() const noexcept;
-    [[nodiscard]] std::uint64_t hardClipSamples() const noexcept;
+    [[nodiscard]] std::uint64_t clippedSamples() const noexcept;
 
     // Audio thread only, except for the device reset called while the audio
     // boundary is controlled. Project epochs are requested by the graph
     // publication thread and applied at the beginning of an audio block.
     void requestProjectEpoch(std::uint64_t projectEpoch) noexcept;
     void beginProjectBlock(std::uint64_t projectEpoch) noexcept;
+    /// Keeps the output peaks, so the block that tripped a protection stays readable.
     void recordSilencedBlock(std::uint64_t projectEpoch, float inputPeak) noexcept;
-    void recordBlock(std::uint64_t projectEpoch, float inputPeak, float preLimiterPeak,
-                     float outputPeak, float outputPeakLeft, float outputPeakRight,
-                     float limiterGainReductionDb, std::uint64_t hardClipSamples,
+    void recordBlock(std::uint64_t projectEpoch, float inputPeak, float outputPeak,
+                     float outputPeakLeft, float outputPeakRight, std::uint64_t clippedSamples,
                      std::uint64_t invalidSamples) noexcept;
     bool recordCallbackDuration(std::chrono::steady_clock::time_point started, int numSamples,
                                 double sampleRate) noexcept;
@@ -87,9 +85,7 @@ private:
     std::uint64_t audioSample = 0;
     std::uint64_t nextWindowEndAudioSample = 0;
     std::atomic<std::uint64_t> callbackOverrunsValue{0};
-    mutable std::atomic<float> preLimiterPeakValue{0.0f};
-    mutable std::atomic<float> limiterGainReductionDbValue{0.0f};
-    std::atomic<std::uint64_t> hardClipSamplesValue{0};
+    std::atomic<std::uint64_t> clippedSamplesValue{0};
 };
 
 }  // namespace riffra

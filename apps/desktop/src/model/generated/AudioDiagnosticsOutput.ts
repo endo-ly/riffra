@@ -3,4 +3,4 @@
 /**
  * Output safety values included in a stable audio diagnostic snapshot.
  */
-export type AudioDiagnosticsOutput = { preLimiterPeak: number, limiterGainReductionDb: number, hardClipSamples: number, outputPeak: number, invalidSamples: number, };
+export type AudioDiagnosticsOutput = { clippedSamples: number, outputPeak: number, invalidSamples: number, };

@@ -520,6 +520,7 @@ control_commands! {
         AudioDriverSet = "audio.driver.set" (AudioDriverConfig) -> AudioStatus, host;
         EmergencyMute = "audio.emergency-mute" (MuteParams) -> AudioStatus, host;
         FeedbackProtectionReset = "audio.feedback-protection.reset" (EmptyParams) -> AudioStatus, project;
+        OutputOverloadReset = "audio.output-overload.reset" (EmptyParams) -> AudioStatus, project;
         AssetPreview = "asset.preview" (AssetPreviewParams) -> AudioStatus, host;
         AssetPreviewStop = "asset.stop-preview" (EmptyParams) -> AudioStatus, host;
         InstrumentPreview = "instrument.preview" (InstrumentIdParams) -> AudioStatus, host;

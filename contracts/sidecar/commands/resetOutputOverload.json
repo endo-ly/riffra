@@ -1,0 +1,9 @@
+{
+  "requestId": 1,
+  "command": {
+    "lane": "lifecycle",
+    "payload": {
+      "type": "resetOutputOverload"
+    }
+  }
+}

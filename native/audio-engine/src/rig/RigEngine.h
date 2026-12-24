@@ -37,6 +37,10 @@ public:
     /// Fades out and destroys the published rig on the calling thread.
     void uninstall() noexcept;
 
+    // Message thread only.
+    /// Resets the processing state of the playing rig's devices while no block processes them.
+    void resetDevices() noexcept;
+
     // Any control thread.
     /// The prepared rack of one device, kept alive while the handle exists.
     [[nodiscard]] std::shared_ptr<LivePluginRack> findRack(const juce::String& deviceId);

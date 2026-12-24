@@ -9,7 +9,11 @@ import {
   useView,
   type WorkspaceViewMode,
 } from '@/session';
-import { isEmergencyMuteActive, isEngineTransitionMuteActive } from '@/model/audio-status';
+import {
+  isEmergencyMuteActive,
+  isEngineTransitionMuteActive,
+  isOutputOverloadActive,
+} from '@/model/audio-status';
 
 import { AudioMonitor } from '@/features/audio/AudioMonitor';
 import { TransportControls } from '@/features/transport/TransportControls';
@@ -62,6 +66,7 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
     onRedo: actions.project.redo,
     onToggleMute: actions.audio.toggleMute,
     onResetFeedback: actions.audio.resetFeedback,
+    onResetOutputOverload: actions.audio.resetOutputOverload,
     onRecover: actions.audio.recover,
   };
   const audioStateLabel = getAudioStateLabel(props.audio.state);
@@ -204,6 +209,17 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
             title="Reset feedback protection"
           >
             Reset feedback
+          </button>
+        )}
+        {isOutputOverloadActive(props.audio) && (
+          <button
+            type="button"
+            className={styles.emergencyButton}
+            onClick={() => void props.onResetOutputOverload()}
+            aria-label="Reset output overload protection"
+            title="Reset output overload protection"
+          >
+            Reset overload
           </button>
         )}
         {(props.audio.state === 'faulted' || engineTransitionStuck) && (

@@ -706,6 +706,7 @@ mod tests {
             ),
             ("audio.emergency-mute", json!({"muted": true})),
             ("audio.feedback-protection.reset", json!({})),
+            ("audio.output-overload.reset", json!({})),
             ("asset.preview", json!({"assetId": "asset:1"})),
             ("asset.stop-preview", json!({})),
             ("instrument.preview", json!({"instrumentId": "builtin:1"})),

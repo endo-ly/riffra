@@ -5,4 +5,4 @@ import type { TrackAudioMeter } from "./TrackAudioMeter";
 /**
  * Meter frame of the Project that owns the active graph.
  */
-export type AudioMeterFrame = { projectId: string, inputPeak: number, outputPeak: number, outputPeakLeft: number, outputPeakRight: number, preLimiterPeak: number, limiterGainReductionDb: number, hardClipSamples: number, invalidSamples: number, feedbackSuspected: boolean, trackMeters: Array<TrackAudioMeter>, busMeters: Array<BusAudioMeter>, };
+export type AudioMeterFrame = { projectId: string, inputPeak: number, outputPeak: number, outputPeakLeft: number, outputPeakRight: number, clippedSamples: number, invalidSamples: number, feedbackSuspected: boolean, trackMeters: Array<TrackAudioMeter>, busMeters: Array<BusAudioMeter>, };
