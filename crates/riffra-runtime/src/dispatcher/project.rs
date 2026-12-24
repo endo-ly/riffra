@@ -7,9 +7,14 @@ use riffra_core::application::SessionSettingsPatch;
 use riffra_core::now_ms;
 use riffra_core::{CommitSource, Origin};
 use riffra_host::open_project::{Committed, OpenProject, ProjectWriter};
+use riffra_score::instrument::InstrumentDefinitions;
 use std::path::Path;
 
 impl HostDispatcher<'_> {
+    fn instrument_definitions(&self) -> InstrumentDefinitions<'_> {
+        InstrumentDefinitions::new(&self.built_in_instruments, &self.data_root, &self.sonalloy)
+    }
+
     pub(super) fn execute_project_read(
         &self,
         command: ProjectCommand,
@@ -240,6 +245,15 @@ impl HostDispatcher<'_> {
                     &canonical.session,
                     &canonical.work,
                     &self.showcase_resources_root,
+                    &self.instrument_definitions(),
+                    &params,
+                )?)
+            }
+            ProjectCommand::ProjectExportEvents(params) => {
+                ControlOutput::EventsExport(crate::projects::export_events(
+                    &canonical.session,
+                    &canonical.work,
+                    &self.instrument_definitions(),
                     &params,
                 )?)
             }
@@ -979,6 +993,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Reads an exported line at `t`, turning Hz back into the normalized value of its parameter.
+    fn automation_at(line: &Value, t: f64) -> f64 {
+        let normalized = |value: f64| match line["unit"].as_str().unwrap() {
+            "hz" => riffra_core::InternalEffectCatalog::spec(
+                riffra_core::InternalEffectType::from_kind_and_mode("compressor", Some("clean"))
+                    .unwrap(),
+            )
+            .parameter("sc_freq_hz")
+            .unwrap()
+            .to_normalized(&riffra_core::InternalParamValue::Number(value))
+            .unwrap(),
+            _ => value,
+        };
+        let gain = |db: f64| 10.0_f64.powf(db / 20.0);
+        let points = line["points"].as_array().unwrap();
+        let at = |index: usize| {
+            let point = &points[index];
+            (
+                point["t"].as_f64().unwrap(),
+                point["value"].as_f64().unwrap(),
+            )
+        };
+        // The exported times are exact; the evaluated samples are rounded.
+        let next = points.partition_point(|point| point["t"].as_f64().unwrap() <= t + 1e-9);
+        let (t0, v0) = at(next.saturating_sub(1));
+        if next == 0 || next == points.len() {
+            return normalized(v0);
+        }
+        let (t1, v1) = at(next);
+        let x = (t - t0) / (t1 - t0);
+        normalized(match line["interpolation"].as_str().unwrap() {
+            "step" => v0,
+            "log2" => v0 * (v1 / v0).powf(x),
+            "amplitude" => 20.0 * (gain(v0) + (gain(v1) - gain(v0)) * x).log10(),
+            other => panic!("unexpected interpolation {other}"),
+        })
+    }
+
     #[test]
     fn visual_export_writes_the_project_and_is_byte_stable() {
         use crate::test_support::{mutated_session, output_type};
@@ -1035,6 +1087,56 @@ mod tests {
         dispatcher
             .dispatch(request("project.rename", json!({"name":"Visual"})))
             .unwrap();
+        for kind in [
+            json!({"type":"modWheel","value":0.5}),
+            json!({"type":"pitchBend","value":-0.25}),
+        ] {
+            dispatcher
+                .dispatch(request(
+                    "clip.midi.instrument-event.add",
+                    json!({"clipId":clip_id,"tick":480,"kind":kind}),
+                ))
+                .unwrap();
+        }
+        let added = dispatcher
+            .dispatch(request(
+                "effect.add",
+                json!({"owner":{"kind":"track","id":track_id},"native":{"effectType":{"kind":"compressor","mode":"clean"}}}),
+            ))
+            .unwrap();
+        let device_id = mutated_session(&added).arrangement.tracks[0].effects[0]
+            .id
+            .clone();
+        let targets = [
+            (
+                json!({"kind":"trackMix","trackId":track_id,"parameter":"volume"}),
+                json!({"linearAmplitude":{"durationSeconds":0.3}}),
+                [-3.0, -12.0, 0.0],
+            ),
+            (
+                json!({"kind":"trackMix","trackId":track_id,"parameter":"pan"}),
+                json!("step"),
+                [-1.0, 0.5, 0.0],
+            ),
+            (
+                json!({"kind":"deviceParameter","deviceId":device_id,"parameterId":"sc_freq_hz"}),
+                json!("linear"),
+                [0.0, 1.0, 0.5],
+            ),
+        ];
+        for (target, interpolation, values) in &targets {
+            let points = [0, 480, 960]
+                .into_iter()
+                .zip(values)
+                .map(|(tick, value)| json!({"id":tick.to_string(),"tick":tick,"value":value}))
+                .collect::<Vec<_>>();
+            dispatcher
+                .dispatch(request(
+                    "automation.set",
+                    json!({"target":target,"interpolation":interpolation,"points":points}),
+                ))
+                .unwrap();
+        }
         let folder = root.join("visual");
         let staging_leftovers = || {
             std::fs::read_dir(&root)
@@ -1049,7 +1151,16 @@ mod tests {
             .dispatch(request("project.export-visual", json!({"path": folder})))
             .unwrap();
         let bytes = std::fs::read(folder.join("visual.json")).unwrap();
-        let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+        let mut snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+        let production = snapshot
+            .as_object_mut()
+            .unwrap()
+            .remove("production")
+            .unwrap();
+        let second = root.join("visual-again");
+        dispatcher
+            .dispatch(request("project.export-visual", json!({"path": second})))
+            .unwrap();
         let inline = dispatcher
             .dispatch(request("project.visual-snapshot", json!({})))
             .unwrap();
@@ -1077,6 +1188,36 @@ mod tests {
         assert_eq!(output_value(&inline), snapshot);
         assert!(again.is_err());
         assert_eq!(std::fs::read(folder.join("visual.json")).unwrap(), bytes);
+        assert_eq!(std::fs::read(second.join("visual.json")).unwrap(), bytes);
+        let controls = &production["tracks"][0]["controls"];
+        assert_eq!(
+            controls,
+            &json!([
+                {"kind":"modWheel","initial":0.0,"interpolation":"step","points":[{"t":0.25,"value":0.5}]},
+                {"kind":"pitchBend","initial":0.0,"interpolation":"step","points":[{"t":0.25,"value":-0.25}]},
+            ])
+        );
+        for ((target, ..), line) in targets
+            .iter()
+            .zip(production["automation"].as_array().unwrap())
+        {
+            assert_eq!(&line["target"], target);
+            let evaluated = dispatcher
+                .dispatch(request(
+                    "automation.evaluate",
+                    json!({"target":target,"start":"1:1","end":"2:1","grid":"1/16","sampleRate":48000}),
+                ))
+                .unwrap();
+            for point in output_value(&evaluated)["points"].as_array().unwrap() {
+                let t = point["sample"].as_f64().unwrap() / 48_000.0;
+                let expected = point["value"].as_f64().unwrap();
+                let actual = automation_at(line, t);
+                assert!(
+                    (actual - expected).abs() < 0.001,
+                    "{actual} != {expected} at {t} in {line}"
+                );
+            }
+        }
         assert!(staging_leftovers().is_empty());
         dispatcher
             .dispatch(request("project.create", json!({"name":"Empty"})))

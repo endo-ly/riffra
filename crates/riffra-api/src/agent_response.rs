@@ -2,8 +2,8 @@
 //!
 //! Mutation results may carry the full canonical session for GUI consumers.
 //! Agent adapters replace that heavyweight payload with the mutation receipt
-//! while leaving explicit whole-state deliveries untouched. Stem jobs keep
-//! their per-section measurements in the Render's `render.json` only.
+//! while leaving explicit whole-state deliveries untouched. Stem and capture
+//! jobs keep their per-section measurements in the Render's `render.json` only.
 
 use riffra_control::{CommandResult, ControlResponse};
 use serde_json::{Map, Value, json};
@@ -18,7 +18,7 @@ pub fn compact_agent_response(mut response: ControlResponse) -> ControlResponse 
         return response;
     };
     if result.result_type == "job" {
-        omit_stem_section_measurements(&mut result.value);
+        omit_section_measurements(&mut result.value);
     }
     if !response.ok
         || matches!(result.result_type.as_str(), "session" | "hostBootstrap")
@@ -51,19 +51,22 @@ pub fn compact_agent_response(mut response: ControlResponse) -> ControlResponse 
     response
 }
 
-/// Drops each stem's per-section measurements, which grow with Tracks times sections.
-fn omit_stem_section_measurements(job: &mut Value) {
-    if job.get("kind").and_then(Value::as_str) != Some("renderStems") {
-        return;
-    }
-    let Some(stems) = job
-        .pointer_mut("/result/stems")
-        .and_then(Value::as_array_mut)
-    else {
+/// Drops the per-section measurements of each stem or capture, which grow with outputs times
+/// sections.
+fn omit_section_measurements(job: &mut Value) {
+    let outputs = match job.get("kind").and_then(Value::as_str) {
+        Some("renderStems") => "/result/stems",
+        Some("renderCapture") => "/result/captures",
+        _ => return,
+    };
+    let Some(outputs) = job.pointer_mut(outputs).and_then(Value::as_array_mut) else {
         return;
     };
-    for stem in stems {
-        if let Some(measurements) = stem.get_mut("measurements").and_then(Value::as_object_mut) {
+    for output in outputs {
+        if let Some(measurements) = output
+            .get_mut("measurements")
+            .and_then(Value::as_object_mut)
+        {
             measurements.remove("sections");
             measurements.remove("scoreSections");
         }
@@ -132,30 +135,42 @@ mod tests {
     }
 
     #[test]
-    fn stem_jobs_keep_whole_file_measurements_only() {
+    fn multi_output_jobs_keep_whole_file_measurements_only() {
         // Arrange
         let measurements = json!({
             "samplePeakDbfs": -6.0,
             "sections": [{"name": "A"}],
             "scoreSections": [{"name": "verse"}],
         });
-        let job = |kind: &str| {
+        let gain_reductions = json!([{"scoreSections": [{"name": "verse"}]}]);
+        let job = |kind: &str, outputs: &str| {
             response(
                 "job",
-                json!({"kind": kind, "result": {"stems": [{"measurements": measurements}]}}),
+                json!({"kind": kind, "result": {
+                    outputs: [{"measurements": measurements}],
+                    "gainReductions": gain_reductions,
+                }}),
             )
         };
 
         // Act
-        let stems = compact_agent_response(job("renderStems"));
-        let mixdown = compact_agent_response(job("render"));
+        let stems = compact_agent_response(job("renderStems", "stems"));
+        let captures = compact_agent_response(job("renderCapture", "captures"));
+        let mixdown = compact_agent_response(job("render", "stems"));
 
         // Assert
         assert_eq!(
             stems.result.unwrap().value["result"]["stems"][0]["measurements"],
             json!({"samplePeakDbfs": -6.0})
         );
-        assert_eq!(mixdown, job("render"));
+        assert_eq!(
+            captures.result.unwrap().value["result"],
+            json!({
+                "captures": [{"measurements": {"samplePeakDbfs": -6.0}}],
+                "gainReductions": gain_reductions,
+            })
+        );
+        assert_eq!(mixdown, job("render", "stems"));
     }
 
     #[test]

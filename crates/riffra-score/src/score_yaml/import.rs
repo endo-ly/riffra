@@ -6,6 +6,7 @@
 //! Project reuses tracks, devices, and instrument snapshots whose sources did
 //! not change.
 
+use super::plugin_source::{ResolveField, UnresolvedPlugins};
 use super::{parameters, plugin_source};
 use crate::score::{self, MusicalEvent, ScoreLane, ScorePlan, syntax};
 use riffra_api::output::{
@@ -159,11 +160,6 @@ impl ResolvedProduction {
 
 type ResolvedProductionMap = BTreeMap<String, ResolvedProduction>;
 type ScoreAutomationResolutionMap = BTreeMap<usize, ScoreAutomationResolution>;
-type SourceResolution = (
-    plugin_source::ResolvedPlugin,
-    score::production::Vst3Spec,
-    Option<Vec<(u8, u8)>>,
-);
 
 /// One validated Score file with every instrument source resolved.
 struct ScoreDocument {
@@ -175,6 +171,10 @@ struct ScoreDocument {
     production: ResolvedProductionMap,
     automation: ScoreAutomationResolutionMap,
     production_inputs: BTreeMap<String, ScoreProductionInput>,
+    /// Automation declarations whose plugin parameter belongs to an unresolved plugin.
+    unresolved_automation: BTreeSet<usize>,
+    /// Warnings naming what the unresolved plugins leave open.
+    unresolved_diagnostics: Vec<ScoreDiagnostic>,
     dependencies: Dependencies,
 }
 
@@ -550,19 +550,59 @@ struct ProductionResolutionInput<'a> {
     scanner: &'a Path,
     dependencies: &'a mut Dependencies,
     previous: Option<&'a CreativeSession>,
+    unresolved: UnresolvedPlugins,
+}
+
+struct ProductionResolution {
+    production: ResolvedProductionMap,
+    automation: ScoreAutomationResolutionMap,
+    inputs: BTreeMap<String, ScoreProductionInput>,
+    unresolved_automation: BTreeSet<usize>,
+    unresolved_diagnostics: Vec<ScoreDiagnostic>,
+}
+
+/// Selects the plugin of every production use in one Score.
+struct PluginResolver<'a> {
+    plan: &'a ScorePlan,
+    base: &'a Path,
+    data_root: &'a Path,
+    dependencies: &'a mut Dependencies,
+    unresolved: UnresolvedPlugins,
+    diagnostics: Vec<ScoreDiagnostic>,
+}
+
+impl PluginResolver<'_> {
+    fn resolve(
+        &mut self,
+        field: &str,
+        vst3: &score::production::Vst3Spec,
+        role: riffra_api::output::PluginRole,
+    ) -> Result<plugin_source::ResolvedPlugin, ImportError> {
+        plugin_source::resolve_plugin(self.data_root, self.base, vst3, role, self.dependencies)
+            .or_else(|error| {
+                let path = format!("{field}.vst3.{}", error.field.name());
+                match (self.unresolved, error.field) {
+                    (UnresolvedPlugins::Report, ResolveField::Plugin) => {
+                        self.diagnostics
+                            .push(warning(self.plan, path, error.message));
+                        Ok(plugin_source::ResolvedPlugin::unresolved(vst3))
+                    }
+                    (UnresolvedPlugins::Reject, _)
+                    | (UnresolvedPlugins::Report, ResolveField::State | ResolveField::Patch) => {
+                        Err(ImportError {
+                            details: self.plan.source_detail(&path, &error.message),
+                            message: error.message,
+                        })
+                    }
+                }
+            })
+    }
 }
 
 fn resolve_production(
     input: ProductionResolutionInput<'_>,
     describe: &impl Fn(&Path, &Vst3Plugin, &[DisplayRequest]) -> Result<ParameterDescription, String>,
-) -> Result<
-    (
-        ResolvedProductionMap,
-        ScoreAutomationResolutionMap,
-        BTreeMap<String, ScoreProductionInput>,
-    ),
-    ImportError,
-> {
+) -> Result<ProductionResolution, ImportError> {
     let ProductionResolutionInput {
         plan,
         base,
@@ -570,27 +610,33 @@ fn resolve_production(
         scanner,
         dependencies,
         previous,
+        unresolved,
     } = input;
+    let mut plugins = PluginResolver {
+        plan,
+        base,
+        data_root,
+        dependencies,
+        unresolved,
+        diagnostics: Vec::new(),
+    };
     let mut uses = BTreeMap::<String, PendingUse>::new();
+    let mut unresolved_uses = ResolvedProductionMap::new();
     let mut insert_source = |field: String,
                              source: &score::production::SourceSpec,
                              score_key: String|
      -> Result<(), ImportError> {
-        let mut resolve = || -> Result<SourceResolution, plugin_source::ResolveError> {
-            let vst3 = source.vst3.clone();
-            let plugin = plugin_source::resolve_plugin(
-                data_root,
-                base,
-                &vst3,
-                riffra_api::output::PluginRole::Instrument,
-                dependencies,
-            )?;
-            Ok((plugin, vst3, source.velocity.clone()))
+        let spec = source.vst3.clone();
+        let plugin = plugins.resolve(&field, &spec, riffra_api::output::PluginRole::Instrument)?;
+        let unresolved = plugin.entry.is_none();
+        let production = ResolvedProduction::Source {
+            plugin,
+            velocity: source.velocity.clone(),
         };
-        let (plugin, spec, velocity) = resolve().map_err(|error| ImportError {
-            details: plan.source_detail(&format!("{field}.vst3.{}", error.field), &error.message),
-            message: error.message,
-        })?;
+        if unresolved {
+            unresolved_uses.insert(field, production);
+            return Ok(());
+        }
         let displays =
             parameters::display_requests(&spec.params).map_err(|message| ImportError {
                 details: plan.source_detail(&field, &message),
@@ -599,7 +645,7 @@ fn resolve_production(
         uses.insert(
             field,
             PendingUse {
-                production: ResolvedProduction::Source { plugin, velocity },
+                production,
                 displays,
                 needs_probe: !spec.params.is_empty(),
                 has_automation: false,
@@ -642,21 +688,13 @@ fn resolve_production(
                     continue;
                 }
             };
-            let mut resolve =
-                || -> Result<plugin_source::ResolvedPlugin, plugin_source::ResolveError> {
-                    plugin_source::resolve_plugin(
-                        data_root,
-                        base,
-                        vst3,
-                        riffra_api::output::PluginRole::Effect,
-                        dependencies,
-                    )
-                };
-            let plugin = resolve().map_err(|error| ImportError {
-                details: plan
-                    .source_detail(&format!("{path}.vst3.{}", error.field), &error.message),
-                message: error.message,
-            })?;
+            let plugin = plugins.resolve(&path, vst3, riffra_api::output::PluginRole::Effect)?;
+            let unresolved = plugin.entry.is_none();
+            let production = ResolvedProduction::Vst3Effect { plugin, bypassed };
+            if unresolved {
+                unresolved_uses.insert(path, production);
+                continue;
+            }
             let device_id = effect_device_id(owner, &effect.id)?;
             let previous_plugin = previous
                 .and_then(|session| previous_effect_plugin(session, &device_id))
@@ -664,7 +702,7 @@ fn resolve_production(
             uses.insert(
                 path.clone(),
                 PendingUse {
-                    production: ResolvedProduction::Vst3Effect { plugin, bypassed },
+                    production,
                     displays: parameters::display_requests(&vst3.params).map_err(|message| {
                         ImportError {
                             details: plan.source_detail(&path, &message),
@@ -704,6 +742,8 @@ fn resolve_production(
             &mix.master_effects,
         )?;
     }
+    let mut unresolved_diagnostics = plugins.diagnostics;
+    let mut unresolved_automation = BTreeSet::new();
     let mut automations = BTreeMap::<usize, PendingAutomation>::new();
     let mut native_automations = BTreeMap::<usize, (String, ScoreAutomationResolution)>::new();
     if let Some(mix) = &plan.mix {
@@ -728,6 +768,21 @@ fn resolve_production(
                 continue;
             }
             let parameter = automation_parameter(lane, index, plan)?;
+            if let Some(plugin) = unresolved_uses
+                .get(&use_key)
+                .and_then(ResolvedProduction::plugin)
+            {
+                unresolved_diagnostics.push(warning(
+                    plan,
+                    format!("mix.automation[{index}]"),
+                    format!(
+                        "automation of {parameter:?} is left out because plugin {:?} is unresolved",
+                        plugin.name
+                    ),
+                ));
+                unresolved_automation.insert(index);
+                continue;
+            }
             let Some(pending) = uses.get_mut(&use_key) else {
                 let message = format!("automation target {use_key} was not resolved");
                 return Err(ImportError {
@@ -800,6 +855,9 @@ fn resolve_production(
                 // A native effect declares its own sidechain capability.
                 continue;
             }
+            if unresolved_uses.contains_key(&field) {
+                continue;
+            }
             let Some(pending) = uses.get(&field) else {
                 return Err(ImportError {
                     details: plan.source_detail(&path, "sidechain target was not resolved"),
@@ -868,11 +926,11 @@ fn resolve_production(
                 production_input_fingerprint(
                     &pending.spec,
                     pending.base_plugin(),
-                    &pending
+                    pending
                         .production
                         .plugin()
-                        .expect("pending uses resolve a VST3 plugin")
-                        .entry,
+                        .and_then(|plugin| plugin.entry.as_ref())
+                        .expect("pending uses resolve a catalog entry"),
                     &automations,
                 ),
             )
@@ -1154,6 +1212,7 @@ fn resolve_production(
             )
         })
         .collect::<ResolvedProductionMap>();
+    production.extend(unresolved_uses);
     for (key, pending) in uses {
         let mut production_value = pending.production;
         if let Some(plugin) = values.remove(&key) {
@@ -1164,7 +1223,13 @@ fn resolve_production(
         }
         production.insert(key, production_value);
     }
-    Ok((production, resolved_automation, production_inputs))
+    Ok(ProductionResolution {
+        production,
+        automation: resolved_automation,
+        inputs: production_inputs,
+        unresolved_automation,
+        unresolved_diagnostics,
+    })
 }
 
 fn automation_parameter(
@@ -1269,6 +1334,7 @@ pub fn import(
         scanner,
         sonalloy,
         previous: None,
+        unresolved: UnresolvedPlugins::Reject,
     })?;
     let store = UserInstrumentStore::new(data_root, sonalloy);
     let mut staged = StagedResources::new(db);
@@ -1458,6 +1524,7 @@ fn rebuild_with_probe(
             scanner,
             sonalloy,
             previous: Some(previous),
+            unresolved: UnresolvedPlugins::Reject,
         },
         text,
         describe,
@@ -1525,6 +1592,7 @@ pub fn validate(
         scanner,
         sonalloy,
         previous: None,
+        unresolved: UnresolvedPlugins::Reject,
     }) {
         Ok(document) => document,
         Err(error) => {
@@ -1580,6 +1648,7 @@ pub fn inspect(
         scanner,
         sonalloy,
         previous: None,
+        unresolved: UnresolvedPlugins::Report,
     })?;
     let store = UserInstrumentStore::new(data_root, sonalloy);
     let mut staged = StagedResources::new(db);
@@ -1668,16 +1737,7 @@ pub fn inspect(
             })
         })
         .collect();
-    let mut plugins_by_path = BTreeMap::new();
-    for resolved in document.production.values() {
-        let Some(plugin) = resolved.plugin() else {
-            continue;
-        };
-        plugins_by_path
-            .entry(plugin.plugin.path.clone())
-            .or_insert(&plugin.entry);
-    }
-    let yaml_effect_ids = score_effect_identifiers(plan)?;
+    let declared_effects = score_effects(plan)?;
     let track_inspections = session
         .arrangement
         .tracks
@@ -1694,8 +1754,7 @@ pub fn inspect(
                             Some(instrument.name.clone()),
                             instrument
                                 .as_vst3()
-                                .and_then(|plugin| plugins_by_path.get(&plugin.path))
-                                .and_then(|entry| entry.identifier.clone()),
+                                .and_then(|plugin| plugin.plugin_identifier.clone()),
                         )
                     });
             let output = track.output_bus_id.as_deref().and_then(|id| {
@@ -1722,10 +1781,9 @@ pub fn inspect(
                     .effects
                     .iter()
                     .map(|effect| {
-                        yaml_effect_ids
+                        declared_effects
                             .get(&effect.id)
-                            .cloned()
-                            .unwrap_or_else(|| effect.id.to_string())
+                            .map_or_else(|| effect.id.to_string(), |declared| declared.id.clone())
                     })
                     .collect(),
                 note_count: notes_on_track(&session, &track.id),
@@ -1742,15 +1800,14 @@ pub fn inspect(
                         track.score_instrument.as_deref() == Some(score_key.as_str())
                     })?;
                 let instrument = track.instrument.as_ref()?;
-                let plugin = instrument.as_vst3();
                 Some(ScoreKitInspection {
                     id: id.clone(),
                     track_id: track.id.clone(),
                     device_id: instrument.id.clone(),
                     plugin_name: instrument.name.clone(),
-                    plugin_identifier: plugin
-                        .and_then(|plugin| plugins_by_path.get(&plugin.path))
-                        .and_then(|entry| entry.identifier.clone()),
+                    plugin_identifier: instrument
+                        .as_vst3()
+                        .and_then(|plugin| plugin.plugin_identifier.clone()),
                     members: plan
                         .kit_members
                         .iter()
@@ -1769,16 +1826,17 @@ pub fn inspect(
                 effect_inspections.push(ScoreEffectInspection {
                     owner_kind: owner_kind.into(),
                     owner_id: owner_id.clone(),
-                    id: yaml_effect_ids
+                    id: declared_effects
                         .get(&effect.id)
-                        .cloned()
-                        .unwrap_or_else(|| effect.id.to_string()),
+                        .map_or_else(|| effect.id.to_string(), |declared| declared.id.clone()),
                     plugin_name: effect.name.clone(),
                     plugin_identifier: effect
                         .as_vst3()
-                        .and_then(|plugin| plugins_by_path.get(&plugin.path))
-                        .and_then(|entry| entry.identifier.clone()),
-                    plugin_path: effect.as_vst3().map(|plugin| plugin.path.clone()),
+                        .and_then(|plugin| plugin.plugin_identifier.clone()),
+                    plugin_path: effect
+                        .as_vst3()
+                        .filter(|plugin| !plugin.disabled_placeholder)
+                        .map(|plugin| plugin.path.clone()),
                     native_effect_type: effect.as_internal().map(|native| native.effect_type),
                     bypassed: effect.bypassed,
                 });
@@ -1808,13 +1866,15 @@ pub fn inspect(
             points: lane.points.len(),
         })
         .collect();
+    let mut diagnostics = document.unresolved_diagnostics;
+    diagnostics.extend(warnings(plan, catalog));
     Ok(ScoreInspection {
         tracks: track_inspections,
         kits: kit_inspections,
         effects: effect_inspections,
         automation,
         summary: summary(plan),
-        diagnostics: warnings(plan, catalog),
+        diagnostics,
         buses,
         sends,
         sidechains,
@@ -1869,7 +1929,7 @@ pub fn inspect(
                         .and_then(ResolvedProduction::plugin);
                     ScoreInstrumentInspection {
                         id: id.clone(),
-                        name: plugin.map_or_else(|| id.clone(), |plugin| plugin.entry.name.clone()),
+                        name: plugin.map_or_else(|| id.clone(), |plugin| plugin.name.clone()),
                         kind: if plan.kit_members.contains_key(id) {
                             ScoreInstrumentKind::KitMember
                         } else if plan.audio_instruments.contains(id) {
@@ -1879,10 +1939,12 @@ pub fn inspect(
                         },
                         definition: None,
                         built_in: false,
-                        plugin_name: plugin.map(|plugin| plugin.entry.name.clone()),
+                        plugin_name: plugin.map(|plugin| plugin.name.clone()),
                         plugin_identifier: plugin
-                            .and_then(|plugin| plugin.entry.identifier.clone()),
-                        plugin_path: plugin.map(|plugin| plugin.plugin.path.clone()),
+                            .and_then(|plugin| plugin.plugin.plugin_identifier.clone()),
+                        plugin_path: plugin
+                            .and_then(|plugin| plugin.entry.as_ref())
+                            .map(|entry| entry.path.clone()),
                         kit: plan.kit_members.get(id).cloned(),
                     }
                 }
@@ -1982,38 +2044,33 @@ fn score_track_identity(plan: &ScorePlan, track: &Track) -> Option<(String, &'st
     }
 }
 
-fn score_effect_identifiers(plan: &ScorePlan) -> Result<BTreeMap<DeviceId, String>, ImportError> {
-    let mut identifiers = BTreeMap::new();
-    for (id, effects) in &plan.production_effects {
-        for effect in effects {
-            identifiers.insert(
-                effect_device_id(&owner_instrument(id), &effect.id)?,
-                effect.id.clone(),
-            );
-        }
-    }
-    for (id, kit) in &plan.kits {
-        for effect in &kit.effects {
-            identifiers.insert(
-                effect_device_id(&owner_kit(id), &effect.id)?,
-                effect.id.clone(),
-            );
-        }
-    }
-    if let Some(mix) = &plan.mix {
-        for (id, bus) in &mix.buses {
-            for effect in &bus.effects {
-                identifiers.insert(
-                    effect_device_id(&owner_bus(id), &effect.id)?,
-                    effect.id.clone(),
-                );
-            }
-        }
-        for effect in &mix.master_effects {
-            identifiers.insert(effect_device_id("master", &effect.id)?, effect.id.clone());
-        }
-    }
-    Ok(identifiers)
+/// Returns every declared effect by the device it becomes in the Project.
+pub(crate) fn score_effects(
+    plan: &ScorePlan,
+) -> Result<BTreeMap<DeviceId, &score::production::EffectSpec>, ImportError> {
+    let instruments = plan
+        .production_effects
+        .iter()
+        .map(|(id, effects)| (owner_instrument(id), effects));
+    let kits = plan
+        .kits
+        .iter()
+        .map(|(id, kit)| (owner_kit(id), &kit.effects));
+    let mix = plan.mix.iter().flat_map(|mix| {
+        mix.buses
+            .iter()
+            .map(|(id, bus)| (owner_bus(id), &bus.effects))
+            .chain([("master".to_owned(), &mix.master_effects)])
+    });
+    instruments
+        .chain(kits)
+        .chain(mix)
+        .flat_map(|(owner, effects)| {
+            effects
+                .iter()
+                .map(move |effect| Ok((effect_device_id(&owner, &effect.id)?, effect)))
+        })
+        .collect()
 }
 
 fn notes_on_track(session: &CreativeSession, track_id: &TrackId) -> usize {
@@ -2137,37 +2194,29 @@ fn diagnostic(error: &ImportError) -> ScoreDiagnostic {
     }
 }
 
+fn warning(plan: &ScorePlan, path: String, message: String) -> ScoreDiagnostic {
+    let detail = plan.source_detail(&path, &message);
+    ScoreDiagnostic {
+        severity: ScoreDiagnosticSeverity::Warning,
+        path,
+        line: detail["line"].as_u64().unwrap_or(0) as usize,
+        column: detail["column"].as_u64().unwrap_or(0) as usize,
+        message,
+        detail: Some(detail),
+    }
+}
+
 fn warnings(plan: &ScorePlan, catalog: &BuiltInInstrumentCatalog) -> Vec<ScoreDiagnostic> {
     let mut diagnostics = plan
         .warnings
         .iter()
-        .map(|warning| {
-            let path = warning.path.clone();
-            let message = warning.message.clone();
-            let detail = plan.source_detail(&path, &message);
-            ScoreDiagnostic {
-                severity: ScoreDiagnosticSeverity::Warning,
-                path,
-                line: detail["line"].as_u64().unwrap_or(0) as usize,
-                column: detail["column"].as_u64().unwrap_or(0) as usize,
-                message,
-                detail: Some(detail),
-            }
-        })
+        .map(|issue| warning(plan, issue.path.clone(), issue.message.clone()))
         .collect::<Vec<_>>();
     for (id, spec) in &plan.instruments {
         if !is_production_instrument(plan, id) && !has_builtin_source(spec) {
             let path = format!("instruments.{id}");
             let message = format!("instrument `{id}` has no sound source");
-            let detail = plan.source_detail(&path, &message);
-            diagnostics.push(ScoreDiagnostic {
-                severity: ScoreDiagnosticSeverity::Warning,
-                path,
-                line: detail["line"].as_u64().unwrap_or(0) as usize,
-                column: detail["column"].as_u64().unwrap_or(0) as usize,
-                message,
-                detail: Some(detail),
-            });
+            diagnostics.push(warning(plan, path, message));
         }
         if spec.get("trigger_note_midi").is_none()
             && let Some(origin) = plan
@@ -2182,15 +2231,7 @@ fn warnings(plan: &ScorePlan, catalog: &BuiltInInstrumentCatalog) -> Vec<ScoreDi
                 "instrument `{id}` has no `{path}`; using MIDI note 60 for trigger at score quarter {}",
                 origin.at_quarters
             );
-            let detail = plan.source_detail(&path, &message);
-            diagnostics.push(ScoreDiagnostic {
-                severity: ScoreDiagnosticSeverity::Warning,
-                path,
-                line: detail["line"].as_u64().unwrap_or(0) as usize,
-                column: detail["column"].as_u64().unwrap_or(0) as usize,
-                message,
-                detail: Some(detail),
-            });
+            diagnostics.push(warning(plan, path, message));
         }
     }
     diagnostics.extend(recommended_range_warnings(plan, catalog));
@@ -2235,15 +2276,7 @@ fn recommended_range_warnings(
                 range.min_midi,
                 range.max_midi
             );
-            let detail = plan.source_detail(&path, &message);
-            Some(ScoreDiagnostic {
-                severity: ScoreDiagnosticSeverity::Warning,
-                path,
-                line: detail["line"].as_u64().unwrap_or(0) as usize,
-                column: detail["column"].as_u64().unwrap_or(0) as usize,
-                message,
-                detail: Some(detail),
-            })
+            Some(warning(plan, path, message))
         })
         .collect()
 }
@@ -2281,6 +2314,7 @@ struct ReadInput<'a> {
     scanner: &'a Path,
     sonalloy: &'a Path,
     previous: Option<&'a CreativeSession>,
+    unresolved: UnresolvedPlugins,
 }
 
 fn read(input: ReadInput<'_>) -> Result<ScoreDocument, ImportError> {
@@ -2308,6 +2342,7 @@ fn read_with_probe(
         scanner,
         sonalloy: _,
         previous,
+        unresolved,
     } = input;
     let yaml = match text {
         Some(text) => text.to_owned(),
@@ -2320,7 +2355,7 @@ fn read_with_probe(
     let mut dependencies = Dependencies::new();
     record_dependency(&mut dependencies, &path).map_err(ImportError::from)?;
     validate_audio(&plan, base, &mut dependencies)?;
-    let (production, automation, production_inputs) = resolve_production(
+    let resolution = resolve_production(
         ProductionResolutionInput {
             plan: &plan,
             base,
@@ -2328,6 +2363,7 @@ fn read_with_probe(
             scanner,
             dependencies: &mut dependencies,
             previous,
+            unresolved,
         },
         describe,
     )?;
@@ -2416,9 +2452,11 @@ fn read_with_probe(
         plan,
         bindings: effective,
         sources,
-        production,
-        automation,
-        production_inputs,
+        production: resolution.production,
+        automation: resolution.automation,
+        production_inputs: resolution.inputs,
+        unresolved_automation: resolution.unresolved_automation,
+        unresolved_diagnostics: resolution.unresolved_diagnostics,
         dependencies,
     })
 }
@@ -2489,6 +2527,8 @@ fn build(
         production,
         automation: resolved_automation,
         production_inputs: _,
+        unresolved_automation,
+        unresolved_diagnostics: _,
         dependencies,
     } = document;
     let sources = sources.clone();
@@ -2643,7 +2683,7 @@ fn build(
             });
         };
         let (mut instrument, reused) = vst3_instrument(plugin, claimed)?;
-        instrument.name = plugin.entry.name.clone();
+        instrument.name = plugin.name.clone();
         if !reused {
             instrument.id = score_source_id(kit_id, 1)?;
         }
@@ -2793,6 +2833,7 @@ fn build(
     let structure = AutomationStructure {
         plan,
         resolved: resolved_automation,
+        unresolved: unresolved_automation,
         instrument_tracks: &instrument_tracks,
         kit_tracks: &kit_tracks,
         tracks: &tracks,
@@ -3233,6 +3274,7 @@ fn automation_key(target: &AutomationTarget) -> String {
 struct AutomationStructure<'a> {
     plan: &'a ScorePlan,
     resolved: &'a ScoreAutomationResolutionMap,
+    unresolved: &'a BTreeSet<usize>,
     instrument_tracks: &'a BTreeMap<String, Vec<TrackId>>,
     kit_tracks: &'a BTreeMap<String, TrackId>,
     tracks: &'a [Track],
@@ -3409,6 +3451,9 @@ fn build_automation(
     let mut lanes = BTreeMap::<String, LaneAccumulator>::new();
     if let Some(mix) = &plan.mix {
         for (index, automation) in mix.automation.iter().enumerate() {
+            if structure.unresolved.contains(&index) {
+                continue;
+            }
             let targets = automation_targets(structure, index, &automation.target)?;
             let values = resolved
                 .get(&index)
@@ -3575,7 +3620,7 @@ fn vst3_instrument(
     } else {
         TrackInstrument::vst3(
             DeviceId::new("score:instrument")?,
-            plugin.entry.name.clone(),
+            plugin.name.clone(),
             plugin.plugin.path.clone(),
         )?
     };
@@ -3881,7 +3926,7 @@ fn effect_chain(
         let device = match production.get(&key) {
             Some(ResolvedProduction::Vst3Effect { plugin, bypassed }) => EffectDevice {
                 id: device_id,
-                name: plugin.entry.name.clone(),
+                name: plugin.name.clone(),
                 bypassed: *bypassed,
                 source: riffra_core::EffectDeviceSource::Vst3(plugin.plugin.clone()),
             },
@@ -4540,7 +4585,7 @@ fn package_matches(source: &Path, builtin: &Path) -> bool {
     })
 }
 
-fn inspect_definition(sonalloy: &Path, definition: &Path) -> Result<Value, String> {
+pub(crate) fn inspect_definition(sonalloy: &Path, definition: &Path) -> Result<Value, String> {
     let mut command = std::process::Command::new(sonalloy);
     command
         .args(["instrument", "inspect"])
@@ -4689,6 +4734,7 @@ pub(crate) mod tests {
                 scanner: Path::new("unused"),
                 sonalloy: Path::new("unused"),
                 previous: None,
+                unresolved: UnresolvedPlugins::Reject,
             },
             None,
             &|_, _, displays| {
@@ -4758,6 +4804,8 @@ pub(crate) mod tests {
             production: BTreeMap::new(),
             automation: BTreeMap::new(),
             production_inputs: BTreeMap::new(),
+            unresolved_automation: BTreeSet::new(),
+            unresolved_diagnostics: Vec::new(),
             dependencies: Dependencies::new(),
         }
     }
@@ -4765,7 +4813,8 @@ pub(crate) mod tests {
     fn resolved_plugin(name: &str) -> plugin_source::ResolvedPlugin {
         use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState};
         plugin_source::ResolvedPlugin {
-            entry: PluginEntry {
+            name: name.into(),
+            entry: Some(PluginEntry {
                 id: name.to_lowercase(),
                 name: name.into(),
                 vendor: None,
@@ -4779,7 +4828,7 @@ pub(crate) mod tests {
                 scan_state: PluginScanState::Validated,
                 realtime_warm_up_seconds: None,
                 plays_own_score: false,
-            },
+            }),
             plugin: Vst3Plugin::new(format!("/plugins/{name}.vst3")),
         }
     }
@@ -4865,6 +4914,8 @@ pub(crate) mod tests {
             production,
             automation: BTreeMap::new(),
             production_inputs: BTreeMap::new(),
+            unresolved_automation: BTreeSet::new(),
+            unresolved_diagnostics: Vec::new(),
             dependencies: Dependencies::new(),
         }
     }
@@ -5229,6 +5280,7 @@ pub(crate) mod tests {
                 scanner: Path::new("unused-scanner"),
                 sonalloy: Path::new("unavailable-sonalloy"),
                 previous: None,
+                unresolved: UnresolvedPlugins::Reject,
             },
             Some(vst3_out_of_range),
             &|_, _, _| {
@@ -5553,6 +5605,113 @@ pub(crate) mod tests {
                 "{owner}"
             );
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn plugins_missing_from_the_catalog_are_warnings_only_when_inspecting() {
+        // Arrange
+        let root =
+            std::env::temp_dir().join(format!("riffra-score-unresolved-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut score: Value = serde_json::from_str(&with_automation(PRODUCTION)).unwrap();
+        score["instruments"]["bass"]["source"]["vst3"] = json!({
+            "plugin":"Bass", "identifier":"bass-class", "state":"missing.json", "params":{"Cutoff":0.5}
+        });
+        // The Master names the same plugin as the Kit, so each use is reported.
+        score["mix"]["master"]["effects"][0]["vst3"]["plugin"] = json!("EQ");
+        let lanes = score["mix"]["automation"].as_array_mut().unwrap();
+        let mix_lanes = lanes.len();
+        for target in [
+            json!({"source":"bass", "parameter":"Cutoff"}),
+            json!({"effect":{"instrument":"bass", "id":"duck"}, "parameter":"Mix"}),
+        ] {
+            lanes.push(json!({
+                "target":target, "section":"verse",
+                "points":[{"at":{"bar":1,"step":1}, "value":0.2}]
+            }));
+        }
+        let path = root.join("score.yaml");
+        std::fs::write(&path, score.to_string()).unwrap();
+        let catalog = crate::test_support::empty_built_in_catalog();
+        let scanner = Path::new("unavailable-scanner");
+        let sonalloy = Path::new("unavailable-sonalloy");
+        let bindings = BTreeMap::new();
+
+        // Act
+        let inspection =
+            inspect(&path, &bindings, true, &root, catalog, scanner, sonalloy).unwrap();
+        let validation = validate(&path, &bindings, &root, catalog, scanner, sonalloy);
+        let imported = import(
+            &ProjectImportScoreParams {
+                path: path.clone(),
+                bindings: bindings.clone(),
+            },
+            &LibraryDb::open(&root).unwrap(),
+            catalog,
+            scanner,
+            sonalloy,
+        );
+
+        // Assert
+        assert_eq!(
+            inspection
+                .diagnostics
+                .iter()
+                .map(|issue| issue.path.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "instruments.bass.source.vst3.plugin",
+                "kits.drums.source.vst3.plugin",
+                "instruments.bass.effects[0].vst3.plugin",
+                "kits.drums.effects[0].vst3.plugin",
+                "mix.buses.room.effects[0].vst3.plugin",
+                "mix.master.effects[0].vst3.plugin",
+                "mix.automation[5]",
+                "mix.automation[6]",
+            ]
+        );
+        assert!(inspection.diagnostics.iter().all(|issue| {
+            issue.severity == ScoreDiagnosticSeverity::Warning
+                && issue.line > 0
+                && !issue.message.contains("candidates")
+        }));
+        let bass = inspection
+            .instruments
+            .iter()
+            .find(|instrument| instrument.id == "bass")
+            .unwrap();
+        assert_eq!(bass.plugin_name.as_deref(), Some("Bass"));
+        assert_eq!(bass.plugin_identifier.as_deref(), Some("bass-class"));
+        assert_eq!(bass.plugin_path, None);
+        let bass_track = inspection
+            .tracks
+            .iter()
+            .find(|track| track.id == "bass")
+            .unwrap();
+        assert_eq!(bass_track.note_count, 4);
+        assert_eq!(bass_track.plugin_identifier.as_deref(), Some("bass-class"));
+        assert_eq!(inspection.kits[0].plugin_name, "Drums");
+        assert_eq!(
+            inspection
+                .effects
+                .iter()
+                .map(|effect| (effect.plugin_name.as_str(), effect.plugin_path.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("Compressor", None),
+                ("EQ", None),
+                ("Reverb", None),
+                ("EQ", None)
+            ]
+        );
+        assert_eq!(inspection.sidechains.len(), 1);
+        assert_eq!(inspection.automation.len(), mix_lanes);
+
+        let expected = "instruments.bass.source.vst3.plugin";
+        assert!(!validation.valid);
+        assert_eq!(validation.diagnostics[0].path, expected);
+        assert_eq!(imported.err().unwrap().details["path"], expected);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -6508,6 +6667,7 @@ pub(crate) mod tests {
                 scanner: Path::new("unused"),
                 sonalloy: Path::new("unused"),
                 previous: None,
+                unresolved: UnresolvedPlugins::Reject,
             },
             None,
             &describe,
@@ -6738,6 +6898,7 @@ pub(crate) mod tests {
             scanner: Path::new("unavailable-scanner"),
             sonalloy: Path::new("unavailable-sonalloy"),
             previous: Some(&previous),
+            unresolved: UnresolvedPlugins::Reject,
         })
         .expect("unchanged inputs reuse the previous plugin without probing");
         assert_eq!(
@@ -6798,6 +6959,7 @@ pub(crate) mod tests {
                 scanner: Path::new("unavailable-scanner"),
                 sonalloy: Path::new("unavailable-sonalloy"),
                 previous: Some(&session),
+                unresolved: UnresolvedPlugins::Reject,
             })
             .expect("unchanged inputs must not probe");
             session = build(
@@ -6852,6 +7014,7 @@ pub(crate) mod tests {
             scanner: Path::new("unavailable-scanner"),
             sonalloy: Path::new("unavailable-sonalloy"),
             previous: Some(&previous),
+            unresolved: UnresolvedPlugins::Reject,
         }) {
             Ok(_) => panic!("changed params must probe the plugin"),
             Err(error) => error,
@@ -6884,6 +7047,7 @@ pub(crate) mod tests {
             scanner: Path::new("unavailable-scanner"),
             sonalloy: Path::new("unavailable-sonalloy"),
             previous: Some(&session),
+            unresolved: UnresolvedPlugins::Reject,
         }) {
             Ok(_) => panic!("an updated plugin must be probed"),
             Err(error) => error,
@@ -7270,6 +7434,7 @@ pub(crate) mod tests {
         let structure = AutomationStructure {
             plan: &document.plan,
             resolved: &resolved,
+            unresolved: &BTreeSet::new(),
             instrument_tracks: &instrument_tracks,
             kit_tracks: &kit_tracks,
             tracks: &session.arrangement.tracks,

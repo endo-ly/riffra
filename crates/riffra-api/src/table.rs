@@ -483,7 +483,8 @@ control_commands! {
         MusicExportMidi = "music.export-midi" (MidiExportParams) -> MidiExport, project;
         ProjectExport = "project.export" (ProjectExportParams) -> ProjectExport, project;
         ProjectExportScore = "project.export-score" (ProjectExportScoreParams) -> ScoreExport, project(long);
-        ProjectExportVisual = "project.export-visual" (ProjectExportVisualParams) -> VisualExport, project;
+        ProjectExportVisual = "project.export-visual" (ProjectExportVisualParams) -> VisualExport, project(long);
+        ProjectExportEvents = "project.export-events" (ProjectExportEventsParams) -> EventsExport, project(long);
         ProjectVisualSnapshot = "project.visual-snapshot" (EmptyParams) -> VisualSnapshot, project;
     }
     runtime {

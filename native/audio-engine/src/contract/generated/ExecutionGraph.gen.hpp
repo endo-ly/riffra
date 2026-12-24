@@ -56,11 +56,20 @@ struct CaptureTarget final {
     struct Track final {
         juce::String id{};
     };
+    struct TrackSource final {
+        juce::String id{};
+    };
     struct Bus final {
         juce::String id{};
     };
     struct Master final {};
-    std::variant<Track, Bus, Master> value = Track{};
+    struct EffectInput final {
+        juce::String deviceId{};
+    };
+    struct EffectOutput final {
+        juce::String deviceId{};
+    };
+    std::variant<Track, TrackSource, Bus, Master, EffectInput, EffectOutput> value = Track{};
 };
 
 using ClipId = juce::String;
@@ -397,13 +406,23 @@ struct ExecutionGraph final {
     std::vector<GraphAutomationLane> automation{};
 };
 
+struct GainReductionTrace final {
+    std::uint32_t schemaVersion{};
+    juce::String deviceId{};
+    std::uint32_t sampleRate{};
+    std::uint64_t frames{};
+    std::uint32_t hopFrames{};
+    std::vector<double> peakDb{};
+    std::vector<double> averageDb{};
+};
+
 struct OfflineCaptureOutput final {
     CaptureTarget target{};
     juce::String destination{};
 };
 
-struct OfflineStemOutput final {
-    juce::String trackId{};
+struct OfflineGainReductionOutput final {
+    juce::String deviceId{};
     juce::String destination{};
 };
 
@@ -411,13 +430,11 @@ struct OfflineRenderOutput final {
     struct Mixdown final {
         juce::String destination{};
     };
-    struct Stems final {
-        std::vector<OfflineStemOutput> outputs{};
-    };
     struct Capture final {
         std::vector<OfflineCaptureOutput> outputs{};
+        std::vector<OfflineGainReductionOutput> gainReductions{};
     };
-    std::variant<Mixdown, Stems, Capture> value = Mixdown{};
+    std::variant<Mixdown, Capture> value = Mixdown{};
 };
 
 enum class RenderMode { offline, realtime };
@@ -638,13 +655,19 @@ struct TimelineSnapshot final {
                                         ExecutionGraph& output, juce::String& error);
 [[nodiscard]] juce::var encodeExecutionGraph(const ExecutionGraph& value);
 
+[[nodiscard]] bool decodeGainReductionTrace(const juce::var& value, const juce::String& path,
+                                            GainReductionTrace& output, juce::String& error);
+[[nodiscard]] juce::var encodeGainReductionTrace(const GainReductionTrace& value);
+
 [[nodiscard]] bool decodeOfflineCaptureOutput(const juce::var& value, const juce::String& path,
                                               OfflineCaptureOutput& output, juce::String& error);
 [[nodiscard]] juce::var encodeOfflineCaptureOutput(const OfflineCaptureOutput& value);
 
-[[nodiscard]] bool decodeOfflineStemOutput(const juce::var& value, const juce::String& path,
-                                           OfflineStemOutput& output, juce::String& error);
-[[nodiscard]] juce::var encodeOfflineStemOutput(const OfflineStemOutput& value);
+[[nodiscard]] bool decodeOfflineGainReductionOutput(const juce::var& value,
+                                                    const juce::String& path,
+                                                    OfflineGainReductionOutput& output,
+                                                    juce::String& error);
+[[nodiscard]] juce::var encodeOfflineGainReductionOutput(const OfflineGainReductionOutput& value);
 
 [[nodiscard]] bool decodeOfflineRenderOutput(const juce::var& value, const juce::String& path,
                                              OfflineRenderOutput& output, juce::String& error);

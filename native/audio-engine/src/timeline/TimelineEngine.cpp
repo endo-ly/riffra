@@ -149,6 +149,38 @@ SnapshotLoadResult TimelineEngine::loadSnapshot(const TimelineSnapshotSpec& snap
     return result;
 }
 
+namespace {
+
+/// Effect chain that owns one device, with the latency its input already carries.
+struct ChainLocation final {
+    PluginChain& chain;
+    const PluginChainAlignment& alignment;
+    std::int64_t inputLatency = 0;
+};
+
+std::int64_t effectChainInputLatency(const TrackRuntime& runtime) noexcept {
+    return runtime.routeLatencySamples - runtime.effectLatencySamples();
+}
+
+std::optional<ChainLocation> locateEffect(PreparedTimeline& graph, const juce::String& deviceId) {
+    for (const auto& track : graph.tracks) {
+        auto& runtime = *track->runtime;
+        if (runtime.effects().findRuntime(deviceId) != nullptr)
+            return ChainLocation{runtime.effects(), runtime.effectAlignment,
+                                 effectChainInputLatency(runtime)};
+    }
+    auto& mixer = graph.mixer;
+    for (const auto& bus : mixer.buses)
+        if (bus->effects->findRuntime(deviceId) != nullptr)
+            return ChainLocation{*bus->effects, bus->effectAlignment, bus->inputLatency};
+    if (mixer.masterEffects->findRuntime(deviceId) != nullptr)
+        return ChainLocation{*mixer.masterEffects, mixer.masterEffectAlignment,
+                             mixer.masterInputLatency};
+    return std::nullopt;
+}
+
+}  // namespace
+
 bool TimelineEngine::prepareOutputCapture(const std::vector<OfflineCaptureTarget>& targets,
                                           juce::String& error) {
     auto* graph = realtime.graph;
@@ -160,23 +192,55 @@ bool TimelineEngine::prepareOutputCapture(const std::vector<OfflineCaptureTarget
     for (const auto& target : targets) {
         auto capture = std::make_unique<OutputCapture>();
         std::int64_t latency = static_cast<std::int64_t>(graph->summary.maximumLatencySamples);
-        if (target.kind == OfflineCaptureKind::track) {
-            auto* track = graph->findTrack(target.id);
-            if (track == nullptr) {
-                error = "Capture track is missing: " + target.id;
-                return false;
+        switch (target.kind) {
+            case OfflineCaptureKind::track:
+            case OfflineCaptureKind::trackSource: {
+                const auto* track = graph->findTrack(target.id);
+                if (track == nullptr) {
+                    error = "Capture track is missing: " + target.id;
+                    return false;
+                }
+                const auto& runtime = *track->runtime;
+                if (target.kind == OfflineCaptureKind::track) {
+                    capture->source = &runtime.trackOutputBuffer;
+                    capture->mutedBy = &runtime;
+                    latency = runtime.routeLatencySamples;
+                } else {
+                    capture->source = &runtime.mixBuffer;
+                    latency = effectChainInputLatency(runtime);
+                }
+                break;
             }
-            capture->track = track->runtime.get();
-            latency = capture->track->routeLatencySamples;
-        } else if (target.kind == OfflineCaptureKind::bus) {
-            const auto found = std::find_if(graph->mixer.buses.begin(), graph->mixer.buses.end(),
-                                            [&](const auto& bus) { return bus->id == target.id; });
-            if (found == graph->mixer.buses.end()) {
-                error = "Capture bus is missing: " + target.id;
-                return false;
+            case OfflineCaptureKind::bus: {
+                const auto* bus = graph->mixer.findBus(target.id);
+                if (bus == nullptr) {
+                    error = "Capture bus is missing: " + target.id;
+                    return false;
+                }
+                capture->source = &bus->output;
+                latency = bus->outputLatency;
+                break;
             }
-            capture->bus = found->get();
-            latency = capture->bus->outputLatency;
+            case OfflineCaptureKind::effectInput:
+            case OfflineCaptureKind::effectOutput: {
+                const auto location = locateEffect(*graph, target.id);
+                if (!location.has_value()) {
+                    error = "Capture effect is missing: " + target.id;
+                    return false;
+                }
+                const auto observesInput = target.kind == OfflineCaptureKind::effectInput;
+                capture->source = location->chain.prepareTap(
+                    target.id,
+                    observesInput ? PluginChainTapPoint::input : PluginChainTapPoint::output,
+                    graph->preparedBlockSize);
+                latency = location->inputLatency +
+                          location->chain.inputLatencySamples(target.id, location->alignment);
+                if (!observesInput)
+                    latency += location->chain.findRuntime(target.id)->latencySamples();
+                break;
+            }
+            case OfflineCaptureKind::master:
+                break;
         }
         const auto delay =
             static_cast<std::int64_t>(graph->summary.maximumLatencySamples) - latency;
@@ -190,6 +254,26 @@ bool TimelineEngine::prepareOutputCapture(const std::vector<OfflineCaptureTarget
         captures.push_back(std::move(capture));
     }
     outputCaptures = std::move(captures);
+    return true;
+}
+
+bool TimelineEngine::attachGainReductionTrace(const juce::String& deviceId,
+                                              effects::GainReductionTrace& trace,
+                                              juce::String& error) {
+    auto* graph = realtime.graph;
+    if (!offlineMode || graph == nullptr) {
+        error = "Gain reduction recording requires a prepared offline graph.";
+        return false;
+    }
+    const auto location = locateEffect(*graph, deviceId);
+    auto* effect = location.has_value() ? location->chain.findInternalEffect(deviceId) : nullptr;
+    if (effect == nullptr || !effect->reportsGainReduction()) {
+        error = "Effect does not report gain reduction: " + deviceId;
+        return false;
+    }
+    effect->attachGainReductionTrace(
+        &trace, location->chain.inputLatencySamples(deviceId, location->alignment) +
+                    effect->latencySamples());
     return true;
 }
 

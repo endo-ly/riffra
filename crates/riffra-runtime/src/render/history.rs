@@ -2,6 +2,7 @@ use riffra_api::output::{
     AudioMeasurements, RenderDeleteResult, RenderExportResult, RenderFileStatus,
     RenderHistoryEntry, RenderKind,
 };
+use riffra_api::params::{CaptureTarget, LevelSource};
 use riffra_core::{AssetId, CreativeSession, TrackId};
 use riffra_host::LibraryDb;
 use std::{
@@ -34,6 +35,8 @@ struct StoredCaptures {
     frames: u64,
     captures: Vec<StoredCapture>,
     #[serde(default)]
+    gain_reductions: Vec<StoredGainReduction>,
+    #[serde(default)]
     musical_range: Option<StoredMusicalRange>,
 }
 
@@ -54,6 +57,12 @@ struct StoredCapture {
     path: String,
     #[serde(default)]
     measurements: Option<serde_json::Value>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredGainReduction {
+    path: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -161,7 +170,7 @@ fn stored_measurements(
         .collect()
 }
 
-/// Copies the completed WAV from a managed Render directory to a new location.
+/// Copies the completed files from a managed Render directory to a new location.
 ///
 /// # Errors
 /// Returns an error when the Render is invalid, the destination is unavailable,
@@ -176,7 +185,7 @@ pub(crate) fn export_render(
     let (sources, source_path, destination) = match read_render_manifest(&manifest_path)? {
         StoredRender::Timeline(render) => {
             let destination = validate_output_file_path(output_path)?;
-            let source = managed_wav(&source_directory, &render.path)?;
+            let source = managed_file(&source_directory, &render.path)?;
             (
                 vec![(source.clone(), destination.clone())],
                 source,
@@ -188,7 +197,7 @@ pub(crate) fn export_render(
             let files = render
                 .stems
                 .iter()
-                .map(|stem| managed_wav(&source_directory, &stem.path))
+                .map(|stem| managed_file(&source_directory, &stem.path))
                 .collect::<Result<Vec<_>, _>>()?;
             (
                 external_copies(&source_directory, files, &destination_directory)?,
@@ -201,7 +210,14 @@ pub(crate) fn export_render(
             let files = render
                 .captures
                 .iter()
-                .map(|capture| managed_wav(&source_directory, &capture.path))
+                .map(|capture| &capture.path)
+                .chain(
+                    render
+                        .gain_reductions
+                        .iter()
+                        .map(|reduction| &reduction.path),
+                )
+                .map(|path| managed_file(&source_directory, path))
                 .collect::<Result<Vec<_>, _>>()?;
             (
                 external_copies(&source_directory, files, &destination_directory)?,
@@ -219,11 +235,11 @@ pub(crate) fn export_render(
     })
 }
 
-/// Resolves a WAV listed in a Render manifest and requires it to still exist.
-fn managed_wav(directory: &Path, stored_path: &str) -> Result<PathBuf, String> {
+/// Resolves a file listed in a Render manifest and requires it to still exist.
+fn managed_file(directory: &Path, stored_path: &str) -> Result<PathBuf, String> {
     let source = managed_render_file(directory, stored_path)?;
     if !source.is_file() {
-        return Err(format!("render WAV is missing: {}", source.display()));
+        return Err(format!("render file is missing: {}", source.display()));
     }
     Ok(source)
 }
@@ -260,8 +276,12 @@ pub(crate) fn resolve_measurement_sources(
                     track_id: match serde_json::from_value(capture.target)
                         .map_err(|error| format!("capture target is invalid: {error}"))?
                     {
-                        riffra_api::params::CaptureTarget::Track { id } => Some(id),
-                        _ => None,
+                        CaptureTarget::Track { id } => Some(id),
+                        CaptureTarget::TrackSource { .. }
+                        | CaptureTarget::Bus { .. }
+                        | CaptureTarget::Master
+                        | CaptureTarget::EffectInput { .. }
+                        | CaptureTarget::EffectOutput { .. } => None,
                     },
                     track_name: Some(capture.name),
                 })
@@ -331,14 +351,13 @@ pub(crate) struct LevelsRender {
     pub(crate) end_tick: u64,
     pub(crate) sample_rate: u32,
     pub(crate) frames: u64,
-    pub(crate) sources: Vec<(riffra_api::params::LevelSource, PathBuf)>,
+    pub(crate) sources: Vec<(LevelSource, PathBuf)>,
 }
 
 pub(crate) fn resolve_levels_render(
     data_root: &Path,
     render_id: &str,
 ) -> Result<LevelsRender, String> {
-    use riffra_api::params::{CaptureTarget, LevelSource};
     let directory = managed_render_directory(data_root, render_id)?;
     let manifest = read_render_manifest(&directory.join(MANIFEST))?;
     let (range, sample_rate, frames, sources) = match manifest {
@@ -370,12 +389,7 @@ pub(crate) fn resolve_levels_render(
                 .map(|capture| {
                     let target: CaptureTarget = serde_json::from_value(capture.target)
                         .map_err(|error| format!("capture target is invalid: {error}"))?;
-                    let source = match target {
-                        CaptureTarget::Track { id } => LevelSource::Track { id },
-                        CaptureTarget::Bus { id } => LevelSource::Bus { id },
-                        CaptureTarget::Master => LevelSource::Master,
-                    };
-                    Ok((source, capture.path))
+                    Ok((LevelSource::from(target), capture.path))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             (
@@ -399,11 +413,16 @@ pub(crate) fn resolve_levels_render(
     let mut identities = std::collections::HashSet::new();
     if sources.iter().any(|(source, _)| {
         let invalid = match source {
-            LevelSource::Track { id } => id.as_str().trim().is_empty(),
+            LevelSource::Track { id } | LevelSource::TrackSource { id } => {
+                id.as_str().trim().is_empty()
+            }
             LevelSource::Bus { id } => id.trim().is_empty(),
             LevelSource::Mixdown { rendered_track_id } => rendered_track_id
                 .as_ref()
                 .is_some_and(|id| id.as_str().trim().is_empty()),
+            LevelSource::EffectInput { device_id } | LevelSource::EffectOutput { device_id } => {
+                device_id.as_str().trim().is_empty()
+            }
             LevelSource::Master => false,
         };
         invalid || !identities.insert(source)
@@ -564,6 +583,12 @@ fn read_render_history_entry(
                 (u128::from(render.frames) * 1_000 / u128::from(render.sample_rate))
                     .min(u128::from(u64::MAX)) as u64
             });
+            entry.diagnostics.extend(
+                render
+                    .gain_reductions
+                    .iter()
+                    .filter_map(|reduction| managed_file(directory, &reduction.path).err()),
+            );
             let (measurements, file_assets): (Vec<_>, Vec<_>) = render
                 .captures
                 .into_iter()
@@ -690,8 +715,11 @@ pub(crate) fn delete_render(
     }
     let manifest_path = directory.join(MANIFEST);
     let manifest = read_render_manifest(&manifest_path)?;
-    let file_assets = manifest_file_assets(manifest);
-    let files = verify_owned_render_directory(db, &directory, &manifest_path, &file_assets)?;
+    let OwnedFiles {
+        assets: file_assets,
+        data,
+    } = manifest_files(manifest);
+    let files = verify_owned_render_directory(db, &directory, &manifest_path, &file_assets, &data)?;
     let asset_ids = file_assets
         .iter()
         .map(|(id, _)| id.clone())
@@ -842,19 +870,40 @@ fn render_store_root(data_root: &Path) -> Result<Option<PathBuf>, String> {
     }
 }
 
-fn manifest_file_assets(manifest: StoredRender) -> Vec<(AssetId, String)> {
+/// Files a Render manifest lists beside itself.
+struct OwnedFiles {
+    /// WAVs and the Asset registered for each.
+    assets: Vec<(AssetId, String)>,
+    /// Files without an Asset registration.
+    data: Vec<String>,
+}
+
+fn manifest_files(manifest: StoredRender) -> OwnedFiles {
     match manifest {
-        StoredRender::Timeline(render) => vec![(render.asset_id, render.path)],
-        StoredRender::Stems(render) => render
-            .stems
-            .into_iter()
-            .map(|stem| (stem.asset_id, stem.path))
-            .collect(),
-        StoredRender::Capture(render) => render
-            .captures
-            .into_iter()
-            .map(|capture| (capture.asset_id, capture.path))
-            .collect(),
+        StoredRender::Timeline(render) => OwnedFiles {
+            assets: vec![(render.asset_id, render.path)],
+            data: Vec::new(),
+        },
+        StoredRender::Stems(render) => OwnedFiles {
+            assets: render
+                .stems
+                .into_iter()
+                .map(|stem| (stem.asset_id, stem.path))
+                .collect(),
+            data: Vec::new(),
+        },
+        StoredRender::Capture(render) => OwnedFiles {
+            assets: render
+                .captures
+                .into_iter()
+                .map(|capture| (capture.asset_id, capture.path))
+                .collect(),
+            data: render
+                .gain_reductions
+                .into_iter()
+                .map(|reduction| reduction.path)
+                .collect(),
+        },
     }
 }
 
@@ -863,6 +912,7 @@ fn verify_owned_render_directory(
     directory: &Path,
     manifest_path: &Path,
     file_assets: &[(AssetId, String)],
+    data: &[String],
 ) -> Result<Vec<PathBuf>, String> {
     if fs::symlink_metadata(directory)
         .map_err(|error| format!("render directory could not be inspected: {error}"))?
@@ -888,12 +938,9 @@ fn verify_owned_render_directory(
             .canonicalize()
             .map_err(|error| format!("render manifest could not be resolved: {error}"))?,
     );
-    let mut files = Vec::with_capacity(file_assets.len() + 1);
+    let mut files = Vec::with_capacity(file_assets.len() + data.len() + 1);
     for (id, stored_path) in file_assets {
-        let path = managed_render_file(directory, stored_path)?;
-        if !path.is_file() {
-            return Err(format!("render WAV is missing: {}", path.display()));
-        }
+        let path = managed_file(directory, stored_path)?;
         let asset = riffra_host::load(db, id)?
             .ok_or_else(|| format!("render Asset is not registered: {id}"))?;
         if asset.kind != riffra_core::AssetKind::Audio || asset.content_location != *stored_path {
@@ -902,6 +949,11 @@ fn verify_owned_render_directory(
                 path.display()
             ));
         }
+        expected.insert(path.clone());
+        files.push(path);
+    }
+    for stored_path in data {
+        let path = managed_file(directory, stored_path)?;
         expected.insert(path.clone());
         files.push(path);
     }
@@ -1259,7 +1311,7 @@ fn resolve_output_directory(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Pairs the rendered WAVs and the Render manifest with their copies in `external`.
+/// Pairs the rendered files and the Render manifest with their copies in `external`.
 pub(super) fn external_copies(
     directory: &Path,
     files: impl IntoIterator<Item = PathBuf>,

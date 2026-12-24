@@ -48,3 +48,18 @@ pub struct MidiExport {
     pub path: String,
     pub note_count: usize,
 }
+
+/// Result of exporting one Instrument Track's events.
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsExport {
+    pub path: String,
+    /// Definition the Track plays, ready for `sonalloy render events`.
+    pub definition_path: String,
+    pub sample_rate: u32,
+    pub duration_frames: u64,
+    /// Constant tempo to pass as `--tempo`: the tempo at the range start.
+    pub tempo_bpm: f64,
+    pub note_count: usize,
+    pub warnings: Vec<String>,
+}

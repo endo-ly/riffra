@@ -973,6 +973,7 @@ pub(super) fn instrument_of(track: &Track) -> Option<&TrackInstrument> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{built_in_catalog, plugin_catalog};
 
     fn plan(
         session: &CreativeSession,
@@ -984,7 +985,6 @@ mod tests {
         let db = riffra_host::LibraryDb::open(data_root).unwrap();
         super::plan(session, path, &db, catalog, scanner)
     }
-    use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
     use riffra_core::{
         CreativeSession, InstrumentControlEventKind, MidiClip, MidiNote, MixBusKind, TimelineTick,
     };
@@ -1063,47 +1063,6 @@ mod tests {
         TempRoot(root)
     }
 
-    fn catalog(root: &Path) {
-        let entries = [
-            ("Synth", PluginRole::Instrument),
-            ("Bass", PluginRole::Instrument),
-            ("Drums", PluginRole::Instrument),
-            ("EQ", PluginRole::Effect),
-        ]
-        .into_iter()
-        .map(|(name, role)| {
-            let path = root.join(format!("{name}.vst3"));
-            std::fs::create_dir_all(&path).unwrap();
-            PluginEntry {
-                id: name.into(),
-                name: name.into(),
-                vendor: None,
-                version: None,
-                identifier: Some(format!("{name}-class")),
-                format: PluginFormat::Vst3,
-                role: Some(role),
-                path: path.to_string_lossy().into_owned(),
-                bundle: true,
-                modified_at_ms: None,
-                scan_state: PluginScanState::Validated,
-                realtime_warm_up_seconds: None,
-                plays_own_score: false,
-            }
-        })
-        .collect();
-        riffra_catalog::plugins::catalog::save(
-            root,
-            &ScanReport {
-                root: root.to_string_lossy().into_owned(),
-                started_at_ms: 0,
-                finished_at_ms: 0,
-                plugins: entries,
-                issues: Vec::new(),
-            },
-        )
-        .unwrap();
-    }
-
     fn exported(
         session: &CreativeSession,
         root: &Path,
@@ -1136,26 +1095,6 @@ mod tests {
             loop_enabled: false,
             recording_take_id: None,
         }
-    }
-
-    fn built_in_catalog(root: &Path, definition: &str) -> BuiltInInstrumentCatalog {
-        let resources = root.join("built-ins");
-        std::fs::create_dir_all(resources.join("preset")).unwrap();
-        std::fs::write(resources.join("preset").join("definition.json"), definition).unwrap();
-        let manifest = json!({
-            "sourceRelease": "test",
-            "presets": [{
-                "id": "TEST-001", "name": "Test", "category": "Test", "tags": ["test"],
-                "recommendedRange": {"minMidi": 0, "maxMidi": 127},
-                "preview": {"tempoBpm": 120.0, "ticksPerBeat": 480,
-                    "timeSignature": {"numerator": 4, "denominator": 4},
-                    "lengthTicks": 1920,
-                    "notes": [{"tick": 0, "durationTicks": 480, "note": 60, "velocity": 100}]},
-                "definitionPath": "preset/definition.json", "resourceBasePath": "preset"
-            }]
-        });
-        std::fs::write(resources.join("manifest.json"), manifest.to_string()).unwrap();
-        BuiltInInstrumentCatalog::load(&resources).unwrap()
     }
 
     fn add_played_track(
@@ -1327,7 +1266,7 @@ mod tests {
     #[test]
     fn exported_song_folder_is_readable_and_repeatable() {
         let root = root("roundtrip");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
@@ -1503,7 +1442,7 @@ mix:
     fn native_effects_and_their_automation_round_trip_in_physical_values() {
         // Arrange
         let root = root("native-effects");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let session = crate::score_yaml::import::tests::session_from_score(
             NATIVE_EFFECT_SCORE,
@@ -1883,7 +1822,7 @@ mix:
     #[test]
     fn keyswitch_sends_survive_the_round_trip() {
         let root = root("articulations");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let mut session = crate::score_yaml::import::tests::session_from_score(
             ARTICULATION_SCORE,
@@ -1942,7 +1881,7 @@ mix:
     #[test]
     fn hold_articulations_keep_only_their_own_declarations() {
         let root = root("articulations-hold");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let session = crate::score_yaml::import::tests::session_from_score(
             HOLD_ARTICULATION_SCORE,
@@ -1976,7 +1915,7 @@ mix:
     #[test]
     fn instruments_without_articulation_events_keep_no_declarations() {
         let root = root("articulations-none");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let mut session = crate::score_yaml::import::tests::session_from_score(
             HOLD_ARTICULATION_SCORE,
@@ -2021,7 +1960,7 @@ mix:
     #[test]
     fn unusual_meters_keep_drum_grids_and_duplicate_hits() {
         let root = root("waltz");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let session = crate::score_yaml::import::tests::session_from_score(
             WALTZ,
@@ -2067,7 +2006,7 @@ mix:
     #[test]
     fn cc_automation_round_trips_through_one_ramp() {
         let root = root("cc");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
@@ -2119,7 +2058,7 @@ mix:
         use riffra_core::{MidiClip, MidiNote};
 
         let root = root("multi-kit");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let mut session = crate::score_yaml::import::tests::session_from_score(
             WALTZ,
@@ -2322,7 +2261,7 @@ mix:
         use riffra_core::{MidiEvent, MidiEventKind};
 
         let root = root("end-control");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
@@ -2375,7 +2314,7 @@ mix:
         use riffra_core::{InstrumentControlEvent, InstrumentControlEventKind};
 
         let root = root("end-configured");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = built_in_catalog(&root, r#"{"layers":[],"parameters":[]}"#);
         let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
@@ -2444,7 +2383,7 @@ mix:
         use riffra_core::{MidiEvent, MidiEventKind};
 
         let root = root("raw-cc-vst3");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
@@ -2517,7 +2456,7 @@ mix:
         use riffra_core::{MidiEvent, MidiEventKind};
 
         let root = root("raw-cc-built-in");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = built_in_catalog(
             &root,
             r#"{"layers":[{"id":"main","trigger":{"event":"note_on","key_min":60,"key_max":60,"velocity_min":1,"velocity_max":127}}]}"#,
@@ -2602,7 +2541,7 @@ mix:
     #[test]
     fn non_default_channels_are_reported() {
         let root = root("channels");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
@@ -2653,7 +2592,7 @@ mix:
     #[test]
     fn built_in_notes_use_the_catalog_definition() {
         let root = root("built-in-rules");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = built_in_catalog(
             &root,
             r#"{"layers":[{"id":"main","trigger":{"event":"note_on","key_min":60,"key_max":60,"velocity_min":1,"velocity_max":127}}]}"#,
@@ -2707,7 +2646,7 @@ mix:
     #[test]
     fn unreadable_instrument_definitions_fail_the_export() {
         let root = root("invalid-definition");
-        catalog(&root);
+        plugin_catalog(&root);
         let snapshot = "00000000-0000-4000-8000-000000000002";
         let package = root.join("project-instruments").join(snapshot);
         std::fs::create_dir_all(&package).unwrap();
@@ -2749,7 +2688,7 @@ mix:
     #[test]
     fn user_snapshot_notes_use_the_copied_definition() {
         let root = root("user-rules");
-        catalog(&root);
+        plugin_catalog(&root);
         let snapshot = "00000000-0000-4000-8000-000000000001";
         let package = root.join("project-instruments").join(snapshot);
         std::fs::create_dir_all(&package).unwrap();
@@ -2818,7 +2757,7 @@ mix:
     #[test]
     fn a_missing_audio_source_fails_the_write_and_removes_the_staging_folder() {
         let root = root("missing-audio");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let source = root.join("source");
         std::fs::create_dir_all(source.join("audio")).unwrap();
@@ -2864,7 +2803,7 @@ mix:
     #[test]
     fn unassigned_kit_tracks_are_reported_and_not_exported() {
         let root = root("unassigned-kit");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let mut session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
@@ -2930,7 +2869,7 @@ mix:
     #[test]
     fn harmony_gaps_survive_the_round_trip() {
         let root = root("harmony-gaps");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let mut session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
@@ -3047,7 +2986,7 @@ mix:
     #[test]
     fn audio_clips_are_unique_and_keep_sections_apart() {
         let root = root("audio");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let source = root.join("source");
         std::fs::create_dir_all(source.join("audio")).unwrap();
@@ -3163,7 +3102,7 @@ mix:
         use riffra_core::{FrameDuration, FrameRange};
 
         let root = root("audio-length");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let source = root.join("source");
         std::fs::create_dir_all(source.join("audio")).unwrap();
@@ -3251,7 +3190,7 @@ mix:
     #[test]
     fn state_files_are_scoped_by_owner_kind() {
         let root = root("states");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let session = crate::score_yaml::import::tests::session_from_score(
             STATE_SCORE,
@@ -3485,7 +3424,7 @@ mix:
     #[test]
     fn existing_destinations_are_refused_without_writing() {
         let root = root("existing");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
@@ -3509,7 +3448,7 @@ mix:
     #[test]
     fn muted_clips_are_reported_and_the_output_stays_readable() {
         let root = root("omissions");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let mut session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
@@ -3545,7 +3484,7 @@ mix:
     #[test]
     fn mismatched_regions_fall_back_to_one_song_section() {
         let root = root("regions");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let mut session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
@@ -3594,7 +3533,7 @@ mix:
     #[test]
     fn chords_pedal_drums_and_time_changes_survive_the_round_trip() {
         let root = root("round-trip");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let session = crate::score_yaml::import::tests::session_from_score(
             ROUND_TRIP,
@@ -3705,7 +3644,7 @@ mix:
     #[test]
     fn notes_crossing_a_section_end_survive_the_round_trip() {
         let root = root("crossing");
-        catalog(&root);
+        plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
         let source = r#"{
             "meta":{"title":"Crossing","bpm":120,"meter":"4/4","gate":1},

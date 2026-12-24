@@ -1,10 +1,13 @@
 use crate::domain::ids::{AutomationLaneId, DeviceId, SendId, SidechainSendId, TrackId};
-use crate::domain::timeline::TimelineTick;
+use crate::domain::timeline::{ProjectTimebase, TimelineTick};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use ts_rs::TS;
 
 pub(super) const MAX_AUTOMATION_LANES: usize = 16_384;
+
+/// Lowest level the audio engine distinguishes.
+const SILENCE_DB: f64 = -1000.0;
 
 /// A Track mix parameter controlled on the Arrangement timeline.
 #[derive(
@@ -286,7 +289,34 @@ impl AutomationLane {
         }
         Ok(())
     }
+
+    /// Returns the seconds and lane values the lane passes through.
+    ///
+    /// Values between two breakpoints follow the lane's interpolation, and the
+    /// later of two breakpoints at the same time takes effect. An amplitude
+    /// transition the next point interrupts keeps its own target at that point.
+    pub fn breakpoints(&self, timebase: &ProjectTimebase) -> Vec<(f64, f64)> {
+        let mut breakpoints: Vec<(f64, f64)> = Vec::new();
+        for point in &self.points {
+            let start = timebase.ticks_to_seconds(point.tick.0);
+            let value = point.value.max(SILENCE_DB);
+            if let AutomationInterpolation::LinearAmplitude { duration_seconds } =
+                self.interpolation
+                && let Some(&(_, previous)) = breakpoints.last()
+            {
+                while breakpoints.last().is_some_and(|(time, _)| *time >= start) {
+                    breakpoints.pop();
+                }
+                breakpoints.push((start, previous));
+                breakpoints.push((start + duration_seconds, value));
+            } else {
+                breakpoints.push((start, value));
+            }
+        }
+        breakpoints
+    }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

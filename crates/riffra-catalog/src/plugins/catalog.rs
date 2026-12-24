@@ -794,8 +794,13 @@ pub fn selected_named_plugin(
     if valid.is_empty() {
         let identifier =
             identifier.map_or_else(String::new, |id| format!(" with identifier {id:?}"));
+        let candidates = if listed.is_empty() {
+            String::new()
+        } else {
+            format!("; candidates: {descriptions}")
+        };
         return Err(format!(
-            "no validated {expected_role:?} plugin matches {name:?}{identifier}; scan plugins and check installed paths; candidates: {descriptions}"
+            "no validated {expected_role:?} plugin matches {name:?}{identifier}; scan plugins and check installed paths{candidates}"
         ));
     }
     Err(format!(

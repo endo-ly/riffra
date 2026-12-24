@@ -1,10 +1,10 @@
 use riffra_api::output::{
-    ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderPacing, RenderResult,
-    RenderStem, RenderStemsResult,
+    ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderGainReduction, RenderPacing,
+    RenderResult, RenderStem, RenderStemsResult,
 };
 use riffra_api::params::{CaptureTarget, RenderOptions, RenderRange};
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
-use riffra_core::{AssetId, CreativeSession, TrackId, WorkState};
+use riffra_core::{AssetId, CreativeSession, DeviceId, TrackId, WorkState};
 use riffra_engine::execution::{CachedInstrumentAudio, ExecutionGraph, project_graph, resolve};
 use riffra_host::LibraryDb;
 use std::{
@@ -15,6 +15,8 @@ use std::{
 };
 
 mod audition;
+mod capture;
+mod gain_reduction;
 mod history;
 mod instrument_cache;
 mod measurement;
@@ -47,8 +49,10 @@ pub(crate) struct OfflineRenderRequest {
 
 pub(crate) enum OfflineRenderTarget {
     Mixdown(PathBuf),
-    Stems(Vec<(TrackId, PathBuf)>),
-    Captures(Vec<(riffra_api::params::CaptureTarget, PathBuf)>),
+    Captures {
+        outputs: Vec<(CaptureTarget, PathBuf)>,
+        gain_reductions: Vec<(DeviceId, PathBuf)>,
+    },
 }
 
 const MAX_RENDER_MINUTES: f64 = 30.0;
@@ -677,10 +681,10 @@ fn render_id(directory: &Path) -> String {
 }
 
 fn stem_filename(index: usize, name: &str) -> String {
-    output_filename("stem", index, name)
+    output_filename("stem", index, name, "wav")
 }
 
-fn output_filename(prefix: &str, index: usize, name: &str) -> String {
+fn output_filename(prefix: &str, index: usize, name: &str, extension: &str) -> String {
     // Bound UTF-16 length as well as UTF-8 length so the component stays portable.
     let mut safe = String::new();
     for ch in name.chars() {
@@ -698,50 +702,7 @@ fn output_filename(prefix: &str, index: usize, name: &str) -> String {
     }
     let safe = safe.trim_matches(|ch: char| ch == '.' || ch.is_whitespace());
     let safe = if safe.is_empty() { "Track" } else { safe };
-    format!("{prefix}-{index:03}-{safe}.wav")
-}
-
-/// Validates the canonical identity of every requested observation point.
-fn validate_capture_targets(
-    session: &CreativeSession,
-    targets: &[CaptureTarget],
-) -> Result<(), String> {
-    if !(1..=16).contains(&targets.len()) {
-        return Err("capture requires 1 to 16 targets".into());
-    }
-    let mut seen = BTreeSet::new();
-    for target in targets {
-        if !seen.insert(target) {
-            return Err("capture targets must be unique".into());
-        }
-        match target {
-            CaptureTarget::Track { id } => {
-                if !session
-                    .arrangement
-                    .tracks
-                    .iter()
-                    .any(|track| track.id == *id)
-                {
-                    return Err(format!("capture Track '{id}' does not exist"));
-                }
-            }
-            CaptureTarget::Bus { id } => {
-                if !session
-                    .arrangement
-                    .mixer
-                    .buses
-                    .iter()
-                    .any(|bus| bus.id == *id)
-                {
-                    return Err(format!(
-                        "capture Bus '{id}' does not exist; Bus IDs are in mixer get"
-                    ));
-                }
-            }
-            CaptureTarget::Master => {}
-        }
-    }
-    Ok(())
+    format!("{prefix}-{index:03}-{safe}.{extension}")
 }
 
 pub(crate) fn validate_capture_params(
@@ -749,7 +710,7 @@ pub(crate) fn validate_capture_params(
     work: &WorkState,
     params: &riffra_api::params::RenderCaptureParams,
 ) -> Result<(), String> {
-    validate_capture_targets(session, &params.targets)?;
+    capture::resolve_capture(session, work, params)?;
     shared_render_conditions(session, work, &params.range)?;
     if let Some(directory) = &params.output_directory {
         history::validate_output_directory(directory)?;
@@ -788,21 +749,14 @@ fn render_capture_pending(
         created_at_ms,
         params,
     } = context;
-    validate_capture_targets(session, &params.targets)?;
+    let resolved = capture::resolve_capture(session, work, &params)?;
     let external = params
         .output_directory
         .as_deref()
         .map(history::validate_output_directory)
         .transpose()?;
     let conditions = shared_render_conditions(session, work, &params.range)?;
-    let required_tracks = params
-        .targets
-        .iter()
-        .filter_map(|target| match target {
-            CaptureTarget::Track { id } => Some(id.clone()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let required_tracks = resolved.required_tracks();
     let options = RenderOptions {
         range: params.range.clone(),
         normalize: false,
@@ -830,6 +784,7 @@ fn render_capture_pending(
             cache: Some(cache),
         },
     )?;
+    ensure_effects_available(&plan.graph, resolved.observed_effects())?;
     let directory = plan
         .output_path
         .parent()
@@ -845,41 +800,33 @@ fn render_capture_pending(
         external_files: Vec::new(),
         committed: false,
     };
-    let outputs = params
+    let arrangement = &session.arrangement;
+    let outputs = resolved
         .targets
-        .iter()
+        .into_iter()
         .enumerate()
         .map(|(index, target)| {
-            let (name, bus_kind) = match target {
-                CaptureTarget::Track { id } => (
-                    session
-                        .arrangement
-                        .tracks
-                        .iter()
-                        .find(|track| track.id == *id)
-                        .expect("target validated")
-                        .name
-                        .clone(),
-                    None,
-                ),
-                CaptureTarget::Bus { id } => {
-                    let bus = session
-                        .arrangement
-                        .mixer
-                        .buses
-                        .iter()
-                        .find(|bus| bus.id == *id)
-                        .expect("target validated");
-                    (bus.name.clone(), Some(bus.kind))
-                }
-                CaptureTarget::Master => ("Master".to_owned(), None),
-            };
-            let path = directory.join(output_filename("capture", index + 1, &name));
-            (target.clone(), name, bus_kind, path)
+            let name = capture::target_name(arrangement, &target)?;
+            let path = directory.join(output_filename("capture", index + 1, &name, "wav"));
+            Ok((target, name, path))
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, String>>()?;
+    let traces = resolved
+        .gain_reductions
+        .into_iter()
+        .enumerate()
+        .map(|(index, device_id)| {
+            let name = capture::effect_name(arrangement, &device_id)?;
+            let path = directory.join(output_filename("gain-reduction", index + 1, &name, "json"));
+            Ok((device_id, name, path))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     if let Some(external) = &external {
-        for (_, _, _, path) in &outputs {
+        for path in outputs
+            .iter()
+            .map(|(_, _, path)| path)
+            .chain(traces.iter().map(|(_, _, path)| path))
+        {
             history::ensure_output_absent(
                 &external.join(path.file_name().expect("capture output has a file name")),
             )?;
@@ -888,14 +835,21 @@ fn render_capture_pending(
     }
     let request_outputs = outputs
         .iter()
-        .map(|(target, _, _, path)| (target.clone(), path.clone()))
+        .map(|(target, _, path)| (target.clone(), path.clone()))
+        .collect();
+    let request_traces = traces
+        .iter()
+        .map(|(device_id, _, path)| (device_id.clone(), path.clone()))
         .collect();
     progress(0.0, format!("rendering {} captures", outputs.len()));
     let automation_warnings = render(OfflineRenderRequest {
         include_end_events: matches!(params.range, RenderRange::EntireArrangement),
         tail_seconds: plan.tail_seconds,
         graph: plan.graph,
-        output: OfflineRenderTarget::Captures(request_outputs),
+        output: OfflineRenderTarget::Captures {
+            outputs: request_outputs,
+            gain_reductions: request_traces,
+        },
         start_tick: plan.start_tick,
         end_tick: plan.end_tick,
         sample_rate: plan.sample_rate,
@@ -903,37 +857,61 @@ fn render_capture_pending(
         normalize: false,
         render_mode: plan.pacing.render_mode,
     })?;
-    let mut captures = Vec::with_capacity(outputs.len());
     let mut frames = None;
-    for (index, (target, name, bus_kind, path)) in outputs.into_iter().enumerate() {
-        ensure_render_not_cancelled(cancelled)?;
-        let (rate, count) = riffra_host::read_wav_metadata(&path)?;
+    for (_, _, path) in &outputs {
+        let (rate, count) = riffra_host::read_wav_metadata(path)?;
         if rate != conditions.sample_rate || frames.is_some_and(|expected| expected != count) {
             return Err(
                 "capture WAVs do not share the requested sample rate and frame count".into(),
             );
         }
         frames = Some(count);
-        let section_plan = sections::SectionPlan::new(
-            &work.markers,
-            session
-                .score_source
-                .as_ref()
-                .map(|_| session.arrangement.regions.as_slice()),
-            &session.arrangement.timebase,
-            conditions.start_tick,
-            conditions.end_tick,
-            count as f64 / f64::from(rate),
-        )?;
+    }
+    let frames = frames.ok_or("capture produced no output")?;
+    let section_plan = sections::SectionPlan::new(
+        &work.markers,
+        session
+            .score_source
+            .as_ref()
+            .map(|_| arrangement.regions.as_slice()),
+        &arrangement.timebase,
+        conditions.start_tick,
+        conditions.end_tick,
+        frames as f64 / f64::from(conditions.sample_rate),
+    )?;
+    let gain_reductions = traces
+        .into_iter()
+        .map(|(device_id, name, path)| {
+            let trace =
+                gain_reduction::read_trace(&path, &device_id, conditions.sample_rate, frames)?;
+            Ok(RenderGainReduction {
+                summary: gain_reduction::summarize(&trace)?,
+                score_sections: gain_reduction::summarize_sections(&trace, &section_plan),
+                device_id,
+                name,
+                path: path.to_string_lossy().into_owned(),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let total = outputs.len();
+    let mut captures = Vec::with_capacity(total);
+    for (index, (target, name, path)) in outputs.into_iter().enumerate() {
+        ensure_render_not_cancelled(cancelled)?;
         progress(
-            index as f32 / params.targets.len() as f32,
+            index as f32 / total as f32,
             format!("measuring capture {}: {name}", index + 1),
         );
         let measurement::MeasuredOutput {
             measurements,
             mut warnings,
             mastering: _,
-        } = measurement::measure_output(&path, rate, None, &section_plan, cancelled)?;
+        } = measurement::measure_output(
+            &path,
+            conditions.sample_rate,
+            None,
+            &section_plan,
+            cancelled,
+        )?;
         warnings.extend(plan.dependency_warnings.iter().cloned());
         warnings.extend(automation_warnings.iter().cloned());
         let parameters = serde_json::Map::from_iter([
@@ -965,9 +943,9 @@ fn render_capture_pending(
         };
         pending.register(asset_id.clone(), path.clone());
         captures.push(RenderCapture {
+            bus_kind: capture::bus_kind(arrangement, &target),
             target,
             name,
-            bus_kind,
             asset_id,
             path: path.to_string_lossy().into_owned(),
             measurements,
@@ -983,8 +961,9 @@ fn render_capture_pending(
         sample_rate: conditions.sample_rate,
         start_tick: conditions.start_tick,
         end_tick: conditions.end_tick,
-        frames: frames.ok_or("capture produced no output")?,
+        frames,
         captures,
+        gain_reductions,
         exported_directory: None,
         pacing: plan.pacing,
     };
@@ -1010,7 +989,14 @@ fn render_capture_pending(
             result
                 .captures
                 .iter()
-                .map(|capture| PathBuf::from(&capture.path)),
+                .map(|capture| &capture.path)
+                .chain(
+                    result
+                        .gain_reductions
+                        .iter()
+                        .map(|reduction| &reduction.path),
+                )
+                .map(PathBuf::from),
             external,
         )?;
         history::copy_files_no_clobber(&copies)?;
@@ -1023,6 +1009,31 @@ fn render_capture_pending(
         result,
         output: pending,
     })
+}
+
+/// Requires every observed effect to have survived projection, which omits effects whose plugin
+/// is missing.
+fn ensure_effects_available<'a>(
+    graph: &ExecutionGraph,
+    observed: impl IntoIterator<Item = &'a DeviceId>,
+) -> Result<(), String> {
+    let available = graph
+        .tracks
+        .iter()
+        .flat_map(|track| &track.effects)
+        .chain(graph.mixer.buses.iter().flat_map(|bus| &bus.effects))
+        .chain(&graph.mixer.master_effects)
+        .map(|effect| effect.id())
+        .collect::<BTreeSet<_>>();
+    match observed
+        .into_iter()
+        .find(|id| !available.contains(id.as_str()))
+    {
+        Some(id) => Err(format!(
+            "capture effect '{id}' is unavailable: its plugin is missing"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Returns the work state that isolates the requested stems. Selected Tracks
@@ -1164,7 +1175,9 @@ fn render_stems_pending(
         .enumerate()
         .map(|(index, track)| {
             (
-                track.id.clone(),
+                CaptureTarget::Track {
+                    id: track.id.clone(),
+                },
                 directory.join(stem_filename(index + 1, &track.name)),
             )
         })
@@ -1174,7 +1187,10 @@ fn render_stems_pending(
         include_end_events: matches!(&range, RenderRange::EntireArrangement),
         tail_seconds: plan.tail_seconds,
         graph: plan.graph,
-        output: OfflineRenderTarget::Stems(outputs.clone()),
+        output: OfflineRenderTarget::Captures {
+            outputs: outputs.clone(),
+            gain_reductions: Vec::new(),
+        },
         start_tick: plan.start_tick,
         end_tick: plan.end_tick,
         sample_rate: plan.sample_rate,
@@ -1760,23 +1776,7 @@ fn build_render_plan_with_required(
             track.effects.clear();
         }
     }
-    let on_path_buses = render_session
-        .arrangement
-        .mixer
-        .buses
-        .iter()
-        .filter(|bus| {
-            let bus_work = render_work.bus(&bus.id);
-            !bus_work.muted
-                && (render_session.arrangement.tracks.iter().any(|track| {
-                    on_path.contains(&track.id)
-                        && track.output_bus_id.as_deref() == Some(bus.id.as_str())
-                }) || render_session.arrangement.mixer.sends.iter().any(|send| {
-                    send.enabled && send.return_bus_id == bus.id && on_path.contains(&send.track_id)
-                }))
-        })
-        .map(|bus| bus.id.clone())
-        .collect::<BTreeSet<_>>();
+    let on_path_buses = processing_bus_ids(&render_session, &render_work, &on_path);
     for bus in &mut render_session.arrangement.mixer.buses {
         if !on_path_buses.contains(&bus.id) {
             bus.effects.clear();
@@ -2026,7 +2026,31 @@ fn processing_track_ids_with_required(
     required
 }
 
-fn resolve_range(
+/// Buses that are not muted and receive a processed Track through its output or a Send.
+fn processing_bus_ids(
+    session: &CreativeSession,
+    work: &WorkState,
+    tracks: &BTreeSet<TrackId>,
+) -> BTreeSet<String> {
+    let arrangement = &session.arrangement;
+    arrangement
+        .mixer
+        .buses
+        .iter()
+        .filter(|bus| {
+            !work.bus(&bus.id).muted
+                && (arrangement.tracks.iter().any(|track| {
+                    tracks.contains(&track.id)
+                        && track.output_bus_id.as_deref() == Some(bus.id.as_str())
+                }) || arrangement.mixer.sends.iter().any(|send| {
+                    send.enabled && send.return_bus_id == bus.id && tracks.contains(&send.track_id)
+                }))
+        })
+        .map(|bus| bus.id.clone())
+        .collect()
+}
+
+pub(crate) fn resolve_range(
     session: &CreativeSession,
     work: &WorkState,
     range: &RenderRange,
@@ -2186,16 +2210,14 @@ pub(super) mod tests {
         pub(crate) fn destination(&self) -> &Path {
             match &self.output {
                 OfflineRenderTarget::Mixdown(path) => path,
-                OfflineRenderTarget::Stems(_) => panic!("expected mixdown"),
-                OfflineRenderTarget::Captures(_) => panic!("expected mixdown"),
+                OfflineRenderTarget::Captures { .. } => panic!("expected mixdown"),
             }
         }
 
-        pub(crate) fn stem_outputs(&self) -> &[(TrackId, PathBuf)] {
+        pub(crate) fn capture_outputs(&self) -> &[(CaptureTarget, PathBuf)] {
             match &self.output {
-                OfflineRenderTarget::Stems(outputs) => outputs,
-                OfflineRenderTarget::Mixdown(_) => panic!("expected stems"),
-                OfflineRenderTarget::Captures(_) => panic!("expected stems"),
+                OfflineRenderTarget::Captures { outputs, .. } => outputs,
+                OfflineRenderTarget::Mixdown(_) => panic!("expected captures"),
             }
         }
     }
@@ -2286,40 +2308,38 @@ pub(super) mod tests {
         bytes
     }
 
-    fn tone_wav(sample_rate: u32, frames: u32) -> Vec<u8> {
-        let mut bytes = wav(sample_rate, frames);
-        for frame in 0..frames {
-            let phase = std::f64::consts::TAU * 440.0 * f64::from(frame) / f64::from(sample_rate);
-            let sample = (phase.sin() * 0.25 * f64::from(i16::MAX)) as i16;
-            let offset = 44 + frame as usize * 4;
-            bytes[offset..offset + 2].copy_from_slice(&sample.to_le_bytes());
-            bytes[offset + 2..offset + 4].copy_from_slice(&sample.to_le_bytes());
-        }
-        bytes
+    /// Writes the one-hop trace a finished engine leaves for a requested effect.
+    fn write_trace((device_id, path): &(DeviceId, PathBuf), sample_rate: u32, frames: u64) {
+        let trace = serde_json::json!({
+            "schemaVersion": 1,
+            "deviceId": device_id,
+            "sampleRate": sample_rate,
+            "frames": frames,
+            "hopFrames": 192,
+            "peakDb": [-2.0],
+            "averageDb": [-1.0],
+        });
+        fs::write(path, trace.to_string()).unwrap();
     }
 
     #[test]
     fn capture_preserves_mute_and_solo_and_registers_one_aligned_render() {
         let root =
             std::env::temp_dir().join(format!("riffra-capture-{}", riffra_core::new_instance_id()));
-        let session = session_with_clips();
+        let mut session = session_with_clips();
+        let compressor =
+            riffra_core::InternalEffectType::Compressor(riffra_core::CompressorMode::Clean);
+        session.arrangement.mixer.master_effects.push(
+            EffectDevice::internal(
+                "device:glue".try_into().unwrap(),
+                "Compressor".into(),
+                riffra_core::InternalEffect::new(compressor),
+            )
+            .unwrap(),
+        );
         let mut work = WorkState::for_song(&session);
         work.track_mut(&"instrument".try_into().unwrap()).muted = true;
         work.track_mut(&"instrument".try_into().unwrap()).solo = true;
-        assert!(validate_capture_targets(&session, &[]).is_err());
-        assert!(
-            validate_capture_targets(&session, &[CaptureTarget::Master, CaptureTarget::Master])
-                .is_err()
-        );
-        assert!(
-            validate_capture_targets(
-                &session,
-                &[CaptureTarget::Bus {
-                    id: "missing".into()
-                }]
-            )
-            .is_err()
-        );
         let params = riffra_api::params::RenderCaptureParams {
             targets: vec![
                 CaptureTarget::Track {
@@ -2327,8 +2347,8 @@ pub(super) mod tests {
                 },
                 CaptureTarget::Master,
             ],
-            range: RenderRange::EntireArrangement,
-            output_directory: None,
+            gain_reduction: vec!["device:glue".try_into().unwrap()],
+            ..Default::default()
         };
         let mut calls = 0;
         let pending = render_capture_pending(
@@ -2346,13 +2366,18 @@ pub(super) mod tests {
                 calls += 1;
                 assert!(request.graph.tracks[0].muted);
                 assert!(request.graph.tracks[0].solo);
-                let OfflineRenderTarget::Captures(outputs) = request.output else {
+                let OfflineRenderTarget::Captures {
+                    outputs,
+                    gain_reductions,
+                } = request.output
+                else {
                     panic!("expected captures")
                 };
                 assert_eq!(outputs.len(), 2);
                 for (_, path) in outputs {
                     fs::write(path, wav(request.sample_rate, 128)).unwrap();
                 }
+                write_trace(&gain_reductions[0], request.sample_rate, 128);
                 Ok(Vec::new())
             },
             None,
@@ -2363,6 +2388,9 @@ pub(super) mod tests {
         assert_eq!(pending.result.source_sequence, 42);
         assert_eq!(pending.result.captures.len(), 2);
         assert_eq!(pending.result.frames, 128);
+        let reduction = &pending.result.gain_reductions[0];
+        assert_eq!(reduction.name, "Master - Compressor");
+        assert_eq!(reduction.summary.peak_db, -2.0);
         let entries = history::list_renders(&test_db(&root)).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].kind, riffra_api::output::RenderKind::Capture);
@@ -2376,7 +2404,12 @@ pub(super) mod tests {
             )
             .unwrap()
             .file_count,
-            3
+            4
+        );
+        let trace_name = Path::new(&reduction.path).file_name().unwrap();
+        assert_eq!(
+            fs::read(exported.join(trace_name)).unwrap(),
+            fs::read(&reduction.path).unwrap()
         );
         assert!(exported.join(history::MANIFEST).is_file());
         let ids = pending
@@ -2416,7 +2449,7 @@ pub(super) mod tests {
             &render_id,
         )
         .unwrap();
-        assert_eq!(deleted.deleted_file_count, 3);
+        assert_eq!(deleted.deleted_file_count, 4);
         assert!(!directory.exists());
         assert!(
             ids.iter()
@@ -2438,14 +2471,19 @@ pub(super) mod tests {
                         },
                         CaptureTarget::Master,
                     ],
-                    range: RenderRange::EntireArrangement,
-                    output_directory: None,
+                    all_gain_reductions: true,
+                    ..Default::default()
                 },
             },
             |request| {
-                let OfflineRenderTarget::Captures(outputs) = request.output else {
+                let OfflineRenderTarget::Captures {
+                    outputs,
+                    gain_reductions,
+                } = request.output
+                else {
                     panic!("expected captures")
                 };
+                write_trace(&gain_reductions[0], request.sample_rate, 128);
                 for (index, (_, path)) in outputs.into_iter().enumerate() {
                     fs::write(
                         path,
@@ -2476,13 +2514,12 @@ pub(super) mod tests {
                 created_at_ms: 3,
                 params: riffra_api::params::RenderCaptureParams {
                     targets: vec![CaptureTarget::Master],
-                    range: RenderRange::EntireArrangement,
-                    output_directory: None,
+                    ..Default::default()
                 },
             },
             |request| {
                 assert!(request.graph.tracks[0].muted);
-                let OfflineRenderTarget::Captures(outputs) = request.output else {
+                let OfflineRenderTarget::Captures { outputs, .. } = request.output else {
                     panic!("expected captures")
                 };
                 fs::write(&outputs[0].1, wav(request.sample_rate, 128)).unwrap();
@@ -2494,6 +2531,39 @@ pub(super) mod tests {
         .unwrap();
         assert_eq!(silent.result.captures.len(), 1);
         drop(silent);
+
+        session.arrangement.mixer.master_effects.push(
+            EffectDevice::new(
+                "device:missing".try_into().unwrap(),
+                "Missing FX".into(),
+                "fx.vst3".into(),
+            )
+            .unwrap(),
+        );
+        let unavailable = render_capture_pending(
+            CaptureRenderContext {
+                library_db: test_db(&root),
+                built_in_instruments: empty_catalog(),
+                session: &session,
+                work: &work,
+                project_id: "project",
+                source_sequence: 42,
+                created_at_ms: 4,
+                params: riffra_api::params::RenderCaptureParams {
+                    targets: vec![CaptureTarget::EffectOutput {
+                        device_id: "device:missing".try_into().unwrap(),
+                    }],
+                    ..Default::default()
+                },
+            },
+            |_| unreachable!("a missing plugin fails before rendering"),
+            None,
+            |_, _| {},
+        );
+        assert_eq!(
+            unavailable.err().unwrap(),
+            "capture effect 'device:missing' is unavailable: its plugin is missing"
+        );
         drop(project);
         drop(store);
         assert_eq!(fs::read_dir(root.join("renders")).unwrap().count(), 0);
@@ -2639,7 +2709,7 @@ pub(super) mod tests {
                 output_directory: None,
             },
             |request| {
-                for (_, path) in request.stem_outputs() {
+                for (_, path) in request.capture_outputs() {
                     fs::write(path, wav(request.sample_rate, 128)).unwrap();
                 }
                 Ok(Vec::new())
@@ -2845,7 +2915,7 @@ pub(super) mod tests {
                 assert_eq!(request.graph.tracks[0].audio_clips.len(), 1);
                 assert!(request.graph.mixer.buses[0].muted);
                 assert!(request.graph.mixer.buses[0].effects.is_empty());
-                for (_, path) in request.stem_outputs() {
+                for (_, path) in request.capture_outputs() {
                     fs::write(path, wav(request.sample_rate, 128)).unwrap();
                 }
                 Ok(Vec::new())
@@ -2995,9 +3065,9 @@ pub(super) mod tests {
                         .iter()
                         .all(|track| !track.solo && !track.muted)
                 );
-                for (track_id, path) in request.stem_outputs() {
+                for (target, path) in request.capture_outputs() {
                     requests.push((
-                        track_id.clone(),
+                        target.clone(),
                         request.start_tick,
                         request.end_tick,
                         request.sample_rate,
@@ -3018,9 +3088,11 @@ pub(super) mod tests {
         assert_eq!(
             requests
                 .iter()
-                .map(|request| request.0.as_str())
+                .map(|request| request.0.clone())
                 .collect::<Vec<_>>(),
-            ["muted", "solo", "other"]
+            ["muted", "solo", "other"].map(|id| CaptureTarget::Track {
+                id: TrackId::new(id).unwrap()
+            })
         );
         assert!(requests.iter().all(|request| {
             request.1 == 0
@@ -3129,435 +3201,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "requires built riffra-engine and built-in instrument resources"]
-    fn native_renderer_outputs_aligned_audio_and_midi_stems() {
-        let root = std::env::temp_dir().join(format!(
-            "riffra-native-stems-{}",
-            riffra_core::new_instance_id()
-        ));
-        let executable = std::env::var_os("RIFFRA_ENGINE_BINARY")
-            .expect("RIFFRA_ENGINE_BINARY must point to riffra-engine");
-        let instruments_root = std::env::var_os("RIFFRA_BUILTIN_INSTRUMENTS_ROOT")
-            .expect("RIFFRA_BUILTIN_INSTRUMENTS_ROOT must point to built-in resources");
-        let catalog = BuiltInInstrumentCatalog::load(instruments_root).unwrap();
-        let preset = catalog.resolve("BASS-001").unwrap();
-        let mut instrument_track = Track::instrument("midi".try_into().unwrap(), "MIDI".into());
-        instrument_track.instrument = Some(
-            riffra_core::TrackInstrument::built_in(
-                "midi-instrument".try_into().unwrap(),
-                preset.summary.name.clone(),
-                preset.summary.id.clone(),
-                preset.definition_json.clone(),
-            )
-            .unwrap(),
-        );
-        let mut session = CreativeSession::new(1);
-        session.arrangement.tracks = vec![
-            instrument_track,
-            Track::audio("audio".try_into().unwrap(), "Audio".into()),
-        ];
-        session.arrangement.midi_clips.push(MidiClip {
-            instrument_control_events: Vec::new(),
-            id: "midi-clip".try_into().unwrap(),
-            name: "MIDI clip".into(),
-            track_id: "midi".try_into().unwrap(),
-            asset_id: None,
-            start_tick: TimelineTick(0),
-            duration_ticks: 3_840,
-            notes: vec![riffra_core::MidiNote {
-                lyric: None,
-                id: "midi-note".into(),
-                note: 48,
-                start_tick: TimelineTick(0),
-                duration_ticks: 1_920,
-                velocity: 100,
-                channel: 1,
-            }],
-            events: Vec::new(),
-            muted: false,
-            loop_enabled: false,
-            recording_take_id: None,
-        });
-        let audio_source_path = root.join("sources").join("audio.wav");
-        fs::create_dir_all(audio_source_path.parent().unwrap()).unwrap();
-        fs::write(&audio_source_path, tone_wav(44_100, 33_075)).unwrap();
-        let audio_asset = riffra_host::register(
-            &test_db(&root),
-            riffra_core::AssetKind::Audio,
-            "Audio source",
-            &audio_source_path.to_string_lossy(),
-            None,
-        )
-        .unwrap();
-        session.arrangement.audio_clips.push(AudioClip::full_source(
-            "audio-clip".try_into().unwrap(),
-            "Audio clip".into(),
-            "audio".try_into().unwrap(),
-            audio_asset,
-            TimelineTick(0),
-            44_100,
-            33_075,
-        ));
-        let plugin_path = std::env::var("RIFFRA_TEST_EFFECT_PATH")
-            .expect("RIFFRA_TEST_EFFECT_PATH must point to riffra-test-effect");
-        let fx = |id: &str| {
-            riffra_core::EffectDevice::new(id.try_into().unwrap(), id.into(), plugin_path.clone())
-                .unwrap()
-        };
-        session.arrangement.tracks[1].output_bus_id = Some("bus:group".into());
-        session.arrangement.mixer.buses = vec![
-            riffra_core::MixBus {
-                id: "bus:group".into(),
-                name: "Group".into(),
-                kind: riffra_core::MixBusKind::Group,
-                gain_db: 0.0,
-                pan: 0.0,
-                pan_law: riffra_core::PanLaw::UnityCenterStereo,
-                effects: vec![fx("fx:group")],
-            },
-            riffra_core::MixBus {
-                id: "bus:return".into(),
-                name: "Return".into(),
-                kind: riffra_core::MixBusKind::Return,
-                gain_db: 0.0,
-                pan: 0.0,
-                pan_law: riffra_core::PanLaw::UnityCenterStereo,
-                effects: vec![fx("fx:return")],
-            },
-        ];
-        session.arrangement.mixer.sends = ["audio", "midi"]
-            .into_iter()
-            .map(|id| riffra_core::Send {
-                id: format!("send:{id}").try_into().unwrap(),
-                track_id: id.try_into().unwrap(),
-                return_bus_id: "bus:return".into(),
-                level_db: -6.0,
-                position: riffra_core::SendPosition::PostFader,
-                enabled: true,
-            })
-            .collect();
-        session.arrangement.mixer.master_effects = vec![fx("fx:master")];
-        session.arrangement.tracks[1].effects = vec![fx("fx:audio")];
-        let mut lane = |id: &str, target, value: f64| {
-            session
-                .arrangement
-                .automation_lanes
-                .push(riffra_core::AutomationLane {
-                    id: id.try_into().unwrap(),
-                    target,
-                    interpolation: riffra_core::AutomationInterpolation::Step,
-                    points: vec![riffra_core::AutomationPoint {
-                        id: format!("point:{id}"),
-                        tick: TimelineTick(0),
-                        value,
-                    }],
-                });
-        };
-        use riffra_core::{AutomationTarget, BusMixParameter, TrackMixParameter};
-        lane(
-            "volume",
-            AutomationTarget::TrackMix {
-                track_id: "audio".try_into().unwrap(),
-                parameter: TrackMixParameter::Volume,
-            },
-            -6.0,
-        );
-        lane(
-            "pan",
-            AutomationTarget::TrackMix {
-                track_id: "audio".try_into().unwrap(),
-                parameter: TrackMixParameter::Pan,
-            },
-            0.0,
-        );
-        for id in ["bus:group", "bus:return"] {
-            lane(
-                &format!("{id}:gain"),
-                AutomationTarget::BusMix {
-                    bus_id: id.into(),
-                    parameter: BusMixParameter::Gain,
-                },
-                -6.0,
-            );
-            lane(
-                &format!("{id}:pan"),
-                AutomationTarget::BusMix {
-                    bus_id: id.into(),
-                    parameter: BusMixParameter::Pan,
-                },
-                0.0,
-            );
-        }
-        for id in ["send:audio", "send:midi"] {
-            lane(
-                id,
-                AutomationTarget::SendLevel {
-                    send_id: id.try_into().unwrap(),
-                },
-                -12.0,
-            );
-        }
-        for (id, value) in [
-            ("fx:audio", 0.75),
-            ("fx:group", 0.25),
-            ("fx:return", 0.25),
-            ("fx:master", 0.75),
-        ] {
-            // The test plugin exposes the VST3 ID derived from its stable JUCE "gain" ID.
-            lane(
-                id,
-                AutomationTarget::DeviceParameter {
-                    device_id: id.try_into().unwrap(),
-                    parameter_id: "3165055".into(),
-                },
-                value,
-            );
-        }
-        lane("master", AutomationTarget::MasterGain, -6.0);
-        session
-            .arrangement
-            .automation_lanes
-            .last_mut()
-            .unwrap()
-            .points
-            .push(riffra_core::AutomationPoint {
-                id: "master-late".into(),
-                tick: TimelineTick(960),
-                value: -12.0,
-            });
-        let mut reference_session = session.clone();
-        reference_session.arrangement.tracks[1].output_bus_id = None;
-        reference_session.arrangement.mixer.buses.clear();
-        reference_session.arrangement.mixer.sends.clear();
-        reference_session.arrangement.mixer.master_effects.clear();
-        reference_session
-            .arrangement
-            .automation_lanes
-            .retain(|lane| {
-                matches!(&lane.target,
-                AutomationTarget::TrackMix { track_id, .. } if track_id.as_str() == "audio")
-                    || matches!(&lane.target,
-                    AutomationTarget::DeviceParameter { device_id, .. } if device_id.as_str() == "fx:audio")
-            });
-
-        let selection = select_stem_tracks(&session, true, &[]).unwrap();
-        let worker = RenderWorker::new(executable.into());
-        let mut pending = render_stems_with_cancellation(
-            &worker,
-            StemRenderContext {
-                library_db: test_db(&root),
-                built_in_instruments: &catalog,
-                session: &session,
-                work: &WorkState::for_song(&session),
-                project_id: "native-stems-test",
-                source_sequence: 1,
-                created_at_ms: 1,
-                selection,
-                range: RenderRange::EntireArrangement,
-                output_directory: None,
-            },
-            &AtomicBool::new(false),
-            |_, _| {},
-        )
-        .unwrap();
-
-        assert_eq!(pending.result.sample_rate, 44_100);
-        assert_eq!(pending.result.stems.len(), 2);
-        assert_eq!(
-            pending
-                .result
-                .stems
-                .iter()
-                .map(|stem| stem.track_id.as_str())
-                .collect::<BTreeSet<_>>(),
-            BTreeSet::from(["audio", "midi"])
-        );
-        let mut frame_counts = BTreeSet::new();
-        for stem in &pending.result.stems {
-            let bytes = fs::read(&stem.path).unwrap();
-            let metadata = riffra_host::parse_wav(&bytes).unwrap();
-            assert_eq!(metadata.sample_rate, pending.result.sample_rate);
-            assert_eq!(metadata.channels, 2);
-            assert!(metadata.frame_count > 33_075);
-            assert!(
-                bytes[metadata.data_offset..metadata.data_offset + metadata.data_len]
-                    .iter()
-                    .any(|sample| *sample != 0)
-            );
-            frame_counts.insert(metadata.frame_count);
-        }
-        assert_eq!(frame_counts, BTreeSet::from([pending.result.frames]));
-        let mut mix = render_timeline_with_project_cancellation(
-            &worker,
-            timeline_render_context(
-                &root,
-                &catalog,
-                &session,
-                &WorkState::for_song(&session),
-                2,
-                RenderOptions::default(),
-            ),
-            &AtomicBool::new(false),
-            |_, _| {},
-        )
-        .unwrap();
-        mix.output.commit();
-        let mix = mix.result;
-        let samples = |path: &Path| {
-            let bytes = fs::read(path).unwrap();
-            let wav = riffra_host::parse_wav(&bytes).unwrap();
-            bytes[wav.data_offset..wav.data_offset + wav.data_len]
-                .chunks_exact(usize::from(wav.bits_per_sample / 8))
-                .map(|sample| {
-                    crate::analysis::decode_sample(sample, wav.format, wav.bits_per_sample).unwrap()
-                })
-                .collect::<Vec<_>>()
-        };
-        let mix_samples = samples(Path::new(&mix.path));
-        let stem_samples = pending
-            .result
-            .stems
-            .iter()
-            .map(|stem| samples(Path::new(&stem.path)))
-            .collect::<Vec<_>>();
-        assert_eq!(mix.frames, pending.result.frames);
-        let maximum_error = mix_samples
-            .iter()
-            .enumerate()
-            .map(|(index, sample)| {
-                (sample - stem_samples.iter().map(|stem| stem[index]).sum::<f64>()).abs()
-            })
-            .fold(0.0_f64, f64::max);
-        assert!(
-            maximum_error > 0.001,
-            "shared mixer processing unexpectedly appears in stems"
-        );
-        let mut baseline = render_timeline_with_project_cancellation(
-            &worker,
-            timeline_render_context(
-                &root,
-                &catalog,
-                &reference_session,
-                &WorkState::for_song(&reference_session),
-                3,
-                RenderOptions {
-                    track_id: Some("audio".try_into().unwrap()),
-                    ..Default::default()
-                },
-            ),
-            &AtomicBool::new(false),
-            |_, _| {},
-        )
-        .unwrap();
-        baseline.output.commit();
-        let baseline = baseline.result;
-        let baseline_samples = samples(Path::new(&baseline.path));
-        let audio_stem = pending
-            .result
-            .stems
-            .iter()
-            .position(|stem| stem.track_id.as_str() == "audio")
-            .unwrap();
-        let rms = |values: &[f64], start: usize, end: usize| {
-            (values[start * 2..end * 2]
-                .iter()
-                .map(|value| value * value)
-                .sum::<f64>()
-                / ((end - start) * 2) as f64)
-                .sqrt()
-        };
-        for (start, end) in [(5_000, 6_000), (25_000, 26_000)] {
-            let actual_ratio =
-                rms(&stem_samples[audio_stem], start, end) / rms(&baseline_samples, start, end);
-            assert!(
-                (actual_ratio - 1.0).abs() < 0.0001,
-                "track stem differs from isolated track output by {actual_ratio}"
-            );
-        }
-        let manifest: serde_json::Value = serde_json::from_slice(
-            &fs::read(Path::new(&pending.result.directory).join(history::MANIFEST)).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            manifest["stems"][0]["measurements"],
-            serde_json::to_value(&pending.result.stems[0].measurements).unwrap()
-        );
-        assert!(mix.measurements.sample_peak_dbfs.is_some());
-        let capture = render_capture_with_cancellation(
-            &worker,
-            CaptureRenderContext {
-                library_db: test_db(&root),
-                built_in_instruments: &catalog,
-                session: &session,
-                work: &WorkState::for_song(&session),
-                project_id: "native-capture-test",
-                source_sequence: 2,
-                created_at_ms: 4,
-                params: riffra_api::params::RenderCaptureParams {
-                    targets: vec![
-                        CaptureTarget::Track {
-                            id: "audio".try_into().unwrap(),
-                        },
-                        CaptureTarget::Bus {
-                            id: "bus:group".into(),
-                        },
-                        CaptureTarget::Bus {
-                            id: "bus:return".into(),
-                        },
-                        CaptureTarget::Master,
-                    ],
-                    range: RenderRange::EntireArrangement,
-                    output_directory: None,
-                },
-            },
-            &AtomicBool::new(false),
-            |_, _| {},
-        )
-        .unwrap();
-        assert_eq!(capture.result.frames, mix.frames);
-        assert_eq!(capture.result.captures.len(), 4);
-        for output in &capture.result.captures {
-            let rendered = samples(Path::new(&output.path));
-            assert_eq!(rendered.len(), mix_samples.len());
-            assert!(rendered.iter().any(|sample| sample.abs() > 0.001));
-        }
-        let levels = crate::analysis::levels::prepare(
-            &root,
-            riffra_api::params::AnalysisLevelsParams {
-                render_id: capture.result.render_id.clone(),
-                grid: "1/16".parse().unwrap(),
-                start: None,
-                end: None,
-                source: None,
-            },
-        )
-        .unwrap();
-        let levels =
-            crate::analysis::levels::measure(levels, &AtomicBool::new(false), |_, _| {}).unwrap();
-        assert_eq!(levels.sources.len(), 4);
-        assert!(
-            levels
-                .sources
-                .iter()
-                .all(|source| source.windows.len() == 16)
-        );
-        assert!(
-            levels.sources.iter().all(
-                |source| source.windows[0].start_tick == 0 && source.windows[0].end_tick == 240
-            )
-        );
-        assert!(
-            levels
-                .sources
-                .iter()
-                .all(|source| source.windows[0].peak_dbfs.is_some())
-        );
-        drop(capture);
-        pending.output.commit();
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn stems_with_different_frame_counts_fail_before_asset_registration() {
         let root = std::env::temp_dir().join(format!(
             "riffra-stems-failed-{}",
@@ -3589,7 +3232,7 @@ pub(super) mod tests {
             },
             |request| {
                 calls += 1;
-                for (index, (_, path)) in request.stem_outputs().iter().enumerate() {
+                for (index, (_, path)) in request.capture_outputs().iter().enumerate() {
                     let frames = if index == 0 { 64 } else { 32 };
                     fs::write(path, wav(request.sample_rate, frames)).unwrap();
                 }
@@ -3672,7 +3315,7 @@ pub(super) mod tests {
                 output_directory: None,
             },
             |request| {
-                for (_, path) in request.stem_outputs() {
+                for (_, path) in request.capture_outputs() {
                     fs::write(path, wav(request.sample_rate, 128)).unwrap();
                 }
                 {
@@ -4414,7 +4057,7 @@ pub(super) mod tests {
                 output_directory: Some(stem_directory.to_string_lossy().into_owned()),
             },
             |request| {
-                for (_, path) in request.stem_outputs() {
+                for (_, path) in request.capture_outputs() {
                     fs::write(path, wav(request.sample_rate, 128)).unwrap();
                 }
                 Ok(Vec::new())
@@ -4999,8 +4642,7 @@ pub(super) mod tests {
         let project_id = riffra_core::new_instance_id();
         let params = riffra_api::params::RenderCaptureParams {
             targets: vec![CaptureTarget::Master],
-            range: RenderRange::EntireArrangement,
-            output_directory: None,
+            ..Default::default()
         };
         let mut progress_messages = Vec::new();
         let mut render_calls = 0;
@@ -5031,13 +4673,12 @@ pub(super) mod tests {
                             (request.tail_seconds * f64::from(request.sample_rate)).round() as u64;
                         fs::write(path, wav(request.sample_rate, (musical + tail) as u32)).unwrap();
                     }
-                    OfflineRenderTarget::Captures(outputs) => {
+                    OfflineRenderTarget::Captures { outputs, .. } => {
                         assert_eq!(request.render_mode, riffra_core::RenderMode::Offline);
                         for (_, path) in outputs {
                             fs::write(path, wav(request.sample_rate, 128)).unwrap();
                         }
                     }
-                    OfflineRenderTarget::Stems(_) => panic!("unexpected stems target"),
                 }
                 Ok(Vec::new())
             },

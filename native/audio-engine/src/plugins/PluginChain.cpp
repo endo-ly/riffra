@@ -12,6 +12,18 @@
 
 namespace riffra {
 
+namespace {
+
+void copyToTap(juce::AudioBuffer<float>& tap, const float* const* channels, const int channelCount,
+               const int sampleCount) noexcept {
+    for (int channel = 0; channel < tap.getNumChannels(); ++channel)
+        juce::FloatVectorOperations::copy(tap.getWritePointer(channel),
+                                          channels[std::min(channel, channelCount - 1)],
+                                          sampleCount);
+}
+
+}  // namespace
+
 bool PluginChainAlignment::prepare(const std::vector<juce::String>& deviceIds,
                                    const std::vector<std::pair<juce::String, int>>& requestedDelays,
                                    const int blockSize, juce::String& error) {
@@ -184,7 +196,8 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
             return false;
         }
         const auto sidechain = std::find(targets.begin(), targets.end(), id) != targets.end();
-        Device device{value, nullptr, {}, {}};
+        Device device;
+        device.spec = value;
         if (const auto* plugin = std::get_if<Vst3EffectSpec>(&value)) {
             const auto& path = plugin->path;
             if (path.isEmpty()) {
@@ -384,6 +397,21 @@ const juce::AudioBuffer<float>* PluginChain::sidechainBuffer(
                : nullptr;
 }
 
+const juce::AudioBuffer<float>* PluginChain::prepareTap(const juce::String& deviceId,
+                                                        const PluginChainTapPoint point,
+                                                        const int blockSize) {
+    const auto found = std::find_if(devices.begin(), devices.end(), [&](const Device& device) {
+        return effectDeviceId(device.spec) == deviceId;
+    });
+    if (found == devices.end()) return nullptr;
+    auto& tap = point == PluginChainTapPoint::input ? found->inputTap : found->outputTap;
+    if (tap == nullptr) {
+        tap = std::make_unique<juce::AudioBuffer<float>>(2, blockSize);
+        tap->clear();
+    }
+    return tap.get();
+}
+
 void PluginChain::clearSidechainBuffers() noexcept {
     for (auto& device : devices) device.sidechainBuffer.clear();
 }
@@ -465,10 +493,14 @@ void PluginChain::process(const float* const* inputChannels, const int inputChan
                 deviceInputCount = 2;
             }
         }
+        if (device.inputTap != nullptr)
+            copyToTap(*device.inputTap, deviceInput, deviceInputCount, sampleCount);
         device.effect->process(deviceInput, deviceInputCount, auxChannels, auxChannelCount,
                                targetChannels, targetCount, sampleCount,
                                index == 0 ? midi : nullptr, deviceAutomation, timelineSample,
                                playing, transport);
+        if (device.outputTap != nullptr)
+            copyToTap(*device.outputTap, targetChannels, targetCount, sampleCount);
     }
 }
 
@@ -476,6 +508,18 @@ int PluginChain::latencySamples() const noexcept {
     std::int64_t total = 0;
     for (const auto& device : devices) total += std::max(0, device.effect->latencySamples());
     return static_cast<int>(std::min<std::int64_t>(total, std::numeric_limits<int>::max()));
+}
+
+std::int64_t PluginChain::inputLatencySamples(
+    const juce::String& deviceId, const PluginChainAlignment& alignment) const noexcept {
+    std::int64_t total = 0;
+    for (const auto& device : devices) {
+        const auto& id = effectDeviceId(device.spec);
+        total += alignment.delaySamples(id);
+        if (id == deviceId) break;
+        total += std::max(0, device.effect->latencySamples());
+    }
+    return total;
 }
 
 int PluginChain::tailSamples() const noexcept {

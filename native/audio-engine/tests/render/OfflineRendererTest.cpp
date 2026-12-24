@@ -7,6 +7,7 @@
 #include <thread>
 #include <vector>
 
+#include "effects/InternalEffectTestSupport.h"
 #include "support/TimelineTestSupport.h"
 
 namespace riffra {
@@ -37,6 +38,18 @@ ClockedRender renderRange(const ExecutionGraph& graph, juce::AudioFormatManager&
     rendered.rendered = renderer->render(formats, rendered.result, rendered.error);
     rendered.elapsed = std::chrono::steady_clock::now() - started;
     return rendered;
+}
+
+/// Compressor that settles on the RMS level within 100 ms.
+NativeEffectSpec fastCompressor() {
+    const auto type = effects::test::effectType(effects::InternalEffectKind::compressor);
+    return effects::test::nativeEffect("fx:compressor", type,
+                                       effects::test::valuesWith(type, {{"detector", 1.0},
+                                                                        {"threshold_db", -20.0},
+                                                                        {"ratio", 4.0},
+                                                                        {"knee_db", 0.0},
+                                                                        {"attack_ms", 1.0},
+                                                                        {"release_ms", 50.0}}));
 }
 
 }  // namespace
@@ -352,6 +365,109 @@ TEST(OfflineRendererTest, CancellingARealtimeRenderStopsTheWaitPromptly) {
     EXPECT_LT(std::chrono::steady_clock::now() - cancelledAt, std::chrono::milliseconds(100));
     EXPECT_FALSE(destination.existsAsFile());
     EXPECT_FALSE(destination.getSiblingFile("cancelled.wav.partial").existsAsFile());
+}
+
+TEST(OfflineRendererTest, WritesGainReductionAlignedWithTheCapturedAudio) {
+    // Arrange: silence, then a steady tone from the middle of a 192-frame hop. The Track's
+    // latency and the range start are no multiples of the control grid, so blocks split the
+    // segments of the Master effects and hop boundaries fall inside segments. The limiter delays
+    // the compressor by more than one hop.
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    test::TemporaryDirectory directory;
+    constexpr auto kStartFrame = 2'475;
+    constexpr std::size_t kOnsetHop = 10;
+    constexpr auto kOnsetFrame = kStartFrame + 192 * static_cast<int>(kOnsetHop) + 96;
+    auto samples = effects::test::sine(12'075, 48'000.0, 1'000.0, 1.0).left;
+    std::fill_n(samples.begin(), kOnsetFrame, 0.0f);
+    const auto source = directory.get().getChildFile("source.wav");
+    ASSERT_TRUE(writeFloatWave(source, samples));
+    const auto limiter = effects::test::effectType(effects::InternalEffectKind::limiter);
+    auto graph = makeAudioClipSnapshot(source, samples.size(), TakeVariantSpec::raw).graph;
+    graph.pluginWarmUpSeconds = 0.0;
+    graph.tracks.front().panLaw = "unityCenterStereo";
+    // Halves the level and delays it by 8 samples.
+    graph.tracks.front().effects = {vst3Effect("fx:half", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
+    graph.mixer.masterEffects = {
+        effects::test::nativeEffect("fx:limiter", limiter, effects::test::defaultValues(limiter)),
+        fastCompressor()};
+    juce::String error;
+    const auto render = [&](const std::uint32_t blockSize, TestCapture& capture) {
+        return renderTestCapture(graph, formats,
+                                 directory.get().getChildFile(juce::String(blockSize)), 99, 483,
+                                 blockSize, {{OfflineCaptureKind::effectOutput, "fx:compressor"}},
+                                 {"fx:compressor"}, capture, error);
+    };
+
+    // Act
+    TestCapture small;
+    TestCapture large;
+    ASSERT_TRUE(render(64, small)) << error;
+    ASSERT_TRUE(render(512, large)) << error;
+
+    // Assert
+    const auto& trace = large.gainReductions.front();
+    EXPECT_EQ(trace.schemaVersion, 1u);
+    EXPECT_EQ(trace.deviceId, "fx:compressor");
+    EXPECT_EQ(trace.sampleRate, 48'000u);
+    EXPECT_EQ(trace.hopFrames, 192u);
+    EXPECT_EQ(trace.frames, large.waves.front().size());
+    ASSERT_EQ(trace.peakDb.size(), 50u);
+    ASSERT_EQ(trace.averageDb.size(), 50u);
+    for (std::size_t hop = 0; hop < kOnsetHop; ++hop) EXPECT_EQ(trace.peakDb[hop], 0.0);
+    EXPECT_LT(trace.averageDb[kOnsetHop], 0.0);
+    const auto settled =
+        (-20.0 - juce::Decibels::gainToDecibels(0.5 / std::numbers::sqrt2)) * (1.0 - 1.0 / 4.0);
+    EXPECT_NEAR(trace.peakDb.back(), settled, 0.05);
+    EXPECT_NEAR(trace.averageDb.back(), settled, 0.05);
+    for (std::size_t hop = 0; hop < trace.peakDb.size(); ++hop) {
+        EXPECT_NEAR(small.gainReductions.front().peakDb[hop], trace.peakDb[hop], 0.001);
+        EXPECT_NEAR(small.gainReductions.front().averageDb[hop], trace.averageDb[hop], 0.001);
+    }
+
+    // Act: the outputs of an earlier render are in the way.
+    const auto existing = directory.get().getChildFile("512");
+    ASSERT_TRUE(existing.getChildFile("0.wav").deleteFile());
+    TestCapture repeated;
+    const auto repeatedRender = render(512, repeated);
+
+    // Assert
+    EXPECT_FALSE(repeatedRender);
+    EXPECT_TRUE(error.contains("already exists")) << error;
+    EXPECT_EQ(existing.getNumberOfChildFiles(juce::File::findFiles), 1);
+}
+
+TEST(OfflineRendererTest, WarmUpLeavesTheFirstGainReductionUnchanged) {
+    // Arrange: a level above the threshold from the first sample.
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    test::TemporaryDirectory directory;
+    const auto source = directory.get().getChildFile("source.wav");
+    ASSERT_TRUE(writeFloatWave(source, effects::test::sine(2'400, 48'000.0, 1'000.0, 0.7).left));
+    auto graph = makeAudioClipSnapshot(source, 2'400, TakeVariantSpec::raw).graph;
+    graph.tracks.front().effects = {fastCompressor()};
+    const auto render = [&](const char* name, const double warmUpSeconds) {
+        graph.pluginWarmUpSeconds = warmUpSeconds;
+        TestCapture capture;
+        juce::String error;
+        EXPECT_TRUE(renderTestCapture(graph, formats, directory.get().getChildFile(name), 0, 96,
+                                      512, {{OfflineCaptureKind::master, {}}}, {"fx:compressor"},
+                                      capture, error))
+            << error;
+        return capture;
+    };
+
+    // Act
+    const auto cold = render("cold", 0.0);
+    const auto warmed = render("warmed", 0.05);
+
+    // Assert
+    ASSERT_EQ(cold.gainReductions.size(), 1u);
+    ASSERT_EQ(warmed.gainReductions.size(), 1u);
+    EXPECT_LT(cold.gainReductions.front().averageDb.front(), -1.0);
+    EXPECT_EQ(warmed.gainReductions.front().averageDb, cold.gainReductions.front().averageDb);
 }
 
 }  // namespace riffra

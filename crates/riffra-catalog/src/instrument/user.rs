@@ -12,9 +12,9 @@ use super::metadata::read_definition_metadata;
 use riffra_api::output::{InstrumentPreviewDefinition, InstrumentRecommendedRange};
 
 const USER_INSTRUMENTS_DIRECTORY: &str = "instruments/user";
-const PROJECT_INSTRUMENTS_DIRECTORY: &str = "project-instruments";
+pub(super) const PROJECT_INSTRUMENTS_DIRECTORY: &str = "project-instruments";
 const MANIFEST_FILE_NAME: &str = ".riffra-instrument.json";
-const DEFINITION_FILE_NAME: &str = "definition.json";
+pub(super) const DEFINITION_FILE_NAME: &str = "definition.json";
 const MANIFEST_FORMAT_VERSION: u32 = 1;
 
 /// Riffra-owned package metadata stored beside a User Instrument definition.

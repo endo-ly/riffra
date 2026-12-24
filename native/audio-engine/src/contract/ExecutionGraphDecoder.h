@@ -582,6 +582,31 @@ inline RigProjectionSpec projectRigProjection(const wire::RigProjection& project
     return result;
 }
 
+inline OfflineCaptureTarget projectCaptureTarget(const wire::CaptureTarget& target) {
+    using Target = wire::CaptureTarget;
+    struct Projection final {
+        OfflineCaptureTarget operator()(const Target::Track& track) const {
+            return {OfflineCaptureKind::track, track.id};
+        }
+        OfflineCaptureTarget operator()(const Target::TrackSource& track) const {
+            return {OfflineCaptureKind::trackSource, track.id};
+        }
+        OfflineCaptureTarget operator()(const Target::Bus& bus) const {
+            return {OfflineCaptureKind::bus, bus.id};
+        }
+        OfflineCaptureTarget operator()(const Target::Master&) const {
+            return {OfflineCaptureKind::master, {}};
+        }
+        OfflineCaptureTarget operator()(const Target::EffectInput& effect) const {
+            return {OfflineCaptureKind::effectInput, effect.deviceId};
+        }
+        OfflineCaptureTarget operator()(const Target::EffectOutput& effect) const {
+            return {OfflineCaptureKind::effectOutput, effect.deviceId};
+        }
+    };
+    return std::visit(Projection{}, target.value);
+}
+
 inline OfflineRenderRequestSpec projectOfflineRenderRequest(
     const wire::OfflineRenderRequest& request) {
     OfflineRenderRequestSpec result;
@@ -589,33 +614,14 @@ inline OfflineRenderRequestSpec projectOfflineRenderRequest(
     if (const auto* mixdown =
             std::get_if<wire::OfflineRenderOutput::Mixdown>(&request.output.value)) {
         result.destination = mixdown->destination;
-    } else if (const auto* stems =
-                   std::get_if<wire::OfflineRenderOutput::Stems>(&request.output.value)) {
-        result.stems.reserve(stems->outputs.size());
-        for (const auto& output : stems->outputs) {
-            OfflineStemOutputSpec entry;
-            entry.trackId = output.trackId;
-            entry.destination = output.destination;
-            result.stems.push_back(std::move(entry));
-        }
     } else {
-        const auto& captures = std::get<wire::OfflineRenderOutput::Capture>(request.output.value);
-        result.captures.reserve(captures.outputs.size());
-        for (const auto& output : captures.outputs) {
-            OfflineCaptureOutputSpec entry;
-            entry.destination = output.destination;
-            if (const auto* track = std::get_if<wire::CaptureTarget::Track>(&output.target.value)) {
-                entry.target.kind = OfflineCaptureKind::track;
-                entry.target.id = track->id;
-            } else if (const auto* bus =
-                           std::get_if<wire::CaptureTarget::Bus>(&output.target.value)) {
-                entry.target.kind = OfflineCaptureKind::bus;
-                entry.target.id = bus->id;
-            } else {
-                entry.target.kind = OfflineCaptureKind::master;
-            }
-            result.captures.push_back(std::move(entry));
-        }
+        const auto& capture = std::get<wire::OfflineRenderOutput::Capture>(request.output.value);
+        result.captures.reserve(capture.outputs.size());
+        for (const auto& output : capture.outputs)
+            result.captures.push_back({projectCaptureTarget(output.target), output.destination});
+        result.gainReductions.reserve(capture.gainReductions.size());
+        for (const auto& output : capture.gainReductions)
+            result.gainReductions.push_back({output.deviceId, output.destination});
     }
     result.startTick = request.startTick;
     result.endTick = request.endTick;
@@ -1097,24 +1103,9 @@ inline bool validateRigProjection(const RigProjectionSpec& projection, juce::Str
 inline bool validateOfflineRenderRequest(const OfflineRenderRequestSpec& request,
                                          juce::String& error) {
     if (!validateExecutionGraph(request.graph, "request.graph", error)) return false;
-    const auto kindIsValid = !request.destination.isEmpty()
-                                 ? request.stems.empty() && request.captures.empty()
-                                 : (!request.stems.empty() || !request.captures.empty());
-    if (!kindIsValid) return failGraph(error, "request.output", "invalid render output");
-    if (!request.stems.empty()) {
-        std::set<juce::String> ids, paths;
-        for (std::size_t index = 0; index < request.stems.size(); ++index) {
-            const auto path =
-                "request.output.outputs[" + juce::String(static_cast<int>(index)) + "]";
-            const auto& stem = request.stems[index];
-            if (stem.trackId.isEmpty() || stem.destination.isEmpty() ||
-                !ids.insert(stem.trackId).second || !paths.insert(stem.destination).second)
-                return failGraph(error, path, "track and destination must be nonempty and unique");
-        }
-    }
+    if (request.destination.isEmpty() == request.captures.empty())
+        return failGraph(error, "request.output", "invalid render output");
     if (!request.captures.empty()) {
-        if (request.captures.size() > 16)
-            return failGraph(error, "request.output.outputs", "requires 1 to 16 targets");
         if (request.normalize)
             return failGraph(error, "request.normalize", "capture cannot be normalized");
         std::set<std::pair<OfflineCaptureKind, juce::String>> targets;
@@ -1123,14 +1114,24 @@ inline bool validateOfflineRenderRequest(const OfflineRenderRequestSpec& request
             const auto path =
                 "request.output.outputs[" + juce::String(static_cast<int>(index)) + "]";
             const auto& capture = request.captures[index];
-            if ((capture.target.kind == OfflineCaptureKind::track ||
-                 capture.target.kind == OfflineCaptureKind::bus) &&
+            if (capture.target.kind != OfflineCaptureKind::master &&
                 capture.target.id.trim().isEmpty())
                 return failGraph(error, path + ".target.id", "must not be empty");
             if (capture.destination.trim().isEmpty() || !paths.insert(capture.destination).second ||
                 !targets.emplace(capture.target.kind, capture.target.id).second)
                 return failGraph(error, path,
                                  "targets and destinations must be nonempty and unique");
+        }
+        std::set<juce::String> deviceIds;
+        for (std::size_t index = 0; index < request.gainReductions.size(); ++index) {
+            const auto& reduction = request.gainReductions[index];
+            if (reduction.deviceId.trim().isEmpty() || reduction.destination.trim().isEmpty() ||
+                !deviceIds.insert(reduction.deviceId).second ||
+                !paths.insert(reduction.destination).second)
+                return failGraph(
+                    error,
+                    "request.output.gainReductions[" + juce::String(static_cast<int>(index)) + "]",
+                    "devices and destinations must be nonempty and unique");
         }
     }
     if (request.tailSeconds < 0.0)

@@ -6,6 +6,7 @@
 #include <tuple>
 #include <vector>
 
+#include "effects/InternalEffectTestSupport.h"
 #include "support/TimelineTestSupport.h"
 
 namespace riffra {
@@ -197,6 +198,99 @@ TEST(TimelineEngineTest, OfflineCaptureWritesTrackBusesAndMasterFromOneGraph) {
         ASSERT_NE(mutedReader, nullptr);
         ASSERT_TRUE(mutedReader->read(&sample, 0, 1, 256, true, true));
         EXPECT_FLOAT_EQ(sample.getSample(0, 0), 0.0f);
+    }
+}
+
+TEST(TimelineEngineTest, AlignsTheSignalAroundEveryEffectWithTheMaster) {
+    // Arrange: an impulse passes two effects that each delay it.
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    test::TemporaryDirectory directory;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    constexpr auto kImpulseFrame = 1'000;
+    std::vector<float> impulse(2'400, 0.0f);
+    impulse[kImpulseFrame] = 0.25f;
+    const auto source = directory.get().getChildFile("impulse.wav");
+    ASSERT_TRUE(writeFloatWave(source, impulse));
+    const auto limiter = effects::test::effectType(effects::InternalEffectKind::limiter);
+    const auto limiterValues = effects::test::defaultValues(limiter);
+    auto graph = makeAudioClipSnapshot(source, impulse.size(), TakeVariantSpec::raw).graph;
+    graph.pluginWarmUpSeconds = 0.0;
+    graph.tracks.front().panLaw = "unityCenterStereo";
+    graph.tracks.front().effects = {
+        effects::test::nativeEffect("fx:first", limiter, limiterValues),
+        effects::test::nativeEffect("fx:second", limiter, limiterValues)};
+
+    // Act
+    TestCapture capture;
+    juce::String error;
+    ASSERT_TRUE(renderTestCapture(graph, formats, directory.get(), 0, 240, 64,
+                                  {{OfflineCaptureKind::master, {}},
+                                   {OfflineCaptureKind::trackSource, "track:audio"},
+                                   {OfflineCaptureKind::effectInput, "fx:first"},
+                                   {OfflineCaptureKind::effectOutput, "fx:first"},
+                                   {OfflineCaptureKind::effectInput, "fx:second"},
+                                   {OfflineCaptureKind::effectOutput, "fx:second"}},
+                                  {}, capture, error))
+        << error;
+
+    // Assert
+    for (const auto& wave : capture.waves) {
+        EXPECT_EQ(peakFrame(wave), kImpulseFrame);
+        EXPECT_NEAR(wave[kImpulseFrame], 0.25f, 1.0e-4f);
+    }
+    EXPECT_EQ(capture.waves[1], capture.waves[2]);
+    EXPECT_EQ(capture.waves[3], capture.waves[4]);
+}
+
+TEST(TimelineEngineTest, ObservingEffectsLeavesTheMasterUnchanged) {
+    // Arrange
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const auto limiter = effects::test::effectType(effects::InternalEffectKind::limiter);
+    const auto compressor = effects::test::effectType(effects::InternalEffectKind::compressor);
+    for (const bool bypassed : {false, true}) {
+        SCOPED_TRACE(bypassed);
+        test::TemporaryDirectory directory;
+        const auto source = directory.get().getChildFile("tone.wav");
+        ASSERT_TRUE(writeFloatWave(source, effects::test::sine(4'800, 48'000.0, 440.0, 0.7).left));
+        auto graph = makeAudioClipSnapshot(source, 4'800, TakeVariantSpec::raw).graph;
+        graph.pluginWarmUpSeconds = 0.0;
+        graph.masterGainDb = -3.0;
+        graph.tracks.front().effects = {
+            effects::test::nativeEffect("fx:compressor", compressor,
+                                        effects::test::defaultValues(compressor), bypassed),
+            effects::test::nativeEffect("fx:limiter", limiter,
+                                        effects::test::defaultValues(limiter), bypassed)};
+
+        // Act
+        const auto capture = [&](const char* name, const std::vector<OfflineCaptureTarget>& targets,
+                                 const std::vector<juce::String>& devices) {
+            TestCapture result;
+            juce::String error;
+            EXPECT_TRUE(renderTestCapture(graph, formats, directory.get().getChildFile(name), 0,
+                                          240, 64, targets, devices, result, error))
+                << error;
+            return result;
+        };
+        const auto plain = capture("plain", {{OfflineCaptureKind::master, {}}}, {});
+        const auto observed = capture("observed",
+                                      {{OfflineCaptureKind::master, {}},
+                                       {OfflineCaptureKind::trackSource, "track:audio"},
+                                       {OfflineCaptureKind::effectInput, "fx:compressor"},
+                                       {OfflineCaptureKind::effectOutput, "fx:compressor"},
+                                       {OfflineCaptureKind::effectOutput, "fx:limiter"}},
+                                      {"fx:compressor", "fx:limiter"});
+
+        // Assert
+        ASSERT_EQ(plain.waves.size(), 1u);
+        ASSERT_EQ(observed.waves.size(), 5u);
+        EXPECT_EQ(plain.waves.front(), observed.waves.front());
+        EXPECT_EQ(observed.waves[2] == observed.waves[3], bypassed);
+        if (bypassed) {
+            EXPECT_EQ(observed.waves[1], observed.waves[4]);
+        }
     }
 }
 

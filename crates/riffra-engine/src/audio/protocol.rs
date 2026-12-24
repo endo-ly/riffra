@@ -525,7 +525,7 @@ mod tests {
         assert!(matches!(
             supervisor.process.startup_failure(generation),
             Some(NativeAudioError::Protocol { message })
-                if message == "sidecar protocol version mismatch: expected 7, got 2"
+                if *message == format!("sidecar protocol version mismatch: expected {SIDECAR_PROTOCOL_VERSION}, got 2")
         ));
     }
 

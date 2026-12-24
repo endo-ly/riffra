@@ -273,7 +273,7 @@ mod tests {
                 output_directory: None,
             },
             |request| {
-                for (_, path) in request.stem_outputs() {
+                for (_, path) in request.capture_outputs() {
                     fs::write(path, wav(request.sample_rate, 128)).unwrap();
                 }
                 Ok(Vec::new())

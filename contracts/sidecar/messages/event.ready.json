@@ -2,7 +2,7 @@
   "kind": "event",
   "event": {
     "type": "ready",
-    "protocolVersion": 7,
+    "protocolVersion": 8,
     "status": {
       "state": "muted",
       "message": "Native audio is connected and muted.",

@@ -198,14 +198,19 @@ Score YAML から Project を作ると、Project はそのファイルへリン�
 - `project score write-plugin-state --track-id <T> --device-id <D> --path states/bass.json`: デバイスの VST3 状態を曲フォルダへ書き出し、Score に書く相対パスを返す。持ち主は `--track-id`・`--bus-id`・`--master` のいずれか1つで指定する
 - `project score write-audio --clip-id <C> --path audio/take-03.wav`: 音声クリップの素材を曲フォルダへ書き出し、Score に書く相対パスと、`at`（`section`・`occurrence`・`bar`・`step`。曲の外なら省略）、`offsetSeconds`・`durationSeconds`・`gainDb`・`fadeInSeconds`・`fadeOutSeconds` を返す
 - `project export-score <path> [--link]`: アクティブな Project を Score の曲フォルダとして書き出す。`--link` を付けると書き出した YAML を Project の正本にする。リンク済みの Project と、表現できない内容が1件でもある Project はリンクしない。表現できない内容は書き出さずに `omissions` として返す
-- `project export-visual <path> [--with-audio]`: アクティブな Project の可視化データ（`visual.json`）と、それを描くレンダラー（`visual-renderer.js`）を新しいフォルダへ書き出す。フォルダは存在してはならない。時刻は曲頭からの秒で、テンポ・拍子・拍・区間と調・コード進行・トラック分類・実際に鳴るノート・ドラムレーンを含む
+- `project export-visual <path> [--with-audio]`: アクティブな Project の可視化データ（`visual.json`）と、それを描くレンダラー（`visual-renderer.js`）を新しいフォルダへ書き出す。フォルダは存在してはならない。時刻は曲頭からの秒で、テンポ・拍子・拍・区間と調・コード進行・トラック分類・実際に鳴るノート・ドラムレーンを含む。`production` には、音源の操作・エフェクトの設定・配線・音量などの動きが入る
   - `--with-audio`（`--attach` 専用）を付けると、同じフォルダへ `master.wav` も書き出して完了まで待つ。単独で書き出すときは `render start --output-path <path>/master.wav` を使い、2 つの間に Project を編集しない
   - 動画にするとき:
     - `visual-renderer.js` を ES モジュールとして import し、`createStudioConsoleTheme()` の `mount` が解決するのを待ってから、各フレームで `render(snapshot, t, { colorMode, layout })` を呼ぶ。描画は `t` だけで決まる
     - Showcase と同じ見た目にするには、`16:9` は 1920 × 1080、`9:16` は 1080 × 1920 の要素に `mount` する
     - 独自の映像を作るときは、`visual.json` の `beats`・`drumLanes` の打点・`sections` の境界・`chords` の区間・ノートの `lyric` を演出のきっかけに使える。時刻で引く関数（`findSectionAt` など）も同じモジュールから import できる
+  - `production` の `controls` と `automation` は秒 `t` と値の点列で、次の規則で読む:
+    - 点の間は `interpolation` で結ぶ。`step` は次の点まで保持、`linear` は直線、`log2` は `v0 * (v1 / v0)^x`、`amplitude` は dB を振幅に直した直線である。同じ時刻に 2 点あれば後ろが有効
+    - 最初の点より前は、`controls` では `initial`（`controlChange` にはない）、`automation` では最初の点の値である。最後の点より後は最後の値を保つ
+    - `automation` にレーンがある項目は、`tracks` や `effects` の静的な値ではなくレーンの値が鳴る
+    - `ducking` は Score が宣言した関係を示す。実際の音量は `automation` で読む
 - `score validate <path>`: Project を作らずに文法・参照・音源・ミックス・オートメーション・音声を診断する。`--bind` を受け取る
-- `score inspect <path>`: Project を作らずに展開結果(トラック・キット・エフェクト・ルーティング・オートメーション・音声クリップ)を来源位置つきで確認する。`--bind` を受け取る
+- `score inspect <path>`: Project を作らずに展開結果(トラック・キット・エフェクト・ルーティング・オートメーション・音声クリップ)を来源位置つきで確認する。`--bind` を受け取る。カタログにない VST3 は `diagnostics` の `warning` になり、そのパラメーターのオートメーションは結果に含まれない。取り込めるかどうかは `score validate` で確かめる
 
 `project score` の2つは Project を変えず、版を積まない。`--path` は曲フォルダからの相対パスで、状態は `.json`、音声は `.wav` に限る。
 
@@ -339,6 +344,18 @@ riffra --attach plugin state patch --track-id <t> --device-id <d> --path Plugin 
 
 User Instrumentは `instrument save` で登録し、応答のIDを割当へ渡す。定義が参照するサンプルなどの素材は登録時にパッケージへコピーされ、元のファイルから独立して利用できる。複数Trackへの割当は `session apply` の `instrument.apply` に含める。
 
+内蔵音源の定義を、曲中のフレーズを鳴らしながら直すには、演奏を書き出して Sonalloy で鳴らす。2行目の値は1行目の応答から取る。
+
+```powershell
+riffra --attach project export-events lead-events.json --track-id <t> --section chorus --occurrence 1
+sonalloy render events <definitionPath> lead-events.json --output lead.wav --sample-rate <sampleRate> --duration-frames <durationFrames> --tempo <tempoBpm> --block-size 512
+```
+
+- 定義を直すときは、`definitionPath` のファイルを書き換えず、フォルダごとコピーした定義を渡す。イベントファイルは使い回せる
+- `--block-size 512` を省くと、Riffraで鳴る音と細部が変わる音源がある
+- 区間だけの書き出しは、リバーブの揺れやドリフトを持つ音源では曲中と細部が変わる。曲中と同じ音で比べるときは全曲を書き出す
+- 応答の `warnings` は、曲で鳴る音との違い（範囲の前から鳴り続けるノート、途中のテンポ変更、外部音声の入力など）を示す
+
 ### ミックス
 
 Track・Clipの音量・定位は `track update` / `clip audio update` で、Masterのゲインは `session settings update --master-db` で調整する。Gain / VolumeはdB、Panは-1.0(左)..1.0(右)で指定する。
@@ -353,7 +370,7 @@ Sidechainの送信先は別Track・Group・Return・Master上のEffect Deviceで
 
 Deviceの `value` には正規化数値またはPluginの表示文字列(例:`"250 ms"`)を渡せる。文字列はLive Hostが変換できた場合だけ保存される。
 
-更新はLane IDを維持し、新規LaneのIDは `createdEntityIds.automationLanes` に入る。空のPoint配列と `clear` はLaneを削除する。補間後の予定制御値は `automation evaluate` で確認でき、指定したSample Rateと音楽グリッド上で返る。静的なミキサー値も評価できる。Plugin内部の量子化やGain Reductionの測定値ではないため、実際の音量はCaptureとLevelsで確認する。
+更新はLane IDを維持し、新規LaneのIDは `createdEntityIds.automationLanes` に入る。空のPoint配列と `clear` はLaneを削除する。補間後の予定制御値は `automation evaluate` で確認でき、指定したSample Rateと音楽グリッド上で返る。静的なミキサー値も評価できる。Plugin内部の量子化やGain Reductionの測定値ではないため、実際の音量はCaptureとLevelsで、内蔵エフェクトの下げ幅はCaptureの `--gain-reduction` で確認する。
 
 `session apply` 内では対象をCLI引数ではなく `target` オブジェクトで指定する。Pointは `tick` と `position` のいずれか一方を持ち、`position` はそのoperation時点のテンポ・拍子でTickへ変換される。
 
@@ -434,20 +451,39 @@ Synthesizer V のような、合成を裏で進めるプラグインは、速い
 
 応答は `type: "job"` のジョブIDである。ワンショットは `job wait JOB_ID`、interactiveは `job get` の繰り返しで追跡し、`job cancel` で停止する。待機のタイムアウトは `job wait --timeout-ms` で指定し、無指定なら終了まで待つ。`plugin scan --background` と `analysis measure` も同じ非同期ジョブである。`ok: true` は要求の受付成功を表すので、Job自体の成功は `state: "completed"` で判断する。出力はDataRootの `renders/` 配下へ書き出される。
 
-Scoreから取り込んだProjectでは、`--section <name> --occurrence <n>` でセクションの出現を指定できる。`--occurrence` は同名セクションの1始まりの出現番号で、`--section` と組み合わせる。`--start` / `--end` / `--range loop-range` とは併用せず、`--track-id` / `--track-ids` とは併用できる。`render start` と `render stems` は同じ指定を受ける。
+Scoreから取り込んだProjectでは、`--section <name> --occurrence <n>` でセクションの出現を指定できる。`--occurrence` は同名セクションの1始まりの出現番号で、`--section` と組み合わせる。`--start` / `--end` / `--range loop-range` とは併用せず、`--track-id` / `--track-ids` とは併用できる。`render start`・`render stems`・`render capture` と `project export-events` は同じ指定を受ける。
 
 ```powershell
 riffra --attach render start --section walk --occurrence 2 --wait
 riffra --attach render stems --all-tracks --section walk --occurrence 2 --wait
 ```
 
-完成WAVをDataRootの外へ出すときは、Mixが `render start --output-path`、Stem と Capture が `--output-directory` で出力先を指定する。出力先のフォルダがなければ作られる。Stem と Capture の出力先には WAV と `render.json` がコピーされ、その `render.json` は保存済みRenderの内容で、中のパスはDataRoot内を指す。保存済みRenderの取り出しは `render export --render-id --output-path`、削除は `render delete --render-id` で行う。
+完成WAVをDataRootの外へ出すときは、Mixが `render start --output-path`、Stem と Capture が `--output-directory` で出力先を指定する。出力先のフォルダがなければ作られる。Stem と Capture の出力先には WAV と `render.json`（Capture ではゲインリダクションの JSON も）がコピーされ、その `render.json` は保存済みRenderの内容で、中のパスはDataRoot内を指す。保存済みRenderの取り出しは `render export --render-id --output-path`、削除は `render delete --render-id` で行う。
 
 ミックスの往復（音量を少し変えて測り直す）は、書き出し済みの stems から、その結果の `renderId` を使って `render remix --from <render-id> --track <track-id>=<dB> [--pan <track-id>=<値>] --wait` で行う。ステムを元のトラックの代わりに置いて、プラグインを読み込まずオフラインで書き出し、通常のRenderとして履歴に残る（測定は `render start` と同じ）。`--track <id>=0` はステムそのままで、dB は stems に含まれるゲインへの差分である。プリフェーダーのSend・パンの変更（既にパンされたステムへのバランス）・Sidechainの検出元は近似になる。stems を書き出し直すと基準が変わる。
 
-各パートの比較は `render stems` でTrack別WAVを作る。全WAVで開始Tick、終了Tick、Sample Rate、フレーム数が揃い、個別の正規化は行われない。CLIとMCPの結果には各Stemのファイル全体の測定だけが入り、セクションごとの測定は結果の `directory` の `render.json` に残る。共有する非線形Effectでは、Stemの合計と全体Mixが一致しない場合がある。Stemの設計上の扱いは[音声エンジンの設計](../../../docs/audio-engine.md)を参照。
+各パートの比較は `render stems` でTrack別WAVを作る。全WAVで開始Tick、終了Tick、Sample Rate、フレーム数が揃い、個別の正規化は行われない。CLIとMCPの結果には、StemもCaptureもファイル全体の測定だけが入り、セクションごとの測定は結果の `directory` の `render.json` に残る。共有する非線形Effectでは、Stemの合計と全体Mixが一致しない場合がある。Stemの設計上の扱いは[音声エンジンの設計](../../../docs/audio-engine.md)を参照。
 
-現在のミックス経路を変えずに複数の出力を同時に取得するのは `render capture` である。Track・Group・Return・Masterを選んで同時に取得し、結果の `renderId` を `analysis levels` へ渡すと、各出力のRMSとSample Peakを同じ音楽座標で比較できる。`--wait` はRenderとCaptureの両方のJobで使える。Captureの外部コピーは `--output-directory`、保存済みCaptureの一括取り出しは `render export` で行う。
+現在のミックス経路を変えずに複数の信号を同時に取得するのは `render capture` である。各Trackなどの出力に加えて、エフェクトの前後も取得できる。全WAVの開始位置・長さ・Sample Rateは揃い、個別の正規化は行われない。結果の `renderId` を `analysis levels` へ渡すと各信号のRMSとSample Peakを同じ音楽座標で、`analysis measure` へ渡すと区間のラウドネスと帯域を比べられる。`--wait` はRenderとCaptureの両方のJobで使える。Captureの外部コピーは `--output-directory`、保存済みCaptureの一括取り出しは `render export` で行う。
+
+```powershell
+# 曲全体のバランスを見る
+riffra --attach render capture --all-tracks --all-buses --master --section chorus --occurrence 1 --wait
+
+# 1つのTrackで、音源の音と、あるエフェクトの前後を比べる
+riffra --attach render capture --track-source <t> --effect-input <d> --effect-output <d> --section chorus --occurrence 1 --wait
+riffra --attach analysis levels --render-id <r> --grid 1/4 --source effect-output:<d> --wait
+
+# ダイナミクス系エフェクトがどこで効いているかを探す
+riffra --attach render capture --master --all-gain-reductions --wait
+```
+
+- Device IDは `track list` と `mixer get` で調べる
+- エフェクトの前後を比べるときは、ラウドネスの差も合わせて読む。音量が上がっただけの変化を音質の変化と取り違えやすい
+- 鳴らないTrackの `--track-id` は無音のWAVになる。Mute中・Soloの外・入力なしのチャンネルでは、エフェクトの前後・音源・下げ幅の指定はエラーになる
+- 下げ幅は内蔵の `compressor`・`gate`・`limiter` だけで取れる。VST3は前後の信号を比べる
+
+下げ幅の集計は結果の `gainReductions` に入り、`summary` は取得範囲全体、`scoreSections` はセクションごとの値である。`averageDb` は下がっていない時間も含む平均、`activeRatio` は0.5dB以上下がった時間の割合を表す。時系列は `path` のJSONにあり、`i` 番目の値がWAVの `i * hopFrames` フレームからの区間に当たる。メイクアップゲインと、`mix` で戻した原音は含まないため、出力での実際の変化はエフェクトの前後を比べて確かめる。
 
 音符ごとの音量変化を比べるときは `analysis levels` を使う。グリッド `1/16` は全音符の16分の1で、4/4の `20:1` の次は `20:1+1/4` となる。範囲の先頭と末尾は指定位置で切り詰められ、無音のRMSとPeakは `null` である。TimebaseはRender時点のものを使い、Tailは含めない。
 

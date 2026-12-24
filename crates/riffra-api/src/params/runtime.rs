@@ -252,9 +252,21 @@ pub struct RemixTrackChange {
 #[derive(
     Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, TS, schemars::JsonSchema,
 )]
-#[serde(deny_unknown_fields, tag = "kind", rename_all = "camelCase")]
+#[serde(
+    deny_unknown_fields,
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(rename_all_fields = "camelCase")]
 pub enum CaptureTarget {
+    /// Track output after its effects, fader, and pan.
     Track {
+        #[schemars(length(min = 1))]
+        id: TrackId,
+    },
+    /// Signal entering the Track's effect chain: its instrument or Clips.
+    TrackSource {
         #[schemars(length(min = 1))]
         id: TrackId,
     },
@@ -263,18 +275,41 @@ pub enum CaptureTarget {
         id: String,
     },
     Master,
+    /// Main input one effect receives.
+    EffectInput {
+        #[schemars(length(min = 1))]
+        device_id: DeviceId,
+    },
+    /// Output of one effect, before the owning channel's fader.
+    EffectOutput {
+        #[schemars(length(min = 1))]
+        device_id: DeviceId,
+    },
 }
 
 /// Captures selected outputs from one canonical arrangement render.
-#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct RenderCaptureParams {
-    #[schemars(length(min = 1, max = 16))]
+    /// Individual outputs to capture.
+    #[serde(default)]
     pub targets: Vec<CaptureTarget>,
+    /// Adds every Track output in arrangement order.
+    #[serde(default)]
+    pub all_tracks: bool,
+    /// Adds every Group and Return output in mixer order.
+    #[serde(default)]
+    pub all_buses: bool,
+    /// Native effects whose gain reduction is recorded beside the WAVs.
+    #[serde(default)]
+    pub gain_reduction: Vec<DeviceId>,
+    /// Records every processed native effect that reports gain reduction.
+    #[serde(default)]
+    pub all_gain_reductions: bool,
     #[serde(default)]
     pub range: RenderRange,
-    /// Absolute directory outside Riffra's render store for the completed WAVs and `render.json`;
+    /// Absolute directory outside Riffra's render store for the completed files and `render.json`;
     /// it is created when missing.
     pub output_directory: Option<String>,
 }
@@ -293,14 +328,39 @@ pub enum LevelSource {
         #[schemars(length(min = 1))]
         id: TrackId,
     },
+    TrackSource {
+        #[schemars(length(min = 1))]
+        id: TrackId,
+    },
     Bus {
         #[schemars(length(min = 1))]
         id: String,
     },
     Master,
+    EffectInput {
+        #[schemars(length(min = 1))]
+        device_id: DeviceId,
+    },
+    EffectOutput {
+        #[schemars(length(min = 1))]
+        device_id: DeviceId,
+    },
     Mixdown {
         rendered_track_id: Option<TrackId>,
     },
+}
+
+impl From<CaptureTarget> for LevelSource {
+    fn from(target: CaptureTarget) -> Self {
+        match target {
+            CaptureTarget::Track { id } => Self::Track { id },
+            CaptureTarget::TrackSource { id } => Self::TrackSource { id },
+            CaptureTarget::Bus { id } => Self::Bus { id },
+            CaptureTarget::Master => Self::Master,
+            CaptureTarget::EffectInput { device_id } => Self::EffectInput { device_id },
+            CaptureTarget::EffectOutput { device_id } => Self::EffectOutput { device_id },
+        }
+    }
 }
 
 /// Measures RMS and sample peak on a saved Render's musical grid.

@@ -122,6 +122,7 @@ mod tests {
         "execution", "TimelineSnapshot" => crate::execution::TimelineSnapshot,
         "execution", "ExecutionGraph" => crate::execution::ExecutionGraph,
         "execution", "OfflineRenderRequest" => crate::execution::OfflineRenderRequest,
+        "execution", "GainReductionTrace" => crate::execution::GainReductionTrace,
         "execution", "GraphPluginState" => crate::execution::GraphPluginState,
         "execution", "RigProjection" => crate::execution::RigProjection,
     }

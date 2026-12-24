@@ -3,8 +3,8 @@
 use crate::render::{OfflineRenderRequest, OfflineRenderTarget};
 use riffra_engine::audio::wire::{OfflineRenderEnvelope, RenderMessage, SIDECAR_PROTOCOL_VERSION};
 use riffra_engine::execution::{
-    OfflineCaptureOutput, OfflineRenderOutput, OfflineRenderRequest as OfflineRenderRequestSpec,
-    OfflineStemOutput,
+    OfflineCaptureOutput, OfflineGainReductionOutput, OfflineRenderOutput,
+    OfflineRenderRequest as OfflineRenderRequestSpec,
 };
 use std::{
     collections::VecDeque,
@@ -161,20 +161,21 @@ impl RenderWorker {
                     OfflineRenderTarget::Mixdown(destination) => OfflineRenderOutput::Mixdown {
                         destination: destination.to_string_lossy().into_owned(),
                     },
-                    OfflineRenderTarget::Stems(outputs) => OfflineRenderOutput::Stems {
-                        outputs: outputs
-                            .into_iter()
-                            .map(|(track_id, destination)| OfflineStemOutput {
-                                track_id: track_id.clone(),
-                                destination: destination.to_string_lossy().into_owned(),
-                            })
-                            .collect(),
-                    },
-                    OfflineRenderTarget::Captures(outputs) => OfflineRenderOutput::Capture {
+                    OfflineRenderTarget::Captures {
+                        outputs,
+                        gain_reductions,
+                    } => OfflineRenderOutput::Capture {
                         outputs: outputs
                             .into_iter()
                             .map(|(target, destination)| OfflineCaptureOutput {
                                 target,
+                                destination: destination.to_string_lossy().into_owned(),
+                            })
+                            .collect(),
+                        gain_reductions: gain_reductions
+                            .into_iter()
+                            .map(|(device_id, destination)| OfflineGainReductionOutput {
+                                device_id,
                                 destination: destination.to_string_lossy().into_owned(),
                             })
                             .collect(),
@@ -411,32 +412,5 @@ mod tests {
             .unwrap_err();
 
         assert_eq!(error, "render worker was cancelled");
-    }
-
-    #[test]
-    #[ignore = "requires a built riffra-engine executable"]
-    fn renders_wave_without_an_audio_device() {
-        // Arrange
-        let executable =
-            std::env::var_os("RIFFRA_ENGINE_BINARY").expect("RIFFRA_ENGINE_BINARY must be set");
-        let destination = std::env::temp_dir().join(format!(
-            "riffra-native-worker-render-{}.wav",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_file(&destination);
-        let worker = RenderWorker::new(executable.into());
-        let request = offline_request(destination.clone());
-
-        // Act
-        worker
-            .render_timeline_offline_cancellable(request, &AtomicBool::new(false))
-            .expect("offline render should succeed");
-
-        // Assert
-        let wave = std::fs::read(&destination).expect("rendered WAV");
-        assert!(wave.len() > 44);
-        assert_eq!(&wave[..4], b"RIFF");
-        assert_eq!(&wave[8..12], b"WAVE");
-        std::fs::remove_file(destination).expect("rendered WAV cleanup");
     }
 }

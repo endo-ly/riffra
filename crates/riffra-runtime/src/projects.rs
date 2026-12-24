@@ -1,6 +1,8 @@
-use riffra_api::output::{ProjectExport, ProjectState, ProjectSummary};
+use riffra_api::output::{EventsExport, ProjectExport, ProjectState, ProjectSummary};
+use riffra_api::params::ProjectExportEventsParams;
 use riffra_core::{CreativeSession, LoadedProject, WorkState};
 use riffra_host::{LibraryDb, ProjectFiles, ProjectStore};
+use riffra_score::instrument::InstrumentDefinitions;
 use std::path::Path;
 
 pub(crate) fn state(
@@ -64,6 +66,17 @@ pub fn export(
 
 pub fn import(db: &LibraryDb, path: &Path) -> Result<(CreativeSession, WorkState), String> {
     riffra_host::import_project(db, path)
+}
+
+/// Writes the events of one built-in Instrument Track over the requested range.
+pub(crate) fn export_events(
+    session: &CreativeSession,
+    work: &WorkState,
+    definitions: &InstrumentDefinitions<'_>,
+    params: &ProjectExportEventsParams,
+) -> Result<EventsExport, String> {
+    let (start_tick, end_tick) = crate::render::resolve_range(session, work, &params.range)?;
+    riffra_score::events::export(session, start_tick..end_tick, definitions, params)
 }
 
 pub(crate) fn export_midi(

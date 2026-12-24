@@ -178,59 +178,48 @@ TEST(ExecutionGraphContractTest, RequiresAnExplicitRenderMode) {
     EXPECT_TRUE(error.contains("request.renderMode")) << error;
 }
 
-TEST(ExecutionGraphContractTest, ValidatesDistinctStemOutputs) {
-    auto request = fixture("offline-render-request.json");
-    request.getDynamicObject()->setProperty(
-        "output",
-        juce::JSON::parse(
-            R"({"kind":"stems","outputs":[{"trackId":"a","destination":"a.wav"},{"trackId":"b","destination":"b.wav"}]})"));
-    OfflineRenderRequestSpec decoded;
-    juce::String error;
-    ASSERT_TRUE(decodeOfflineRenderRequest(request, decoded, error)) << error;
-    ASSERT_EQ(decoded.stems.size(), 2u);
-    EXPECT_EQ(decoded.stems[1].trackId, "b");
-
-    request.getDynamicObject()->setProperty(
-        "output",
-        juce::JSON::parse(
-            R"({"kind":"stems","outputs":[{"trackId":"a","destination":"a.wav"},{"trackId":"b","destination":"a.wav"}]})"));
-    OfflineRenderRequestSpec invalid;
-    error.clear();
-    EXPECT_FALSE(decodeOfflineRenderRequest(request, invalid, error));
-    EXPECT_TRUE(error.contains("unique")) << error;
-}
-
 TEST(ExecutionGraphContractTest, ValidatesCaptureTargetsAndDestinations) {
     OfflineRenderRequestSpec shared;
     juce::String sharedError;
     ASSERT_TRUE(
         decodeOfflineRenderRequest(fixture("offline-capture-request.json"), shared, sharedError))
         << sharedError;
-    ASSERT_EQ(shared.captures.size(), 3u);
-    EXPECT_EQ(shared.captures[0].target.id, "track-audio");
+    const std::vector<OfflineCaptureTarget> expected{
+        {OfflineCaptureKind::track, "track-audio"},
+        {OfflineCaptureKind::bus, "bus:group"},
+        {OfflineCaptureKind::master, {}},
+        {OfflineCaptureKind::trackSource, "track-audio"},
+        {OfflineCaptureKind::effectInput, "device-compressor"},
+        {OfflineCaptureKind::effectOutput, "device-compressor"}};
+    ASSERT_EQ(shared.captures.size(), expected.size());
+    for (std::size_t index = 0; index < expected.size(); ++index)
+        EXPECT_EQ(shared.captures[index].target, expected[index]);
+    ASSERT_EQ(shared.gainReductions.size(), 1u);
+    EXPECT_EQ(shared.gainReductions[0].deviceId, "device-compressor");
     auto request = fixture("offline-render-request.json");
     request.getDynamicObject()->setProperty("normalize", false);
-    request.getDynamicObject()->setProperty(
-        "output",
-        juce::JSON::parse(
-            R"({"kind":"capture","outputs":[{"target":{"kind":"track","id":"a"},"destination":"a.wav"},{"target":{"kind":"bus","id":"b"},"destination":"b.wav"},{"target":{"kind":"master"},"destination":"master.wav"}]})"));
     OfflineRenderRequestSpec decoded;
     juce::String error;
-    ASSERT_TRUE(decodeOfflineRenderRequest(request, decoded, error)) << error;
-    ASSERT_EQ(decoded.captures.size(), 3u);
-    EXPECT_EQ(decoded.captures[1].target.kind, OfflineCaptureKind::bus);
     request.getDynamicObject()->setProperty(
         "output",
         juce::JSON::parse(
-            R"({"kind":"capture","outputs":[{"target":{"kind":"master","id":"invalid"},"destination":"master.wav"}]})"));
+            R"({"kind":"capture","outputs":[{"target":{"kind":"master","id":"invalid"},"destination":"master.wav"}],"gainReductions":[]})"));
     error.clear();
     EXPECT_FALSE(decodeOfflineRenderRequest(request, decoded, error));
     request.getDynamicObject()->setProperty(
         "output",
         juce::JSON::parse(
-            R"({"kind":"capture","outputs":[{"target":{"kind":"bus","id":"b"},"destination":"a.wav"},{"target":{"kind":"bus","id":"b"},"destination":"b.wav"}]})"));
+            R"({"kind":"capture","outputs":[{"target":{"kind":"bus","id":"b"},"destination":"a.wav"},{"target":{"kind":"bus","id":"b"},"destination":"b.wav"}],"gainReductions":[]})"));
     error.clear();
     EXPECT_FALSE(decodeOfflineRenderRequest(request, decoded, error));
+    EXPECT_TRUE(error.contains("unique")) << error;
+    request.getDynamicObject()->setProperty(
+        "output",
+        juce::JSON::parse(
+            R"({"kind":"capture","outputs":[{"target":{"kind":"master"},"destination":"a"}],"gainReductions":[{"deviceId":"fx","destination":"a"}]})"));
+    error.clear();
+    EXPECT_FALSE(decodeOfflineRenderRequest(request, decoded, error));
+    EXPECT_TRUE(error.contains("gainReductions[0]")) << error;
 }
 
 TEST(ExecutionGraphContractTest, RejectsMissingAndUnknownKeysAtEveryObjectDepth) {

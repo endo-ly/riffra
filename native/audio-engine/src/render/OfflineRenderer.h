@@ -4,17 +4,20 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
 
 #include "contract/ExecutionGraph.h"
+#include "effects/GainReductionTrace.h"
 
 namespace riffra {
 
 class TimelineEngine;
 
-/// Renders one timeline range of an execution graph to a WAV file.
+/// Renders one timeline range of an execution graph to a mixdown WAV, or to a set of captured
+/// WAVs with the gain reduction of its native effects.
 ///
 /// Some VST3 plugins complete their preparation through the message thread, so rendering is
 /// split into `prepare()` on the message thread and `render()` on a separate thread while the
@@ -56,8 +59,8 @@ private:
 
     struct Plan final {
         juce::File destination;
-        std::vector<OfflineStemOutputSpec> stems;
         std::vector<OfflineCaptureOutputSpec> captures;
+        std::vector<OfflineGainReductionOutputSpec> gainReductions;
         double sampleRate = 0.0;
         int blockSize = 0;
         std::int64_t startSample = 0;
@@ -76,7 +79,14 @@ private:
         std::vector<juce::String> automationWarnings;
     };
 
-    OfflineRenderer(Plan renderPlan, std::unique_ptr<TimelineEngine> timelineEngine) noexcept;
+    /// One trace per requested gain reduction output, in request order.
+    using GainReductionTraces = std::vector<std::unique_ptr<effects::GainReductionTrace>>;
+
+    OfflineRenderer(Plan renderPlan, GainReductionTraces gainReductionTraces,
+                    std::unique_ptr<TimelineEngine> timelineEngine) noexcept;
+
+    /// Encodes one recorded trace as its JSON document.
+    [[nodiscard]] juce::String gainReductionDocument(std::size_t index) const;
 
     /// Processes the graph in silence at realtime pace so lazily prepared plugins finish
     /// loading. Returns false when a cancellation request stopped the warm-up.
@@ -91,6 +101,8 @@ private:
                        std::int64_t processedSamples);
 
     const Plan plan;
+    // The engine's effects record into these traces, so they outlive the engine.
+    const GainReductionTraces traces;
     const std::unique_ptr<TimelineEngine> engine;
     std::atomic<bool> cancelRequested{false};
 };

@@ -303,22 +303,16 @@ bool prepareDeviceAutomation(const ExecutionGraph& graph, PreparedTimeline& prep
         const auto findEffect = [&](PluginChain& chain, const PluginChainAlignment& alignment,
                                     const std::vector<EffectDeviceSpec>& specs,
                                     std::vector<PluginParameterAutomation>& target) {
-            std::int64_t latency = 0;
-            for (const auto& spec : specs) {
-                const auto& deviceId = effectDeviceId(spec);
-                auto* runtime = chain.findRuntime(deviceId);
-                if (deviceId != lane.id) {
-                    if (runtime != nullptr)
-                        latency += runtime->latencySamples() + alignment.delaySamples(deviceId);
-                    continue;
-                }
-                inputLatency = latency + alignment.delaySamples(deviceId);
-                device = runtime;
-                plugin = runtime != nullptr ? runtime->vst3() : nullptr;
-                native = dynamic_cast<InternalEffectRuntime*>(runtime);
-                if (const auto* vst3 = std::get_if<Vst3EffectSpec>(&spec)) state = &vst3->state;
-                bindings = &target;
-            }
+            const auto spec = std::find_if(specs.begin(), specs.end(), [&](const auto& candidate) {
+                return effectDeviceId(candidate) == lane.id;
+            });
+            if (spec == specs.end()) return;
+            inputLatency = chain.inputLatencySamples(lane.id, alignment);
+            device = chain.findRuntime(lane.id);
+            plugin = chain.findDevice(lane.id);
+            native = chain.findInternalEffect(lane.id);
+            if (const auto* vst3 = std::get_if<Vst3EffectSpec>(&*spec)) state = &vst3->state;
+            bindings = &target;
         };
         for (auto& track : prepared.tracks) {
             auto& runtime = *track->runtime;

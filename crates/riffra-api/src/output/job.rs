@@ -1,7 +1,7 @@
 //! Background job results.
 
 use super::ScanReport;
-use riffra_core::{AssetId, TrackId};
+use riffra_core::{AssetId, DeviceId, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -295,9 +295,45 @@ pub struct RenderCaptureResult {
     pub end_tick: u64,
     pub frames: u64,
     pub captures: Vec<RenderCapture>,
-    /// External directory containing the copied capture WAVs and `render.json`, when requested.
+    pub gain_reductions: Vec<RenderGainReduction>,
+    /// External directory containing the copied capture files and `render.json`, when requested.
     pub exported_directory: Option<String>,
     pub pacing: RenderPacing,
+}
+
+/// Gain reduction one native effect applied during a capture.
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderGainReduction {
+    pub device_id: DeviceId,
+    pub name: String,
+    /// JSON time series aligned with the capture WAVs.
+    pub path: String,
+    pub summary: GainReductionSummary,
+    /// Score section occurrences in the render; empty when the Project is not linked to a Score.
+    pub score_sections: Vec<GainReductionSection>,
+}
+
+/// How deep and how often an effect reduced the gain over one stretch of time.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GainReductionSummary {
+    /// Deepest reduction in dB, zero or below.
+    pub peak_db: f64,
+    pub average_db: f64,
+    /// Share of the time the reduction was at least 0.5 dB.
+    pub active_ratio: f64,
+}
+
+/// Gain reduction inside one Score section occurrence.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GainReductionSection {
+    pub name: String,
+    pub occurrence: u32,
+    /// Whether the render contains the whole section.
+    pub complete: bool,
+    pub summary: GainReductionSummary,
 }
 
 /// Result of copying an existing Render without changing its internal files.

@@ -345,15 +345,6 @@ void TimelineEngine::processTracks(PreparedTimeline& prepared,
                    transportGainStart, transportGainStep, true, !offlineMode, !offlineMode});
         mixSidechainStage(prepared, static_cast<int>(stageIndex), rangeStart, sampleCount, true);
     }
-    for (auto& capture : outputCaptures) {
-        if (capture->track == nullptr) continue;
-        capture->scratch.clear(0, sampleCount);
-        capture->delay.add(capture->track->trackOutputBuffer, capture->scratch, sampleCount, 1.0f,
-                           !capture->track->muted, false);
-        for (int channel = 0; channel < 2; ++channel)
-            capture->output.copyFrom(channel, destinationStart, capture->scratch, channel, 0,
-                                     sampleCount);
-    }
     mixProductionOutput(prepared, outputChannels, channelCount, rangeStart, destinationStart,
                         sampleCount, true);
     if (prepared.fadeOutSamples > 0) {
@@ -692,14 +683,6 @@ void TimelineEngine::mixProductionOutput(PreparedTimeline& prepared, float* cons
     for (auto& bus : mixer.buses) bus->input.clear(0, sampleCount);
     for (auto& route : mixer.trackRoutes) route->mix(sampleCount, rangeStart, playing);
     pool->runMixer(mixer.parallelChannels, sampleCount, rangeStart, playing, prepared);
-    for (auto& capture : outputCaptures) {
-        if (capture->bus == nullptr) continue;
-        capture->scratch.clear(0, sampleCount);
-        capture->delay.add(capture->bus->output, capture->scratch, sampleCount, 1.0f, true, false);
-        for (int channel = 0; channel < 2; ++channel)
-            capture->output.copyFrom(channel, destinationStart, capture->scratch, channel, 0,
-                                     sampleCount);
-    }
     for (auto& route : mixer.busRoutes) route->mix(sampleCount, rangeStart, playing);
     const auto masterPending = mixer.masterEffects->hasPendingActivity() ||
                                mixer.masterEffects->hasSidechainInput() ||
@@ -716,6 +699,15 @@ void TimelineEngine::mixProductionOutput(PreparedTimeline& prepared, float* cons
     } else {
         mixer.masterEffects->advanceSilence(sampleCount);
         mixer.masterOutput.clear(0, sampleCount);
+    }
+    for (auto& capture : outputCaptures) {
+        if (capture->source == nullptr) continue;
+        const auto audible = capture->mutedBy == nullptr || !capture->mutedBy->muted;
+        capture->scratch.clear(0, sampleCount);
+        capture->delay.add(*capture->source, capture->scratch, sampleCount, 1.0f, audible, false);
+        for (int channel = 0; channel < 2; ++channel)
+            capture->output.copyFrom(channel, destinationStart, capture->scratch, channel, 0,
+                                     sampleCount);
     }
     for (int channel = 0; channel < std::min(2, channelCount); ++channel) {
         if (outputChannels[channel] != nullptr)

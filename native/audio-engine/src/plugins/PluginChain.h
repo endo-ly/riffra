@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -56,6 +57,9 @@ struct InternalEffectMeter final {
     float averageDb = 0.0f;
 };
 
+/// Side of one device an observation buffer copies.
+enum class PluginChainTapPoint { input, output };
+
 class PluginChain;
 
 /// Prepared instances a chain may adopt instead of loading them again.
@@ -99,6 +103,9 @@ public:
                  PluginChainAlignment* inputAlignment = nullptr,
                  const PluginTransportPosition* transport = nullptr) noexcept;
     [[nodiscard]] int latencySamples() const noexcept;
+    /// Latency from the chain input to the main input `deviceId` receives.
+    [[nodiscard]] std::int64_t inputLatencySamples(
+        const juce::String& deviceId, const PluginChainAlignment& alignment) const noexcept;
     [[nodiscard]] int tailSamples() const noexcept;
     [[nodiscard]] int size() const noexcept;
     [[nodiscard]] bool hasSidechainInput() const noexcept { return !sidechainTargets.empty(); }
@@ -111,6 +118,12 @@ public:
     [[nodiscard]] juce::AudioBuffer<float>* sidechainBuffer(const juce::String& deviceId) noexcept;
     [[nodiscard]] const juce::AudioBuffer<float>* sidechainBuffer(
         const juce::String& deviceId) const noexcept;
+    /// Prepares the buffer that receives the signal at `point` of one device on every `process`.
+    /// Returns null when the chain does not own the device. Call while the audio thread is not
+    /// processing.
+    [[nodiscard]] const juce::AudioBuffer<float>* prepareTap(const juce::String& deviceId,
+                                                             PluginChainTapPoint point,
+                                                             int blockSize);
     void clearSidechainBuffers() noexcept;
     void resetSidechainState() noexcept;
     [[nodiscard]] EffectRuntime* findRuntime(const juce::String& deviceId) noexcept;
@@ -136,6 +149,8 @@ private:
         std::shared_ptr<EffectRuntime> effect;
         juce::AudioBuffer<float> sidechainBuffer;
         PluginSidechainCapability sidechain;
+        std::unique_ptr<juce::AudioBuffer<float>> inputTap;
+        std::unique_ptr<juce::AudioBuffer<float>> outputTap;
         /// Projection applied to the reused plugin when the chain is adopted.
         std::optional<PendingPluginReuse> pendingReuse;
     };

@@ -566,7 +566,7 @@ instruments:
 
 `source` の有効フィールドは `vst3`、`velocity`、`articulations`（`voisona` は未実装拡張）。`vst3` は必須の `plugin` と任意の `identifier`、`state`、`patch`、`params` を持つ。
 
-- `plugin` は検証済み VST3 カタログ上の正確なプラグイン名、`identifier` は同じ VST3 クラスへの絞り込み。
+- `plugin` は検証済み VST3 カタログ上の正確なプラグイン名、`identifier` は同じ VST3 クラスへの絞り込み。カタログから選べないプラグインは、`validate`・`import-score`・`rebuild-score` ではエラーになる。`inspect` では警告に留まり、そのプラグインのパラメーターを動かすオートメーションを除いて展開する（音源・キット・エフェクトに共通）。
 - `state` は `PluginStateSnapshot` 形式の JSON（Score 相対パス、`schemaVersion: 2`、`pluginIdentifier` で識別）。
 - `patch` は `state` への編集操作（`op: set | setTree | setXml`、`path`、`value` / `tree` / `values`）。`state` なしの `patch` はエラー。
 - `params` の値は `0..=1` の数値、または `{display: <文字列>}`（数値文字列は不可）。名前重複時は `<名前>#<0始まり index>`。

@@ -158,6 +158,23 @@ static void encodeInline_CaptureTarget_Track(JsonObjectWriter& writer,
     writer.set("id", juce::var(value.id));
 }
 
+static bool decodeInline_CaptureTarget_TrackSource(const juce::var& value, const juce::String& path,
+                                                   CaptureTarget::TrackSource& output,
+                                                   juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "id", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "id"), output.id, error)) return false;
+    }
+    return finishObject(value, path, {"kind", "id"}, error);
+}
+
+static void encodeInline_CaptureTarget_TrackSource(JsonObjectWriter& writer,
+                                                   const CaptureTarget::TrackSource& value) {
+    writer.set("id", juce::var(value.id));
+}
+
 static bool decodeInline_CaptureTarget_Bus(const juce::var& value, const juce::String& path,
                                            CaptureTarget::Bus& output, juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
@@ -185,6 +202,43 @@ static void encodeInline_CaptureTarget_Master(JsonObjectWriter& writer,
                                               const CaptureTarget::Master& value) {
     static_cast<void>(writer);
     static_cast<void>(value);
+}
+
+static bool decodeInline_CaptureTarget_EffectInput(const juce::var& value, const juce::String& path,
+                                                   CaptureTarget::EffectInput& output,
+                                                   juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "deviceId", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    return finishObject(value, path, {"kind", "deviceId"}, error);
+}
+
+static void encodeInline_CaptureTarget_EffectInput(JsonObjectWriter& writer,
+                                                   const CaptureTarget::EffectInput& value) {
+    writer.set("deviceId", juce::var(value.deviceId));
+}
+
+static bool decodeInline_CaptureTarget_EffectOutput(const juce::var& value,
+                                                    const juce::String& path,
+                                                    CaptureTarget::EffectOutput& output,
+                                                    juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "deviceId", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    return finishObject(value, path, {"kind", "deviceId"}, error);
+}
+
+static void encodeInline_CaptureTarget_EffectOutput(JsonObjectWriter& writer,
+                                                    const CaptureTarget::EffectOutput& value) {
+    writer.set("deviceId", juce::var(value.deviceId));
 }
 
 static bool decodeInline_InternalEffectType_Eq(const juce::var& value, const juce::String& path,
@@ -906,38 +960,6 @@ static void encodeInline_OfflineRenderOutput_Mixdown(JsonObjectWriter& writer,
     writer.set("destination", juce::var(value.destination));
 }
 
-static bool decodeInline_OfflineRenderOutput_Stems(const juce::var& value, const juce::String& path,
-                                                   OfflineRenderOutput::Stems& output,
-                                                   juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "outputs", path, fieldValue0, error)) return false;
-    {
-        if (!fieldValue0.isArray())
-            return fail(error, childPath(path, "outputs"), "expected array");
-        {
-            const auto& items1 = *fieldValue0.getArray();
-            output.outputs.clear();
-            output.outputs.resize(static_cast<std::size_t>(items1.size()));
-            for (int index1 = 0; index1 < items1.size(); ++index1) {
-                if (!decodeOfflineStemOutput(items1.getReference(index1),
-                                             elementPath(childPath(path, "outputs"), index1),
-                                             output.outputs[static_cast<std::size_t>(index1)],
-                                             error))
-                    return false;
-            }
-        }
-    }
-    return finishObject(value, path, {"kind", "outputs"}, error);
-}
-
-static void encodeInline_OfflineRenderOutput_Stems(JsonObjectWriter& writer,
-                                                   const OfflineRenderOutput::Stems& value) {
-    writer.set("outputs", encodeArray(value.outputs, [](const auto& item) -> juce::var {
-                   return encodeOfflineStemOutput(item);
-               }));
-}
-
 static bool decodeInline_OfflineRenderOutput_Capture(const juce::var& value,
                                                      const juce::String& path,
                                                      OfflineRenderOutput::Capture& output,
@@ -961,13 +983,35 @@ static bool decodeInline_OfflineRenderOutput_Capture(const juce::var& value,
             }
         }
     }
-    return finishObject(value, path, {"kind", "outputs"}, error);
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "gainReductions", path, fieldValue21, error)) return false;
+    {
+        if (!fieldValue21.isArray())
+            return fail(error, childPath(path, "gainReductions"), "expected array");
+        {
+            const auto& items22 = *fieldValue21.getArray();
+            output.gainReductions.clear();
+            output.gainReductions.resize(static_cast<std::size_t>(items22.size()));
+            for (int index22 = 0; index22 < items22.size(); ++index22) {
+                if (!decodeOfflineGainReductionOutput(
+                        items22.getReference(index22),
+                        elementPath(childPath(path, "gainReductions"), index22),
+                        output.gainReductions[static_cast<std::size_t>(index22)], error))
+                    return false;
+            }
+        }
+    }
+    return finishObject(value, path, {"kind", "outputs", "gainReductions"}, error);
 }
 
 static void encodeInline_OfflineRenderOutput_Capture(JsonObjectWriter& writer,
                                                      const OfflineRenderOutput::Capture& value) {
     writer.set("outputs", encodeArray(value.outputs, [](const auto& item) -> juce::var {
                    return encodeOfflineCaptureOutput(item);
+               }));
+    writer.set("gainReductions",
+               encodeArray(value.gainReductions, [](const auto& item) -> juce::var {
+                   return encodeOfflineGainReductionOutput(item);
                }));
 }
 
@@ -1183,6 +1227,12 @@ bool decodeCaptureTarget(const juce::var& value, const juce::String& path, Captu
         output.value = std::move(variant);
         return true;
     }
+    if (tag == "trackSource") {
+        CaptureTarget::TrackSource variant;
+        if (!decodeInline_CaptureTarget_TrackSource(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
     if (tag == "bus") {
         CaptureTarget::Bus variant;
         if (!decodeInline_CaptureTarget_Bus(value, path, variant, error)) return false;
@@ -1192,6 +1242,18 @@ bool decodeCaptureTarget(const juce::var& value, const juce::String& path, Captu
     if (tag == "master") {
         CaptureTarget::Master variant;
         if (!decodeInline_CaptureTarget_Master(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "effectInput") {
+        CaptureTarget::EffectInput variant;
+        if (!decodeInline_CaptureTarget_EffectInput(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "effectOutput") {
+        CaptureTarget::EffectOutput variant;
+        if (!decodeInline_CaptureTarget_EffectOutput(value, path, variant, error)) return false;
         output.value = std::move(variant);
         return true;
     }
@@ -1206,6 +1268,12 @@ juce::var encodeCaptureTarget(const CaptureTarget& value) {
                               encodeInline_CaptureTarget_Track(writer, variant);
                               return writer.build();
                           },
+                          [](const CaptureTarget::TrackSource& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("kind", juce::var("trackSource"));
+                              encodeInline_CaptureTarget_TrackSource(writer, variant);
+                              return writer.build();
+                          },
                           [](const CaptureTarget::Bus& variant) -> juce::var {
                               JsonObjectWriter writer;
                               writer.set("kind", juce::var("bus"));
@@ -1216,6 +1284,18 @@ juce::var encodeCaptureTarget(const CaptureTarget& value) {
                               JsonObjectWriter writer;
                               writer.set("kind", juce::var("master"));
                               encodeInline_CaptureTarget_Master(writer, variant);
+                              return writer.build();
+                          },
+                          [](const CaptureTarget::EffectInput& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("kind", juce::var("effectInput"));
+                              encodeInline_CaptureTarget_EffectInput(writer, variant);
+                              return writer.build();
+                          },
+                          [](const CaptureTarget::EffectOutput& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("kind", juce::var("effectOutput"));
+                              encodeInline_CaptureTarget_EffectOutput(writer, variant);
                               return writer.build();
                           },
                       },
@@ -3540,6 +3620,98 @@ juce::var encodeExecutionGraph(const ExecutionGraph& value) {
     return writer.build();
 }
 
+bool decodeGainReductionTrace(const juce::var& value, const juce::String& path,
+                              GainReductionTrace& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "schemaVersion", path, fieldValue0, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue0, childPath(path, "schemaVersion"),
+                                 output.schemaVersion, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "sampleRate", path, fieldValue42, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue42, childPath(path, "sampleRate"), output.sampleRate,
+                                 error))
+            return false;
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "frames", path, fieldValue63, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue63, childPath(path, "frames"), output.frames, error))
+            return false;
+    }
+    juce::var fieldValue84;
+    if (!readRequiredField(value, "hopFrames", path, fieldValue84, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue84, childPath(path, "hopFrames"), output.hopFrames,
+                                 error))
+            return false;
+    }
+    juce::var fieldValue105;
+    if (!readRequiredField(value, "peakDb", path, fieldValue105, error)) return false;
+    {
+        if (!fieldValue105.isArray())
+            return fail(error, childPath(path, "peakDb"), "expected array");
+        {
+            const auto& items106 = *fieldValue105.getArray();
+            output.peakDb.clear();
+            output.peakDb.resize(static_cast<std::size_t>(items106.size()));
+            for (int index106 = 0; index106 < items106.size(); ++index106) {
+                if (!decodeDoubleValue(items106.getReference(index106),
+                                       elementPath(childPath(path, "peakDb"), index106),
+                                       output.peakDb[static_cast<std::size_t>(index106)], error))
+                    return false;
+            }
+        }
+    }
+    juce::var fieldValue126;
+    if (!readRequiredField(value, "averageDb", path, fieldValue126, error)) return false;
+    {
+        if (!fieldValue126.isArray())
+            return fail(error, childPath(path, "averageDb"), "expected array");
+        {
+            const auto& items127 = *fieldValue126.getArray();
+            output.averageDb.clear();
+            output.averageDb.resize(static_cast<std::size_t>(items127.size()));
+            for (int index127 = 0; index127 < items127.size(); ++index127) {
+                if (!decodeDoubleValue(items127.getReference(index127),
+                                       elementPath(childPath(path, "averageDb"), index127),
+                                       output.averageDb[static_cast<std::size_t>(index127)], error))
+                    return false;
+            }
+        }
+    }
+    return finishObject(
+        value, path,
+        {"schemaVersion", "deviceId", "sampleRate", "frames", "hopFrames", "peakDb", "averageDb"},
+        error);
+}
+
+juce::var encodeGainReductionTrace(const GainReductionTrace& value) {
+    JsonObjectWriter writer;
+    writer.set("schemaVersion", juce::var(static_cast<juce::int64>(value.schemaVersion)));
+    writer.set("deviceId", juce::var(value.deviceId));
+    writer.set("sampleRate", juce::var(static_cast<juce::int64>(value.sampleRate)));
+    writer.set("frames", juce::var(static_cast<juce::int64>(value.frames)));
+    writer.set("hopFrames", juce::var(static_cast<juce::int64>(value.hopFrames)));
+    writer.set("peakDb", encodeArray(value.peakDb, [](const auto& item) -> juce::var {
+                   return juce::var(item);
+               }));
+    writer.set("averageDb", encodeArray(value.averageDb, [](const auto& item) -> juce::var {
+                   return juce::var(item);
+               }));
+    return writer.build();
+}
+
 bool decodeOfflineCaptureOutput(const juce::var& value, const juce::String& path,
                                 OfflineCaptureOutput& output, juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
@@ -3566,13 +3738,13 @@ juce::var encodeOfflineCaptureOutput(const OfflineCaptureOutput& value) {
     return writer.build();
 }
 
-bool decodeOfflineStemOutput(const juce::var& value, const juce::String& path,
-                             OfflineStemOutput& output, juce::String& error) {
+bool decodeOfflineGainReductionOutput(const juce::var& value, const juce::String& path,
+                                      OfflineGainReductionOutput& output, juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
     juce::var fieldValue0;
-    if (!readRequiredField(value, "trackId", path, fieldValue0, error)) return false;
+    if (!readRequiredField(value, "deviceId", path, fieldValue0, error)) return false;
     {
-        if (!decodeStringValue(fieldValue0, childPath(path, "trackId"), output.trackId, error))
+        if (!decodeStringValue(fieldValue0, childPath(path, "deviceId"), output.deviceId, error))
             return false;
     }
     juce::var fieldValue21;
@@ -3582,12 +3754,12 @@ bool decodeOfflineStemOutput(const juce::var& value, const juce::String& path,
                                error))
             return false;
     }
-    return finishObject(value, path, {"trackId", "destination"}, error);
+    return finishObject(value, path, {"deviceId", "destination"}, error);
 }
 
-juce::var encodeOfflineStemOutput(const OfflineStemOutput& value) {
+juce::var encodeOfflineGainReductionOutput(const OfflineGainReductionOutput& value) {
     JsonObjectWriter writer;
-    writer.set("trackId", juce::var(value.trackId));
+    writer.set("deviceId", juce::var(value.deviceId));
     writer.set("destination", juce::var(value.destination));
     return writer.build();
 }
@@ -3602,12 +3774,6 @@ bool decodeOfflineRenderOutput(const juce::var& value, const juce::String& path,
     if (tag == "mixdown") {
         OfflineRenderOutput::Mixdown variant;
         if (!decodeInline_OfflineRenderOutput_Mixdown(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "stems") {
-        OfflineRenderOutput::Stems variant;
-        if (!decodeInline_OfflineRenderOutput_Stems(value, path, variant, error)) return false;
         output.value = std::move(variant);
         return true;
     }
@@ -3626,12 +3792,6 @@ juce::var encodeOfflineRenderOutput(const OfflineRenderOutput& value) {
                               JsonObjectWriter writer;
                               writer.set("kind", juce::var("mixdown"));
                               encodeInline_OfflineRenderOutput_Mixdown(writer, variant);
-                              return writer.build();
-                          },
-                          [](const OfflineRenderOutput::Stems& variant) -> juce::var {
-                              JsonObjectWriter writer;
-                              writer.set("kind", juce::var("stems"));
-                              encodeInline_OfflineRenderOutput_Stems(writer, variant);
                               return writer.build();
                           },
                           [](const OfflineRenderOutput::Capture& variant) -> juce::var {

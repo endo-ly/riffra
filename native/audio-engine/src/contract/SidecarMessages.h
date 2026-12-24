@@ -16,7 +16,7 @@
 namespace riffra {
 
 /// Version announced by `ready` and required by every `riffra-engine --render` request.
-inline constexpr std::uint32_t kSidecarProtocolVersion = 7;
+inline constexpr std::uint32_t kSidecarProtocolVersion = 8;
 
 enum class AudioStateSpec { ready, muted, faulted };
 enum class RecoveryStatusSpec { clean, partial };

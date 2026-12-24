@@ -772,6 +772,33 @@
           "kind": "master"
         },
         "destination": "renders/master.wav"
+      },
+      {
+        "target": {
+          "kind": "trackSource",
+          "id": "track-audio"
+        },
+        "destination": "renders/track-source.wav"
+      },
+      {
+        "target": {
+          "kind": "effectInput",
+          "deviceId": "device-compressor"
+        },
+        "destination": "renders/compressor-input.wav"
+      },
+      {
+        "target": {
+          "kind": "effectOutput",
+          "deviceId": "device-compressor"
+        },
+        "destination": "renders/compressor-output.wav"
+      }
+    ],
+    "gainReductions": [
+      {
+        "deviceId": "device-compressor",
+        "destination": "renders/compressor.json"
       }
     ]
   },
