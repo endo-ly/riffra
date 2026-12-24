@@ -204,14 +204,13 @@ Score YAML から Project を作ると、Project はそのファイルへリン�
     - `visual-renderer.js` を ES モジュールとして import し、`createStudioConsoleTheme()` の `mount` が解決するのを待ってから、各フレームで `render(snapshot, t, { colorMode, layout })` を呼ぶ。描画は `t` だけで決まる
     - Showcase と同じ見た目にするには、`16:9` は 1920 × 1080、`9:16` は 1080 × 1920 の要素に `mount` する
     - 独自の映像を作るときは、`visual.json` の `beats`・`drumLanes` の打点・`sections` の境界・`chords` の区間・ノートの `lyric` を演出のきっかけに使える。時刻で引く関数（`findSectionAt` など）も同じモジュールから import できる
-  - `production` の `controls` と `automation` は、曲頭からの秒 `t` と値の点列である。どちらも次の規則で読む:
-    - 時刻 `t` の値は、`t` 以前の最後の点と次の点を `interpolation` で結んだ値である。`step` は次の点まで保ち、`linear` は直線、`log2` は `v0 * (v1 / v0)^x`、`amplitude` は dB を振幅に直してから直線で結ぶ
-    - 同じ時刻に 2 点あれば後ろが有効で、値の段差を表す
-    - 最初の点より前は、`controls` では `initial`、`automation` では最初の点の値である。`controlChange` は初期値がプラグイン次第なので `initial` を持たない。最後の点より後は最後の値を保つ
-    - `automation` に対象のレーンがあれば、`tracks` や `effects` などにある同じ項目の静的な値ではなく、レーンの値が鳴る
-    - `ducking` は、どの Track がどの Track を何度下げるかという関係を示す情報である。実際の音量は `automation` で読む。Project 側で音量を直すと両者は食い違う
+  - `production` の `controls` と `automation` は秒 `t` と値の点列で、次の規則で読む:
+    - 点の間は `interpolation` で結ぶ。`step` は次の点まで保持、`linear` は直線、`log2` は `v0 * (v1 / v0)^x`、`amplitude` は dB を振幅に直した直線である。同じ時刻に 2 点あれば後ろが有効
+    - 最初の点より前は、`controls` では `initial`（`controlChange` にはない）、`automation` では最初の点の値である。最後の点より後は最後の値を保つ
+    - `automation` にレーンがある項目は、`tracks` や `effects` の静的な値ではなくレーンの値が鳴る
+    - `ducking` は Score が宣言した関係を示す。実際の音量は `automation` で読む
 - `score validate <path>`: Project を作らずに文法・参照・音源・ミックス・オートメーション・音声を診断する。`--bind` を受け取る
-- `score inspect <path>`: Project を作らずに展開結果(トラック・キット・エフェクト・ルーティング・オートメーション・音声クリップ)を来源位置つきで確認する。`--bind` を受け取る。VST3 が DataRoot のカタログになくても読め、足りないプラグインと、そのために展開できなかったオートメーションを `diagnostics` の `warning` で示す。成功しても取り込めるとは限らないので、取り込めるかどうかは `score validate` で確かめる
+- `score inspect <path>`: Project を作らずに展開結果(トラック・キット・エフェクト・ルーティング・オートメーション・音声クリップ)を来源位置つきで確認する。`--bind` を受け取る。カタログにない VST3 は `diagnostics` の `warning` になり、そのパラメーターのオートメーションは結果に含まれない。取り込めるかどうかは `score validate` で確かめる
 
 `project score` の2つは Project を変えず、版を積まない。`--path` は曲フォルダからの相対パスで、状態は `.json`、音声は `.wav` に限る。
 
@@ -345,14 +344,17 @@ riffra --attach plugin state patch --track-id <t> --device-id <d> --path Plugin 
 
 User Instrumentは `instrument save` で登録し、応答のIDを割当へ渡す。定義が参照するサンプルなどの素材は登録時にパッケージへコピーされ、元のファイルから独立して利用できる。複数Trackへの割当は `session apply` の `instrument.apply` に含める。
 
-内蔵音源の定義を、曲の中で実際に弾かれるフレーズで聴きながら直すには、演奏を `project export-events` で書き出し、`sonalloy render events` へ渡す。Projectを変えず、VST3やミックスを通さずに音源だけを鳴らせる。
+内蔵音源の定義を、曲中のフレーズを鳴らしながら直すには、演奏を書き出して Sonalloy で鳴らす。2行目の値は1行目の応答から取る。
 
 ```powershell
 riffra --attach project export-events lead-events.json --track-id <t> --section chorus --occurrence 1
 sonalloy render events <definitionPath> lead-events.json --output lead.wav --sample-rate <sampleRate> --duration-frames <durationFrames> --tempo <tempoBpm> --block-size 512
 ```
 
-2行目の値は1行目の応答から取る。`--block-size 512` はRiffraのRenderと同じ処理単位で、揃えないと音がわずかに変わる音源がある。直すときは、`definitionPath` のファイルを書き換えず、フォルダごとコピーした定義を渡す。音を比べる間は同じイベントファイルを使い回せる。リバーブの揺れやドリフトのように、鳴らし始めからの時間で動く部分を持つ音源は、区間だけの書き出しでは曲中と細部が変わる。曲中とまったく同じ音で比べるときは全曲を書き出す。`warnings` には、曲で鳴る音と違ってくる点（範囲の前から鳴り続けているノート、途中のテンポ変更、外部音声の入力など）が出る。範囲の開始時に効いているペダルやMod Wheelなどの操作は、イベントの先頭に復元される。書き出しはTrackのMuteに従わない。
+- 定義を直すときは、`definitionPath` のファイルを書き換えず、フォルダごとコピーした定義を渡す。イベントファイルは使い回せる
+- `--block-size 512` を省くと、Riffraで鳴る音と細部が変わる音源がある
+- 区間だけの書き出しは、リバーブの揺れやドリフトを持つ音源では曲中と細部が変わる。曲中と同じ音で比べるときは全曲を書き出す
+- 応答の `warnings` は、曲で鳴る音との違い（範囲の前から鳴り続けるノート、途中のテンポ変更、外部音声の入力など）を示す
 
 ### ミックス
 
@@ -462,7 +464,7 @@ riffra --attach render stems --all-tracks --section walk --occurrence 2 --wait
 
 各パートの比較は `render stems` でTrack別WAVを作る。全WAVで開始Tick、終了Tick、Sample Rate、フレーム数が揃い、個別の正規化は行われない。CLIとMCPの結果には、StemもCaptureもファイル全体の測定だけが入り、セクションごとの測定は結果の `directory` の `render.json` に残る。共有する非線形Effectでは、Stemの合計と全体Mixが一致しない場合がある。Stemの設計上の扱いは[音声エンジンの設計](../../../docs/audio-engine.md)を参照。
 
-現在のミックス経路を変えずに複数の信号を同時に取得するのは `render capture` である。Track・Group・Return・Masterの出力に加えて、エフェクトの前後も選べる。全WAVの開始位置・長さ・Sample Rateは揃い、個別の正規化は行われない。結果の `renderId` を `analysis levels` へ渡すと、各信号のRMSとSample Peakを同じ音楽座標で比較でき、`analysis measure` へ渡すと区間のラウドネスと帯域を比べられる。`--wait` はRenderとCaptureの両方のJobで使える。Captureの外部コピーは `--output-directory`、保存済みCaptureの一括取り出しは `render export` で行う。
+現在のミックス経路を変えずに複数の信号を同時に取得するのは `render capture` である。各Trackなどの出力に加えて、エフェクトの前後も取得できる。全WAVの開始位置・長さ・Sample Rateは揃い、個別の正規化は行われない。結果の `renderId` を `analysis levels` へ渡すと各信号のRMSとSample Peakを同じ音楽座標で、`analysis measure` へ渡すと区間のラウドネスと帯域を比べられる。`--wait` はRenderとCaptureの両方のJobで使える。Captureの外部コピーは `--output-directory`、保存済みCaptureの一括取り出しは `render export` で行う。
 
 ```powershell
 # 曲全体のバランスを見る
@@ -476,12 +478,12 @@ riffra --attach analysis levels --render-id <r> --grid 1/4 --source effect-outpu
 riffra --attach render capture --master --all-gain-reductions --wait
 ```
 
-- Device IDは `track list` と `mixer get` で調べる。`--effect-input` / `--effect-output` はフェーダーとパンより前、Masterのエフェクトではマスターゲインより前の信号である。音量が変わるエフェクトでは、前後のラウドネスの差も合わせて読む
-- `--track-source` は、エフェクト列に入る前の音源またはClipの音である。録音の加工音（Processed）はエフェクト列の後に合流するため入らない。加工音を含めて聴くには `--track-id` を使う
-- `--track-id` の出力はMuteとSoloに従い、鳴らないTrackは無音のWAVになる。一方、Mute中・Soloの外・入力なしなどで処理されないチャンネルは、エフェクトの前後・音源・ゲインリダクションを取得できず、指定するとエラーになる（`--all-gain-reductions` は、そうしたチャンネルとBypass中のエフェクトを除いて記録する）。無音のWAVを「エフェクトが音を消した」と読み違えないためである
-- `--gain-reduction` は内蔵の `compressor`・`gate`・`limiter` の下げ幅を、WAVと時刻の揃ったJSONに書き出す。VST3の下げ幅は取れないので、前後の信号を比べる
+- Device IDは `track list` と `mixer get` で調べる
+- エフェクトの前後を比べるときは、ラウドネスの差も合わせて読む。音量が上がっただけの変化を音質の変化と取り違えやすい
+- 鳴らないTrackの `--track-id` は無音のWAVになる。Mute中・Soloの外・入力なしのチャンネルでは、エフェクトの前後・音源・下げ幅の指定はエラーになる
+- 下げ幅は内蔵の `compressor`・`gate`・`limiter` だけで取れる。VST3は前後の信号を比べる
 
-`gainReductions` の `summary` は取得範囲全体、`scoreSections` はScoreのセクションごとの集計で、`averageDb` は下がっていない時間も含む平均、`activeRatio` は下げ幅が0.5dB以上だった時間の割合である。時系列は `path` のJSONにあり、`peakDb` / `averageDb` の `i` 番目がWAVの `i * hopFrames` フレームからの区間に当たる。値は検出器が求めた0以下のdBで、メイクアップゲインと、`mix` で戻した原音は含まない。そのため、出力で実際にどれだけ下がったかはエフェクトの前後を比べて確かめる。
+下げ幅の集計は結果の `gainReductions` に入り、`summary` は取得範囲全体、`scoreSections` はセクションごとの値である。`averageDb` は下がっていない時間も含む平均、`activeRatio` は0.5dB以上下がった時間の割合を表す。時系列は `path` のJSONにあり、`i` 番目の値がWAVの `i * hopFrames` フレームからの区間に当たる。メイクアップゲインと、`mix` で戻した原音は含まないため、出力での実際の変化はエフェクトの前後を比べて確かめる。
 
 音符ごとの音量変化を比べるときは `analysis levels` を使う。グリッド `1/16` は全音符の16分の1で、4/4の `20:1` の次は `20:1+1/4` となる。範囲の先頭と末尾は指定位置で切り詰められ、無音のRMSとPeakは `null` である。TimebaseはRender時点のものを使い、Tailは含めない。
 
