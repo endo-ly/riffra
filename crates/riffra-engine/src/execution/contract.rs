@@ -614,6 +614,12 @@ mod tests {
                             0.0,
                         ],
                     },
+                    GraphEffectDevice::Internal {
+                        id: device_id_value("fx-limiter"),
+                        effect_type: riffra_core::InternalEffectType::Limiter,
+                        bypassed: false,
+                        parameter_values: vec![0.0, -1.0, 100.0],
+                    },
                 ],
                 instrument,
                 audio_clips,

@@ -109,6 +109,7 @@ struct InternalEffectType final {
         CompressorMode mode{};
     };
     struct Gate final {};
+    struct Limiter final {};
     struct Utility final {};
     struct TransientShaper final {};
     struct Filter final {};
@@ -124,8 +125,8 @@ struct InternalEffectType final {
         ReverbMode mode{};
     };
     struct Chorus final {};
-    std::variant<Eq, Compressor, Gate, Utility, TransientShaper, Filter, Delay, Phaser, Flanger,
-                 Clipper, Saturator, Bitcrusher, Reverb, Chorus>
+    std::variant<Eq, Compressor, Gate, Limiter, Utility, TransientShaper, Filter, Delay, Phaser,
+                 Flanger, Clipper, Saturator, Bitcrusher, Reverb, Chorus>
         value = Eq{};
 };
 

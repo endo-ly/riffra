@@ -59,7 +59,7 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
               "runtime-state/blobs/master.vststate");
     EXPECT_EQ(full.graph.tracks[1].instrument->index(), 1u);
     const auto& internalEffects = full.graph.tracks[2].effects;
-    ASSERT_EQ(internalEffects.size(), 17u);
+    ASSERT_EQ(internalEffects.size(), 18u);
     const auto internalKind = [&internalEffects](const std::size_t index) {
         return std::get<NativeEffectSpec>(internalEffects[index]).effectType.kind;
     };
@@ -92,6 +92,7 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     EXPECT_EQ(internalMode(14), InternalEffectModeSpec::ambient);
     EXPECT_EQ(internalKind(15), InternalEffectKindSpec::chorus);
     EXPECT_EQ(internalKind(16), InternalEffectKindSpec::gate);
+    EXPECT_EQ(internalKind(17), InternalEffectKindSpec::limiter);
     EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[4]), "internal:delay");
     EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[1]), "internal:compressor:clean");
     EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[7]), "internal:compressor:character");

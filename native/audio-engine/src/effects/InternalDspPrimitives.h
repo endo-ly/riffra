@@ -551,6 +551,23 @@ private:
     int maximumDelay = 0;
 };
 
+/// Maximum of the most recent samples, over a window fixed by `prepare`.
+class PeakHold final {
+public:
+    void prepare(int windowSamples);
+    void reset() noexcept;
+    [[nodiscard]] int windowSamples() const noexcept { return window; }
+    [[nodiscard]] double process(double input) noexcept;
+
+private:
+    std::vector<double> recent;
+    std::vector<std::int64_t> queue;
+    std::int64_t written = 0;
+    int head = 0;
+    int size = 0;
+    int window = 1;
+};
+
 /// Peak envelope follower with independent attack and release time constants.
 ///
 /// Each time constant is the 63.2% reach time of a step, so a detector window in
@@ -836,6 +853,41 @@ inline bool FractionalDelayLine::hasPendingActivity() const noexcept {
     for (const auto last : lastLoudFrame)
         if (last >= 0 && written - 1 - last <= maximumDelay) return true;
     return false;
+}
+
+inline void PeakHold::prepare(const int windowSamples) {
+    window = std::max(1, windowSamples);
+    recent.assign(static_cast<std::size_t>(window), 0.0);
+    queue.assign(static_cast<std::size_t>(window), 0);
+    reset();
+}
+
+inline void PeakHold::reset() noexcept {
+    std::fill(recent.begin(), recent.end(), 0.0);
+    written = 0;
+    head = 0;
+    size = 0;
+}
+
+inline double PeakHold::process(const double input) noexcept {
+    const auto index = written++;
+    recent[static_cast<std::size_t>(index % window)] = input;
+    while (size > 0) {
+        const auto front = queue[static_cast<std::size_t>(head)];
+        if (front > index - window) break;
+        head = head + 1 == window ? 0 : head + 1;
+        --size;
+    }
+    while (size > 0) {
+        const auto last = (head + size - 1) % window;
+        if (recent[static_cast<std::size_t>(queue[static_cast<std::size_t>(last)] % window)] >
+            input)
+            break;
+        --size;
+    }
+    queue[static_cast<std::size_t>((head + size) % window)] = index;
+    ++size;
+    return recent[static_cast<std::size_t>(queue[static_cast<std::size_t>(head)] % window)];
 }
 
 }  // namespace riffra::effects

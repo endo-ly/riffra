@@ -148,6 +148,8 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/InternalEffectRegistry.h
   src/effects/InternalEffectRuntime.cpp
   src/effects/InternalEffectRuntime.h
+  src/effects/LimiterProcessor.cpp
+  src/effects/LimiterProcessor.h
   src/effects/PhaserProcessor.cpp
   src/effects/PhaserProcessor.h
   src/effects/TransientShaperProcessor.cpp
@@ -584,6 +586,7 @@ if(BUILD_TESTING)
     tests/effects/InternalEffectIntegrationTest.cpp
     tests/effects/InternalEffectSmokeTest.cpp
     tests/effects/CharacterCompressorProcessorTest.cpp
+    tests/effects/LimiterProcessorTest.cpp
     tests/effects/PhaserProcessorTest.cpp
     tests/effects/PlateReverbProcessorTest.cpp
     tests/effects/TapeSaturatorProcessorTest.cpp

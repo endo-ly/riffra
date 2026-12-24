@@ -24,6 +24,7 @@ pub enum InternalEffectType {
     Eq,
     Compressor(CompressorMode),
     Gate,
+    Limiter,
     Utility,
     TransientShaper,
     Filter,
@@ -140,6 +141,7 @@ impl InternalEffectType {
             Self::Eq => "eq",
             Self::Compressor(_) => "compressor",
             Self::Gate => "gate",
+            Self::Limiter => "limiter",
             Self::Utility => "utility",
             Self::TransientShaper => "transient_shaper",
             Self::Filter => "filter",
@@ -166,6 +168,7 @@ impl InternalEffectType {
             Self::Reverb(ReverbMode::Ambient) => Some("ambient"),
             Self::Eq
             | Self::Gate
+            | Self::Limiter
             | Self::Utility
             | Self::TransientShaper
             | Self::Filter
@@ -190,6 +193,7 @@ impl InternalEffectType {
             Self::Reverb(ReverbMode::Ambient) => "reverb:ambient",
             Self::Eq
             | Self::Gate
+            | Self::Limiter
             | Self::Utility
             | Self::TransientShaper
             | Self::Filter
@@ -467,7 +471,7 @@ impl InternalEffect {
 
 /// The parameter tables of every native effect.
 pub struct InternalEffectCatalog {
-    specs: [InternalEffectSpec; 18],
+    specs: [InternalEffectSpec; 19],
 }
 
 static CATALOG: LazyLock<InternalEffectCatalog> = LazyLock::new(InternalEffectCatalog::build);
@@ -539,6 +543,13 @@ impl InternalEffectCatalog {
                     supports_sidechain: true,
                     reports_gain_reduction: true,
                     parameters: gate_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Limiter,
+                    display_name: "Limiter",
+                    supports_sidechain: false,
+                    reports_gain_reduction: true,
+                    parameters: limiter_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Utility,
@@ -972,6 +983,35 @@ fn gate_parameters() -> Vec<InternalParameterSpec> {
         ParameterCurve::Linear,
     ));
     parameters
+}
+
+fn limiter_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "boost_db",
+            "Boost",
+            ParameterUnit::Db,
+            (0.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "ceiling_db",
+            "Ceiling",
+            ParameterUnit::Db,
+            (-12.0, 0.0),
+            -1.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "release_ms",
+            "Release",
+            ParameterUnit::Ms,
+            (10.0, 1_000.0),
+            100.0,
+            ParameterCurve::Log2,
+        ),
+    ]
 }
 
 fn utility_parameters() -> Vec<InternalParameterSpec> {
@@ -1959,6 +1999,10 @@ mod tests {
             ]
         );
         assert_eq!(
+            ids(InternalEffectType::Limiter),
+            ["boost_db", "ceiling_db", "release_ms"]
+        );
+        assert_eq!(
             ids(InternalEffectType::Utility),
             [
                 "input_db",
@@ -2199,6 +2243,7 @@ mod tests {
                 InternalEffectType::Compressor(CompressorMode::Clean),
                 InternalEffectType::Compressor(CompressorMode::Character),
                 InternalEffectType::Gate,
+                InternalEffectType::Limiter,
                 InternalEffectType::Utility,
                 InternalEffectType::TransientShaper,
                 InternalEffectType::Filter,
@@ -2235,6 +2280,7 @@ mod tests {
         for effect_type in [
             InternalEffectType::Eq,
             InternalEffectType::Compressor(CompressorMode::Character),
+            InternalEffectType::Limiter,
             InternalEffectType::Utility,
             InternalEffectType::TransientShaper,
             InternalEffectType::Filter,
@@ -2323,6 +2369,7 @@ mod tests {
             "eq",
             "compressor",
             "gate",
+            "limiter",
             "utility",
             "transient_shaper",
             "filter",
@@ -2504,6 +2551,7 @@ enum class InternalEffectKind {
     eq,
     compressor,
     gate,
+    limiter,
     utility,
     transient_shaper,
     filter,
@@ -2590,6 +2638,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             InternalEffectType::Eq => "InternalEffectKind::eq",
             InternalEffectType::Compressor(_) => "InternalEffectKind::compressor",
             InternalEffectType::Gate => "InternalEffectKind::gate",
+            InternalEffectType::Limiter => "InternalEffectKind::limiter",
             InternalEffectType::Utility => "InternalEffectKind::utility",
             InternalEffectType::TransientShaper => "InternalEffectKind::transient_shaper",
             InternalEffectType::Filter => "InternalEffectKind::filter",
@@ -2619,6 +2668,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             InternalEffectType::Reverb(ReverbMode::Ambient) => "InternalEffectMode::ambient",
             InternalEffectType::Eq
             | InternalEffectType::Gate
+            | InternalEffectType::Limiter
             | InternalEffectType::Utility
             | InternalEffectType::TransientShaper
             | InternalEffectType::Filter
@@ -2674,6 +2724,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             InternalEffectType::Compressor(CompressorMode::Clean) => "compressorClean",
             InternalEffectType::Compressor(CompressorMode::Character) => "compressorCharacter",
             InternalEffectType::Gate => "gate",
+            InternalEffectType::Limiter => "limiter",
             InternalEffectType::Utility => "utility",
             InternalEffectType::TransientShaper => "transientShaper",
             InternalEffectType::Filter => "filter",

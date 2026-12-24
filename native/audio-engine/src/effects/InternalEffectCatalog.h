@@ -17,6 +17,7 @@ enum class InternalEffectKind {
     eq,
     compressor,
     gate,
+    limiter,
     utility,
     transient_shaper,
     filter,
@@ -144,6 +145,13 @@ inline constexpr std::array<InternalParameterSpec, 11> gateParameters {{
     {"sc_freq_hz", "Sidechain Frequency", ParameterUnit::hz, 20.0, 16000.0, 20.0, ParameterCurve::log2, 0, {}, true},
     {"sc_q", "Sidechain Q", ParameterUnit::q, 0.2, 16.0, 0.7071067811865476, ParameterCurve::log2, 0, {}, true},
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Limiter parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 3> limiterParameters {{
+    {"boost_db", "Boost", ParameterUnit::db, 0.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"ceiling_db", "Ceiling", ParameterUnit::db, -12.0, 0.0, -1.0, ParameterCurve::linear, 0, {}, true},
+    {"release_ms", "Release", ParameterUnit::ms, 10.0, 1000.0, 100.0, ParameterCurve::log2, 0, {}, true},
 }};
 
 /// Utility parameters in projection index order.
@@ -321,11 +329,12 @@ struct InternalEffectSpec final {
     std::span<const InternalParameterSpec> parameters;
 };
 
-inline constexpr std::array<InternalEffectSpec, 18> internalEffectCatalog{{
+inline constexpr std::array<InternalEffectSpec, 19> internalEffectCatalog{{
     {{InternalEffectKind::eq, InternalEffectMode::none}, "eq", "EQ", false, false, eqParameters},
     {{InternalEffectKind::compressor, InternalEffectMode::clean}, "compressor:clean", "Compressor", true, true, compressorCleanParameters},
     {{InternalEffectKind::compressor, InternalEffectMode::character}, "compressor:character", "Compressor", false, true, compressorCharacterParameters},
     {{InternalEffectKind::gate, InternalEffectMode::none}, "gate", "Gate", true, true, gateParameters},
+    {{InternalEffectKind::limiter, InternalEffectMode::none}, "limiter", "Limiter", false, true, limiterParameters},
     {{InternalEffectKind::utility, InternalEffectMode::none}, "utility", "Utility", false, false, utilityParameters},
     {{InternalEffectKind::transient_shaper, InternalEffectMode::none}, "transient_shaper", "Transient Shaper", false, false, transientShaperParameters},
     {{InternalEffectKind::filter, InternalEffectMode::none}, "filter", "Filter", false, false, filterParameters},

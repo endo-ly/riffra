@@ -128,6 +128,7 @@ enum class InternalEffectKindSpec {
     eq,
     compressor,
     gate,
+    limiter,
     utility,
     transient_shaper,
     filter,
@@ -177,6 +178,8 @@ inline juce::String internalEffectKindName(const InternalEffectKindSpec kind) {
             return "compressor";
         case InternalEffectKindSpec::gate:
             return "gate";
+        case InternalEffectKindSpec::limiter:
+            return "limiter";
         case InternalEffectKindSpec::utility:
             return "utility";
         case InternalEffectKindSpec::transient_shaper:

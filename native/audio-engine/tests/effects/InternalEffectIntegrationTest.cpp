@@ -945,9 +945,11 @@ TEST(InternalEffectIntegrationTest, ReportsGainReductionOfEveryEffectThatReduces
     const auto character = effects::test::projectedType(
         {InternalEffectKind::compressor, InternalEffectMode::character});
     const auto gate = effects::test::effectType(InternalEffectKind::gate);
+    const auto limiter = effects::test::effectType(InternalEffectKind::limiter);
     const std::vector<std::pair<InternalEffectTypeSpec, std::vector<double>>> cases{
         {character, effects::test::valuesWith(character, {{"pressure", 80.0}})},
         {gate, effects::test::valuesWith(gate, {{"threshold_db", 0.0}})},
+        {limiter, effects::test::valuesWith(limiter, {{"boost_db", 12.0}})},
     };
     for (const auto& [type, values] : cases) {
         SCOPED_TRACE(effects::test::effectName(type));

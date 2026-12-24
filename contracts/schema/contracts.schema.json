@@ -2490,6 +2490,18 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "limiter"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "utility"
             }
           },

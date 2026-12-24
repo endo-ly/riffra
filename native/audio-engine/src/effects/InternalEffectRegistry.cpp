@@ -9,6 +9,7 @@
 #include "FilterProcessor.h"
 #include "FlangerProcessor.h"
 #include "GateProcessor.h"
+#include "LimiterProcessor.h"
 #include "PhaserProcessor.h"
 #include "TransientShaperProcessor.h"
 #include "UtilityProcessor.h"
@@ -36,6 +37,9 @@ namespace {
             break;
         case InternalEffectKindSpec::gate:
             result.kind = InternalEffectKind::gate;
+            break;
+        case InternalEffectKindSpec::limiter:
+            result.kind = InternalEffectKind::limiter;
             break;
         case InternalEffectKindSpec::utility:
             result.kind = InternalEffectKind::utility;
@@ -122,6 +126,8 @@ std::unique_ptr<InternalEffectProcessor> createProcessor(const InternalEffectSpe
             break;
         case InternalEffectKind::gate:
             return std::make_unique<GateProcessor>();
+        case InternalEffectKind::limiter:
+            return std::make_unique<LimiterProcessor>();
         case InternalEffectKind::utility:
             return std::make_unique<UtilityProcessor>();
         case InternalEffectKind::transient_shaper:

@@ -494,6 +494,19 @@
               0.7071067811865476,
               0.0
             ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-limiter",
+            "effectType": {
+              "kind": "limiter"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              0.0,
+              -1.0,
+              100.0
+            ]
           }
         ],
         "instrument": {

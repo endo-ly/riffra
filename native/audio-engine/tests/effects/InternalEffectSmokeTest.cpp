@@ -39,6 +39,8 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
             return {"threshold_db", -36.0};
         case InternalEffectKindSpec::gate:
             return {"threshold_db", 0.0};
+        case InternalEffectKindSpec::limiter:
+            return {"boost_db", 12.0};
         case InternalEffectKindSpec::utility:
             return {"width", 0.0};
         case InternalEffectKindSpec::transient_shaper:
@@ -140,27 +142,31 @@ TEST(InternalEffectSmokeTest, StaysFiniteAndBoundedOnEverySignal) {
 }
 
 TEST(InternalEffectSmokeTest, RecoversFromANonFiniteInput) {
+    constexpr std::size_t kPoisonedSample = 10;
+    constexpr std::size_t kBlock = 256;
     for (const auto& type : effectTypes()) {
         for (const auto bypassed : {false, true}) {
             SCOPED_TRACE(test::effectName(type));
             SCOPED_TRACE(bypassed);
             auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize, {}, bypassed);
             auto poisoned = test::sine(512, kSampleRate, 1000.0, 0.5);
-            poisoned.left[10] = std::numeric_limits<float>::quiet_NaN();
-            poisoned.right[10] = std::numeric_limits<float>::infinity();
+            poisoned.left[kPoisonedSample] = std::numeric_limits<float>::quiet_NaN();
+            poisoned.right[kPoisonedSample] = std::numeric_limits<float>::infinity();
 
-            const auto broken = test::render(*effect, poisoned, 256);
+            const auto broken = test::render(*effect, poisoned, kBlock);
             const auto recovered =
-                test::render(*effect, test::sine(4096, kSampleRate, 1000.0, 0.5), 256);
+                test::render(*effect, test::sine(4096, kSampleRate, 1000.0, 0.5), kBlock);
 
             EXPECT_TRUE(recovered.isFinite());
-            // The block that carried the poisoned sample is silenced entirely.
-            for (std::size_t index = 0; index < 256; ++index) {
+            EXPECT_TRUE(broken.isFinite());
+            // The block the poisoned sample leaves in is silenced entirely.
+            const auto leaves =
+                kPoisonedSample + static_cast<std::size_t>(effect->latencySamples());
+            const auto silenced = leaves / kBlock * kBlock;
+            for (auto index = silenced; index < silenced + kBlock; ++index) {
                 EXPECT_EQ(broken.left[index], 0.0f);
                 EXPECT_EQ(broken.right[index], 0.0f);
             }
-            for (std::size_t index = 256; index < broken.size(); ++index)
-                EXPECT_TRUE(std::isfinite(broken.left[index]));
             EXPECT_GT(recovered.peak(), 0.0f);
         }
     }
