@@ -23,6 +23,7 @@ void LimiterProcessor::prepare(const double value, const int) {
     detector.prepare(sampleRate);
     const auto lookahead = static_cast<int>(std::lround(kLookaheadSeconds * sampleRate));
     latency = lookahead + TruePeakDetector::kDelay;
+    signalTail.prepare(latency);
     for (auto& channel : line) channel.assign(static_cast<std::size_t>(latency) + 1, 0.0);
     overshootHold.prepare(lookahead + 1);
     gainAverage.prepare(lookahead + 1);
@@ -53,7 +54,7 @@ void LimiterProcessor::beginSegment(const int samples) noexcept {
 void LimiterProcessor::clearLine() noexcept {
     for (auto& channel : line) std::fill(channel.begin(), channel.end(), 0.0);
     newestFrame = 0;
-    pendingSamples = 0;
+    signalTail.reset();
     detector.reset();
 }
 
@@ -89,10 +90,7 @@ void LimiterProcessor::process(const InternalEffectBlock& block) noexcept {
             const auto newest = frameIndex(0);
             line[0][newest] = block.inputSample(0, index) * boost;
             line[1][newest] = block.inputSample(1, index) * boost;
-            if (std::max(std::abs(line[0][newest]), std::abs(line[1][newest])) > kDelaySignalFloor)
-                pendingSamples = latency;
-            else if (pendingSamples > 0)
-                --pendingSamples;
+            signalTail.track(std::max(std::abs(line[0][newest]), std::abs(line[1][newest])));
 
             const auto peak = detector.process(line[0][newest], line[1][newest]);
             const auto gain = followGain(std::max(1.0, peak / ceilingGain.next()));

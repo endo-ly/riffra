@@ -568,6 +568,25 @@ private:
     int window = 1;
 };
 
+/// Counts how long the latest audible input still reaches the output.
+class SignalTail final {
+public:
+    void prepare(const int samples) noexcept {
+        length = samples;
+        reset();
+    }
+    void reset() noexcept { remaining = 0; }
+    /// Records the level of one input frame.
+    void track(const double level) noexcept {
+        remaining = level > kDelaySignalFloor ? length : std::max(0, remaining - 1);
+    }
+    [[nodiscard]] bool pending() const noexcept { return remaining > 0; }
+
+private:
+    int length = 0;
+    int remaining = 0;
+};
+
 /// Mean of the most recent gains. The running sum is replaced by a freshly
 /// accumulated one on every lap, so rounding never builds up.
 class MovingAverage final {

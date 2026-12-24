@@ -152,6 +152,8 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/InternalEffectRuntime.h
   src/effects/LimiterProcessor.cpp
   src/effects/LimiterProcessor.h
+  src/effects/Oversampler.cpp
+  src/effects/Oversampler.h
   src/effects/PhaserProcessor.cpp
   src/effects/PhaserProcessor.h
   src/effects/TransientShaperProcessor.cpp

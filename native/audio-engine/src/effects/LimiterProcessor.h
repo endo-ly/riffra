@@ -29,7 +29,7 @@ public:
     void reset() noexcept override;
     [[nodiscard]] int latencySamples() const noexcept override { return latency; }
     [[nodiscard]] int tailSamples() const noexcept override { return latency; }
-    [[nodiscard]] bool hasPendingActivity() const noexcept override { return pendingSamples > 0; }
+    [[nodiscard]] bool hasPendingActivity() const noexcept override { return signalTail.pending(); }
     [[nodiscard]] InternalGainReduction consumeGainReduction() noexcept override;
 
 private:
@@ -51,7 +51,7 @@ private:
     double release = 0.0;
     std::array<std::vector<double>, 2> line;
     int newestFrame = 0;
-    int pendingSamples = 0;
+    SignalTail signalTail;
     TruePeakDetector detector;
     PeakHold overshootHold;
     double envelope = 1.0;

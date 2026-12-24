@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
@@ -310,6 +311,24 @@ inline void place(const StereoBuffer& source, StereoBuffer& destination, const s
     return output;
 }
 
+/// Renders `input` while the parameters jump to `changed` at `change`, a
+/// multiple of 256 samples.
+[[nodiscard]] inline StereoBuffer renderSwitch(InternalEffectRuntime& effect,
+                                               const std::vector<double>& changed,
+                                               const std::size_t change,
+                                               const StereoBuffer& input) {
+    constexpr std::size_t kChunk = 256;
+    StereoBuffer output(input.size());
+    for (std::size_t offset = 0; offset < input.size(); offset += kChunk) {
+        if (offset == change) effect.applyPreviewValues(changed);
+        const auto chunk = take(input, offset, std::min(kChunk, input.size() - offset));
+        place(
+            render(effect, chunk, static_cast<int>(kChunk), {}, static_cast<std::int64_t>(offset)),
+            output, offset);
+    }
+    return output;
+}
+
 /// Largest absolute sample difference of two buffers.
 [[nodiscard]] inline double maximumDifference(const StereoBuffer& left, const StereoBuffer& right) {
     auto difference = 0.0;
@@ -320,6 +339,16 @@ inline void place(const StereoBuffer& source, StereoBuffer& destination, const s
                                                    static_cast<double>(right.right[index])));
     }
     return difference;
+}
+
+/// Expects `output` to equal `input` behind a fixed latency.
+inline void expectDelayedInput(const StereoBuffer& output, const StereoBuffer& input,
+                               const int latency) {
+    const auto delay = static_cast<std::size_t>(latency);
+    for (std::size_t index = delay; index < input.size(); ++index) {
+        ASSERT_EQ(output.left[index], input.left[index - delay]) << index;
+        ASSERT_EQ(output.right[index], input.right[index - delay]) << index;
+    }
 }
 
 /// Mean of one channel.
@@ -452,6 +481,15 @@ inline void applyLowPass(std::vector<float>& samples, const double sampleRate, c
 
 [[nodiscard]] inline double decibels(const double amplitude) noexcept {
     return 20.0 * std::log10(std::max(amplitude, 1.0e-12));
+}
+
+/// Level of the fifth harmonic of a full-scale 9 kHz sine that 48 kHz folds
+/// onto 3 kHz, relative to the sine.
+[[nodiscard]] inline double foldedHarmonicDecibels(InternalEffectRuntime& effect) {
+    constexpr auto kRate = 48'000.0;
+    const auto output = render(effect, sine(48'000, kRate, 9000.0, 1.0), 256);
+    return decibels(magnitudeAt(output.left, kRate, 3000.0, 24'000, 48'000)) -
+           decibels(magnitudeAt(output.left, kRate, 9000.0, 24'000, 48'000));
 }
 
 /// One automation lane over a native effect parameter.

@@ -28,8 +28,7 @@ TEST(DriveSaturatorProcessorTest, PassesCleanlyAtZeroDrive) {
     const auto output = test::render(*effect, input, 256);
 
     // Assert
-    EXPECT_EQ(effect->latencySamples(), 0);
-    EXPECT_EQ(test::maximumDifference(output, input), 0.0);
+    test::expectDelayedInput(output, input, effect->latencySamples());
 }
 
 TEST(DriveSaturatorProcessorTest, AddsOddHarmonicsAtHighDrive) {
@@ -82,6 +81,18 @@ TEST(DriveSaturatorProcessorTest, AddsHarmonicsAtMixingLevels) {
     }
 }
 
+TEST(DriveSaturatorProcessorTest, FoldsNoHarmonicIntoTheAudibleBand) {
+    // Arrange
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                    test::valuesWith(kType, {{"drive", 80.0}}));
+
+    // Act
+    const auto level = test::foldedHarmonicDecibels(*effect);
+
+    // Assert
+    EXPECT_LT(level, -50.0);
+}
+
 TEST(DriveSaturatorProcessorTest, PassesThroughAtZeroMix) {
     // Arrange
     const auto input = test::whiteNoise(8192, 0.5, 11U);
@@ -92,7 +103,7 @@ TEST(DriveSaturatorProcessorTest, PassesThroughAtZeroMix) {
     const auto output = test::render(*effect, input, 256);
 
     // Assert
-    EXPECT_EQ(test::maximumDifference(output, input), 0.0);
+    test::expectDelayedInput(output, input, effect->latencySamples());
 }
 
 }  // namespace
