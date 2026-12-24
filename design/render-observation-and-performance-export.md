@@ -2,7 +2,7 @@
 
 曲の中で起きていること（どのエフェクトが音をどう変えたか、コンプレッサーがいつどれだけ下げたか、音源がどう操作されたか）を、制作の判断にも映像の材料にも使える形で取り出せるようにする。
 
-依頼の原文は `docs/visualizer-support.md`。本書はその R1〜R8 を実装できる形に決めたもので、食い違う点は本書に従う。型名・行の位置は `002de1e2` のコードで確かめた。
+型名・行の位置は `002de1e2` のコードで確かめた。
 
 ---
 
@@ -105,7 +105,7 @@ pub struct RenderCaptureParams {
 
 - **件数の上限は設けない。** `render stems --all-tracks` は同じ `prepareOutputCapture` を上限なしで使っており、対象ごとに持つのは 1 ブロック分のバッファと遅延だけである。`apps/cli/src/args.rs`、`validate_capture_targets`、`ExecutionGraphDecoder.h` の判定と、`RenderCaptureParams` の `schemars(length)` を消す。
 - `all_tracks` は、無音になる Track や Clip のない Track も含める。Clip がなくても、外部音声や自前の楽譜で鳴る Track があるため。
-- **処理されないチャンネルのエフェクトは観測できない。** `build_render_plan_with_required` は、信号の通らない Track の音源とエフェクト、Mute した Bus と入力のない Bus のエフェクトを実行グラフから外す。無音の WAV を成功として返すと「エフェクトが音を消した」と区別できないので、失敗にする。判定は、Track が `processing_track_ids_with_required`（`required_tracks` を渡した結果）、Bus が同関数内の `on_path_buses` の計算と同じでなければならない。後者を `processing_bus_ids(session, work, tracks)` に切り出し、両方から使う。Mute していても Sidechain の送り元として処理される Track は、実際の信号があるので観測できる。
+- **処理されないチャンネルのエフェクトは観測できない。** `build_render_plan_with_required` は、信号の通らない Track の音源とエフェクト、Mute した Bus と入力のない Bus のエフェクトを実行グラフから外す。無音の WAV を成功として返すと「エフェクトが音を消した」と区別できないので、失敗にする。判定は、Track が `processing_track_ids_with_required`（`required_tracks` を渡した結果）、Bus が同関数内の `on_path_buses` の計算と同じでなければならない。後者を `processing_bus_ids(session, work, tracks)` に切り出し、両方から使う。Solo の外でも Sidechain・外部音声の送り元として処理される Track は、実際の信号があるので観測できる。
 - `all_gain_reductions` は、処理されないチャンネルとバイパス中のエフェクトを除く。0 件ならエラーにせず空にする。
 - `required_tracks` に渡すのは今のまま `Track` だけとする。
 - プラグインが見つからず実行グラフから外れたエフェクトを指定したときは、`build_render_plan_with_required` の後でグラフの Device ID と照合し、`capture effect '{id}' is unavailable: its plugin is missing` で失敗させる。
@@ -182,7 +182,7 @@ public:
 ```json
 {
   "schemaVersion": 1,
-  "deviceId": "score:effect:master:glue",
+  "deviceId": "score:device:master:effect:glue",
   "sampleRate": 48000,
   "frames": 7243200,
   "hopFrames": 192,
@@ -272,8 +272,8 @@ MCP の `render` / `capture` は params のスキーマから自動で同じ指�
 
 ```rust
 pub(crate) struct Playback<'a> {
-    pub(crate) notes: Vec<PlayedNote<'a>>,       // start_tick, end_tick, output midi, &MidiNote, clip_order, iteration
-    pub(crate) controls: Vec<PlayedControl<'a>>, // tick, channel, clip_order, iteration, source_order, value
+    pub(crate) passes: Vec<ClipPass<'a>>,  // Clip の 1 回分
+    pub(crate) notes: Vec<PlayedNote<'a>>, // start_tick, end_tick, output midi, &MidiNote
 }
 
 pub(crate) enum ControlValue<'a> {
@@ -282,19 +282,22 @@ pub(crate) enum ControlValue<'a> {
     ModWheel(f32),
     Aftertouch(f32),
     Parameter { id: &'a str, value: f32 },
-    ParameterRamp { id: &'a str, from: f32, to: f32, duration_ticks: u64 },
+    ParameterRamp { id: &'a str, ramp: Ramp }, // from, to, end_tick, scale
     ControlChange { number: u8, value: u8 },
-    KeySwitch,
 }
 
-pub(crate) fn expand<'a>(arrangement: &'a Arrangement, track: &TrackId, instrument: &'a TrackInstrument, end_tick: u64) -> Playback<'a>;
+pub(crate) fn expand<'a>(arrangement: &'a Arrangement, track: &TrackId, instrument: &TrackInstrument, end_tick: u64) -> Playback<'a>;
+pub(crate) fn controls<'a>(arrangement: &'a Arrangement, track: &TrackId, parameters: Option<&Parameters>, end_tick: u64) -> Result<Vec<PlayedControl<'a>>, String>;
 ```
+
+音符と操作の展開を分ける。操作の展開には音源の `Parameters`（既定値と `scale`）が要り、編集のたびに走る `visual` の `tracks()` に `sonalloy` の実行を持ち込まないため。
 
 - `visual/mod.rs` の `tracks()` にある Clip の選別、`passes`、移調、キースイッチ除外をここへ移し、`tracks()` は `expand` の `notes` から `VisualNote` を作る。Mute とバイパスの判定は呼び出し側に残す。`visual.json` の出力は 1 バイトも変えない。`sustain_ranges` は今の規則のまま `visual` に残す。
 - 生の MIDI イベントは、音声エンジンと同じ規則で値に直す（`SonalloyInstrumentRuntime::appendMidiBytes`）。CC64 は 64 以上で `Sustain(true)`、CC1 は `値 / 127` の `ModWheel`、Channel Pressure は `値 / 127` の `Aftertouch`、Pitch Bend は `(14bit 値 - 8192) / 8192`。その他の CC は `ControlChange`。
 - `InstrumentControlEventKind::ControlChange` も、番号 1 と 64 は同じ規則で `ModWheel` と `Sustain` にする。
 - 並びは `MidiScheduler` と同じ、tick → 種別（Note Off → ペダル → その他の操作 → Note On）→ Clip の順 → ループの回 → `source_order` とする。
-- Clip の終わりを過ぎる `ParameterRamp` は、切った時刻の補間値を終点にして短くする。曲の終端も同じ。
+- `ParameterRamp` の動きは音声エンジンと Sonalloy に合わせる。始まりは Clip に書かれた `from_value` ではなく、その時点の値（まだ操作がなければ音源定義の既定値）。途中の値は、Parameter の `scale` が `log2` なら対数、それ以外は直線で補間する。既定値と `scale` は `sonalloy instrument inspect` から得る。
+- `ParameterRamp` は Clip の終わりでは切れず、曲または範囲の終端で切る。切ったときは、その時刻の補間値を終点にする。
 
 ### 3.2 コマンド
 
@@ -328,19 +331,20 @@ CLI は `project export-events <PATH> --track-id <ID> [--section <名前> --occu
 
 ### 3.3 規則
 
-| 項目                          | 規則                                                                                                                                                                                                                             |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 対象                          | 内蔵音源（`TrackInstrumentSource::Internal`）の Track。VST3・オーディオ・音源なし・音源バイパスは `track '{id}' has no built-in instrument to export events for` で失敗する。Score の Kit は必ず VST3 なので、この規則に含まれる |
-| Mute                          | 無視する。Track を名指しした書き出しなので、Mute 中でも書き出す                                                                                                                                                                  |
-| 定義のパス                    | `BuiltInPreset` はカタログの定義ファイル、`UserSnapshot` は `project-instruments/<snapshotId>/definition.json`。`BuiltInInstrumentDefinition` に `definition_path` を足す                                                        |
-| フレーム                      | `ProjectTimebase::ticks_to_frames_between(範囲の開始, tick, sample_rate)`                                                                                                                                                        |
-| `duration_frames`             | 範囲のフレーム数 + 1。Sonalloy は `duration_frames` 以上の位置のイベントを受け付けず、範囲の終端で終わる Note Off が落ちるため                                                                                                   |
-| Note                          | 範囲内で始まるものだけ。終端は範囲の終わりで切る。`note_id` は 1 からの連番。開始と終了が同じフレームになるときは終了を 1 フレーム後ろにする                                                                                     |
-| 範囲より前から鳴っている Note | 書かず、件数を `warnings` に入れる                                                                                                                                                                                               |
-| 範囲の開始時点の操作          | 操作の種類・Parameter ごとに、開始以前の最後の値をフレーム 0 に置く。途中のランプは、その時点の補間値と、残りの長さのランプに直す。操作されていない種類は書かない                                                                |
-| `ControlChange`・`KeySwitch`  | 書かない。Sonalloy の入力にない                                                                                                                                                                                                  |
-| 範囲内のテンポ変更            | `warnings` に `the range changes tempo; tempo-synced modulation follows {bpm} BPM only`                                                                                                                                          |
-| 外部音声を受ける Track        | `warnings` に `the instrument takes external audio; render its source Tracks and pass them with --audio-input`                                                                                                                   |
+| 項目                          | 規則                                                                                                                                                                                                                                                                                 |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 対象                          | 内蔵音源（`TrackInstrumentSource::Internal`）の Track。VST3・オーディオ・音源なし・音源バイパスは `track '{id}' has no built-in instrument to export events for` で失敗する。Score の Kit は必ず VST3 なので、この規則に含まれる                                                     |
+| Mute                          | 無視する。Track を名指しした書き出しなので、Mute 中でも書き出す                                                                                                                                                                                                                      |
+| 定義のパス                    | `BuiltInPreset` はカタログの定義ファイル、`UserSnapshot` は `project-instruments/<snapshotId>/definition.json`。`BuiltInInstrumentDefinition` に `definition_path` を足す                                                                                                            |
+| フレーム                      | `ProjectTimebase::ticks_to_frames_between(範囲の開始, tick, sample_rate)`                                                                                                                                                                                                            |
+| `duration_frames`             | 範囲のフレーム数 + 1。Sonalloy は `duration_frames` 以上の位置のイベントを受け付けず、範囲の終端で終わる Note Off が落ちるため                                                                                                                                                       |
+| Note                          | 範囲内で始まるものだけ。終端は範囲の終わりで切る。`note_id` は 1 からの連番。開始と終了が同じフレームになるときは終了を 1 フレーム後ろにする                                                                                                                                         |
+| 範囲より前から鳴っている Note | 書かず、件数を `warnings` に入れる                                                                                                                                                                                                                                                   |
+| 範囲の開始時点の操作          | 操作の種類・Parameter ごとに、開始以前の最後の値をフレーム 0 に置く。途中のランプは、フレーム 0 で補間値へ移る 1 フレームのランプと、フレーム 1 からの残りのランプに直す（値の変更は滑らかに効くため、同じフレームに置くとランプが古い値から始まる）。操作されていない種類は書かない |
+| `ControlChange`               | 書かない。Sonalloy の入力にない                                                                                                                                                                                                                                                      |
+| 範囲内のテンポ変更            | `warnings` に `the range changes tempo; tempo-synced modulation follows {bpm} BPM only`                                                                                                                                                                                              |
+| 定義の食い違い                | Project に保存された定義と `definitionPath` の中身が違うときは `warnings` に入れる。鳴るのは保存された方                                                                                                                                                                             |
+| 外部音声を受ける Track        | `warnings` に `the instrument takes external audio; render its source Tracks and pass them with --audio-input`                                                                                                                                                                       |
 
 同じフレームに落ちたイベントは 3.1 の並びのまま書く。ファイルは `riffra_host` の原子的書き込みで作り、既存なら `events file already exists: {path}` で失敗する。
 
@@ -437,7 +441,7 @@ struct VisualDocument {
     "gainDb": -4.2,
     "effects": [
       {
-        "id": "score:effect:master:glue",
+        "id": "score:device:master:effect:glue",
         "name": "Compressor",
         "bypassed": false,
         "source": {
@@ -508,12 +512,12 @@ struct VisualDocument {
 - 時刻 `t` の値は、`t` 以前の最後の点と次の点の間を `interpolation` で結んだ値とする。**同じ時刻に 2 点あるときは後ろが有効**で、段差を表す。
 - 最初の点より前は、`controls` では `initial`、`automation` では最初の点の値。最後の点より後は最後の値。
 
-| `interpolation` | 点の間                      | 使うもの                         |
-| --------------- | --------------------------- | -------------------------------- |
-| `step`          | 次の点まで保つ              | `step`、ランプのない操作         |
-| `linear`        | 値を直線で結ぶ              | `linear`、ランプを含む Parameter |
-| `log2`          | `v0 * (v1 / v0)^x`          | 曲線が `Log2` の内蔵エフェクト   |
-| `amplitude`     | dB を振幅に直して直線で結ぶ | `linearAmplitude`                |
+| `interpolation` | 点の間                      | 使うもの                                                           |
+| --------------- | --------------------------- | ------------------------------------------------------------------ |
+| `step`          | 次の点まで保つ              | `step`、ランプのない操作                                           |
+| `linear`        | 値を直線で結ぶ              | `linear`、ランプを含む Parameter                                   |
+| `log2`          | `v0 * (v1 / v0)^x`          | 曲線が `Log2` の内蔵エフェクト、`scale` が `log2` の音源 Parameter |
+| `amplitude`     | dB を振幅に直して直線で結ぶ | `linearAmplitude`                                                  |
 
 `curve` はエフェクトの Parameter がつまみの位置と物理値をどう対応させるかを表し、点の結び方の `interpolation` とは別の項目にする。`amplitude` は、正準状態の `linearAmplitude`（点の時刻から移り始める）と点の意味が違うので、名前を分ける。
 
@@ -522,7 +526,7 @@ struct VisualDocument {
 - 鳴る演奏と同じ対象に限る。Mute した Track と、音源をバイパスした Track は空にする。
 - `kind` は `pitchBend`（-1〜1）、`modWheel`・`aftertouch`（0〜1）、`parameter`（音源の単位の値）、`controlChange`（`number` つき、0〜127）。ペダルは外側の `tracks[].sustain` にある。キースイッチは奏法の選択で連続した値ではないため出さない。内蔵音源の Track では、音に影響しない `controlChange` を出さない。
 - 列は種類と、`parameter` / `number` ごとに 1 本。VST3 は MIDI チャンネルごとに分けて `channel` を付け、内蔵音源は音声エンジンと同じくチャンネルを区別しない。
-- ランプを含まない列は `step` で、展開済みの点を間引かずに出す。ランプを含む列は `linear` とし、保持と段差は同じ時刻の 2 点で表す。ランプの途中に別の操作が来たら、その時刻の補間値と新しい値の 2 点を置く。
+- ランプを含まない列は `step` で、展開済みの点を間引かずに出す。ランプを含む列は `linear`（`scale` が `log2` の Parameter は `log2`）とし、保持と段差は同じ時刻の 2 点で表す。ランプの途中に別の操作が来たら、その時刻の補間値と新しい値の 2 点を置く。
 - `initial` は、`pitchBend`・`modWheel`・`aftertouch` が 0、内蔵音源の `parameter` が `sonalloy instrument inspect` の `parameters[].default`。`parameter` の操作がある Track だけ調べる。同じ定義は 1 回だけ調べ、`score_yaml/import.rs` の `inspect_definition` を使う。調べられなければ書き出しを失敗させる。`controlChange` は既定値がプラグイン次第なので `initial` を省く。
 - 値は `f32` のまま書く。
 
@@ -554,7 +558,7 @@ struct VisualDocument {
 
 ### 4.8 テストと完了の条件
 
-- 4.3 の規則で書いたテスト用の評価関数の結果が、`score inspect --events` の全時刻の値と 0.001 以内、`automation evaluate` の 1/16 刻みの値と 0.01 dB（パンと正規化値は 0.001）以内で一致する。対象は、3 種類の補間、`Hz` の内蔵エフェクト、途中で打ち切られるランプ、スウィング、テンポ変更、拍子変更、CC1 と Pitch Bend を含む取り込み MIDI。
+- 4.3 の規則で書いたテスト用の評価関数の結果が、`score inspect --events` の全時刻の値と 0.001 以内（ランプは、始まりの値が実際の値と一致するもの）、`automation evaluate` の 1/16 刻みの値と 0.01 dB（パンと正規化値は 0.001）以内で一致する。対象は、3 種類の補間、`Hz` の内蔵エフェクト、途中で打ち切られるランプ、スウィング、テンポ変更、拍子変更、CC1 と Pitch Bend を含む取り込み MIDI。
 - 省略された Parameter が既定値で出る。`automation`・`sidechains`・`ducking` の ID が `tracks`・`buses`・`effects` に必ず存在する。
 - 2 回書き出した `visual.json` が同じバイト列になる。既存の `visual_export_writes_the_project_and_is_byte_stable` の Project に、操作・エフェクト・オートメーションを加えて確かめる。
 - 書き出しから `production` を除いた残りが、`project.visual-snapshot` の応答と一致する。`dispatcher/project.rs` の既存の比較をこの形に直す。
@@ -596,11 +600,9 @@ struct VisualDocument {
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `agents/skills/riffra-headless/SKILL.md` | Capture の説明に、全対象の指定、エフェクト前後の比較のしかた、ゲインリダクションの読み方（何 dB なら効きすぎという目安は書かない）。`export-events` から `sonalloy render events` へつなぐ手順。`export-visual` に `production` の用途と 4.3 の評価規則、`ducking` は関係を示す情報であること。`score inspect` がプラグイン未登録でも読めること |
 | `docs/audio-engine.md` 9.2               | Capture の行を、取り出せる位置と Mute の扱い、ゲインリダクションの時刻の基準に直す                                                                                                                                                                                                                                                              |
-| `docs/ipc.md` 6                          | プロトコル版                                                                                                                                                                                                                                                                                                                                    |
+| `docs/ipc.md` 5.1                        | プロトコル版                                                                                                                                                                                                                                                                                                                                    |
 | `docs/score-yaml.md`                     | `score inspect` とプラグイン未登録の関係。`score validate` との違いに触れている箇所だけ                                                                                                                                                                                                                                                         |
 | `README.md` の `visual.json` の説明      | 演奏の操作・ミックス・配線を含むこと                                                                                                                                                                                                                                                                                                            |
-
-完了時に、依頼書 `docs/visualizer-support.md` を消す。`docs/` は確定した仕様の置き場所で、依頼書は残さない。
 
 ## 7. 残っていないことの確認
 

@@ -114,7 +114,7 @@ Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で
 
 ### 5.1 接続・プロトコル版・封筒
 
-`riffra-engine --serve` は JSON Lines(stdin/stdout)で通信し、起動完了時にプロトコル版(`SIDECAR_PROTOCOL_VERSION: 7`)と初期 `AudioStatus` を含む `ready` イベントを 1 回送る。両方向とも契約スキーマに厳密に従う JSON だけを受理し、欠けうる値は `null` でキーを保持する。
+`riffra-engine --serve` は JSON Lines(stdin/stdout)で通信し、起動完了時にプロトコル版(`SIDECAR_PROTOCOL_VERSION: 8`)と初期 `AudioStatus` を含む `ready` イベントを 1 回送る。両方向とも契約スキーマに厳密に従う JSON だけを受理し、欠けうる値は `null` でキーを保持する。
 
 ```jsonc
 // Rust → C++
