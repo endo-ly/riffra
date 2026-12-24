@@ -162,7 +162,16 @@ impl InternalEffectType {
             Self::Saturator(SaturatorMode::Wavefold) => Some("wavefold"),
             Self::Reverb(ReverbMode::Plate) => Some("plate"),
             Self::Reverb(ReverbMode::Ambient) => Some("ambient"),
-            _ => None,
+            Self::Eq
+            | Self::Utility
+            | Self::TransientShaper
+            | Self::Filter
+            | Self::Delay
+            | Self::Phaser
+            | Self::Flanger
+            | Self::Clipper
+            | Self::Bitcrusher
+            | Self::Chorus => None,
         }
     }
 
@@ -257,6 +266,8 @@ pub struct InternalEffectSpec {
     pub display_name: &'static str,
     /// Whether the effect accepts an auxiliary sidechain input.
     pub supports_sidechain: bool,
+    /// Whether the engine publishes a gain reduction meter for the effect.
+    pub reports_gain_reduction: bool,
     /// Parameters in projection index order.
     pub parameters: Vec<InternalParameterSpec>,
 }
@@ -501,102 +512,119 @@ impl InternalEffectCatalog {
                     effect_type: InternalEffectType::Eq,
                     display_name: "EQ",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: eq_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Compressor(CompressorMode::Clean),
                     display_name: "Compressor",
                     supports_sidechain: true,
+                    reports_gain_reduction: true,
                     parameters: compressor_clean_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Compressor(CompressorMode::Character),
                     display_name: "Compressor",
                     supports_sidechain: false,
+                    reports_gain_reduction: true,
                     parameters: compressor_character_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Utility,
                     display_name: "Utility",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: utility_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::TransientShaper,
                     display_name: "Transient Shaper",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: transient_shaper_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Filter,
                     display_name: "Filter",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: filter_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Delay,
                     display_name: "Delay",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: delay_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Phaser,
                     display_name: "Phaser",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: phaser_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Flanger,
                     display_name: "Flanger",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: flanger_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Clipper,
                     display_name: "Clipper",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: clipper_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Saturator(SaturatorMode::Tape),
                     display_name: "Saturator",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: saturator_tape_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Saturator(SaturatorMode::Drive),
                     display_name: "Saturator",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: saturator_drive_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Saturator(SaturatorMode::Wavefold),
                     display_name: "Saturator",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: saturator_wavefold_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Bitcrusher,
                     display_name: "Bitcrusher",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: bitcrusher_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Reverb(ReverbMode::Plate),
                     display_name: "Reverb",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: reverb_plate_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Reverb(ReverbMode::Ambient),
                     display_name: "Reverb",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: reverb_ambient_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Chorus,
                     display_name: "Chorus",
                     supports_sidechain: false,
+                    reports_gain_reduction: false,
                     parameters: chorus_parameters(),
                 },
             ],
@@ -2401,6 +2429,7 @@ struct InternalEffectSpec final {
     std::string_view identifier;
     std::string_view displayName;
     bool supportsSidechain = false;
+    bool reportsGainReduction = false;
     std::span<const InternalParameterSpec> parameters;
 };
 
@@ -2604,12 +2633,13 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
         ));
         for spec in specs {
             header.push_str(&format!(
-                "    {{{{{}, {}}}, \"{}\", \"{}\", {}, {}}},\n",
+                "    {{{{{}, {}}}, \"{}\", \"{}\", {}, {}, {}}},\n",
                 kind(spec.effect_type),
                 mode(spec.effect_type),
                 spec.effect_type.identifier(),
                 spec.display_name,
                 spec.supports_sidechain,
+                spec.reports_gain_reduction,
                 array_name(spec.effect_type)
             ));
         }

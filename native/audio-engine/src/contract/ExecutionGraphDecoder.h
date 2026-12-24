@@ -106,8 +106,13 @@ inline PluginStateSpec projectPluginState(const wire::GraphPluginState& state) {
 }
 
 inline InternalEffectModeSpec projectCompressorMode(const wire::CompressorMode mode) noexcept {
-    return mode == wire::CompressorMode::character ? InternalEffectModeSpec::character
-                                                   : InternalEffectModeSpec::clean;
+    switch (mode) {
+        case wire::CompressorMode::clean:
+            return InternalEffectModeSpec::clean;
+        case wire::CompressorMode::character:
+            return InternalEffectModeSpec::character;
+    }
+    return InternalEffectModeSpec::clean;
 }
 
 inline InternalEffectModeSpec projectSaturatorMode(const wire::SaturatorMode mode) noexcept {
@@ -123,8 +128,13 @@ inline InternalEffectModeSpec projectSaturatorMode(const wire::SaturatorMode mod
 }
 
 inline InternalEffectModeSpec projectReverbMode(const wire::ReverbMode mode) noexcept {
-    return mode == wire::ReverbMode::ambient ? InternalEffectModeSpec::ambient
-                                             : InternalEffectModeSpec::plate;
+    switch (mode) {
+        case wire::ReverbMode::plate:
+            return InternalEffectModeSpec::plate;
+        case wire::ReverbMode::ambient:
+            return InternalEffectModeSpec::ambient;
+    }
+    return InternalEffectModeSpec::plate;
 }
 
 inline InternalEffectTypeSpec projectInternalEffectType(const wire::InternalEffectType& type) {
@@ -168,9 +178,11 @@ inline InternalEffectTypeSpec projectInternalEffectType(const wire::InternalEffe
             } else if constexpr (std::is_same_v<T, wire::InternalEffectType::Reverb>) {
                 result.kind = InternalEffectKindSpec::reverb;
                 result.mode = projectReverbMode(value.mode);
-            } else {
+            } else if constexpr (std::is_same_v<T, wire::InternalEffectType::Chorus>) {
                 result.kind = InternalEffectKindSpec::chorus;
                 result.mode = InternalEffectModeSpec::none;
+            } else {
+                static_assert(sizeof(T) == 0, "native effect type has no engine projection");
             }
         },
         type.value);

@@ -299,27 +299,28 @@ struct InternalEffectSpec final {
     std::string_view identifier;
     std::string_view displayName;
     bool supportsSidechain = false;
+    bool reportsGainReduction = false;
     std::span<const InternalParameterSpec> parameters;
 };
 
 inline constexpr std::array<InternalEffectSpec, 17> internalEffectCatalog{{
-    {{InternalEffectKind::eq, InternalEffectMode::none}, "eq", "EQ", false, eqParameters},
-    {{InternalEffectKind::compressor, InternalEffectMode::clean}, "compressor:clean", "Compressor", true, compressorCleanParameters},
-    {{InternalEffectKind::compressor, InternalEffectMode::character}, "compressor:character", "Compressor", false, compressorCharacterParameters},
-    {{InternalEffectKind::utility, InternalEffectMode::none}, "utility", "Utility", false, utilityParameters},
-    {{InternalEffectKind::transient_shaper, InternalEffectMode::none}, "transient_shaper", "Transient Shaper", false, transientShaperParameters},
-    {{InternalEffectKind::filter, InternalEffectMode::none}, "filter", "Filter", false, filterParameters},
-    {{InternalEffectKind::delay, InternalEffectMode::none}, "delay", "Delay", false, delayParameters},
-    {{InternalEffectKind::phaser, InternalEffectMode::none}, "phaser", "Phaser", false, phaserParameters},
-    {{InternalEffectKind::flanger, InternalEffectMode::none}, "flanger", "Flanger", false, flangerParameters},
-    {{InternalEffectKind::clipper, InternalEffectMode::none}, "clipper", "Clipper", false, clipperParameters},
-    {{InternalEffectKind::saturator, InternalEffectMode::tape}, "saturator:tape", "Saturator", false, saturatorTapeParameters},
-    {{InternalEffectKind::saturator, InternalEffectMode::drive}, "saturator:drive", "Saturator", false, saturatorDriveParameters},
-    {{InternalEffectKind::saturator, InternalEffectMode::wavefold}, "saturator:wavefold", "Saturator", false, saturatorWavefoldParameters},
-    {{InternalEffectKind::bitcrusher, InternalEffectMode::none}, "bitcrusher", "Bitcrusher", false, bitcrusherParameters},
-    {{InternalEffectKind::reverb, InternalEffectMode::plate}, "reverb:plate", "Reverb", false, reverbPlateParameters},
-    {{InternalEffectKind::reverb, InternalEffectMode::ambient}, "reverb:ambient", "Reverb", false, reverbAmbientParameters},
-    {{InternalEffectKind::chorus, InternalEffectMode::none}, "chorus", "Chorus", false, chorusParameters},
+    {{InternalEffectKind::eq, InternalEffectMode::none}, "eq", "EQ", false, false, eqParameters},
+    {{InternalEffectKind::compressor, InternalEffectMode::clean}, "compressor:clean", "Compressor", true, true, compressorCleanParameters},
+    {{InternalEffectKind::compressor, InternalEffectMode::character}, "compressor:character", "Compressor", false, true, compressorCharacterParameters},
+    {{InternalEffectKind::utility, InternalEffectMode::none}, "utility", "Utility", false, false, utilityParameters},
+    {{InternalEffectKind::transient_shaper, InternalEffectMode::none}, "transient_shaper", "Transient Shaper", false, false, transientShaperParameters},
+    {{InternalEffectKind::filter, InternalEffectMode::none}, "filter", "Filter", false, false, filterParameters},
+    {{InternalEffectKind::delay, InternalEffectMode::none}, "delay", "Delay", false, false, delayParameters},
+    {{InternalEffectKind::phaser, InternalEffectMode::none}, "phaser", "Phaser", false, false, phaserParameters},
+    {{InternalEffectKind::flanger, InternalEffectMode::none}, "flanger", "Flanger", false, false, flangerParameters},
+    {{InternalEffectKind::clipper, InternalEffectMode::none}, "clipper", "Clipper", false, false, clipperParameters},
+    {{InternalEffectKind::saturator, InternalEffectMode::tape}, "saturator:tape", "Saturator", false, false, saturatorTapeParameters},
+    {{InternalEffectKind::saturator, InternalEffectMode::drive}, "saturator:drive", "Saturator", false, false, saturatorDriveParameters},
+    {{InternalEffectKind::saturator, InternalEffectMode::wavefold}, "saturator:wavefold", "Saturator", false, false, saturatorWavefoldParameters},
+    {{InternalEffectKind::bitcrusher, InternalEffectMode::none}, "bitcrusher", "Bitcrusher", false, false, bitcrusherParameters},
+    {{InternalEffectKind::reverb, InternalEffectMode::plate}, "reverb:plate", "Reverb", false, false, reverbPlateParameters},
+    {{InternalEffectKind::reverb, InternalEffectMode::ambient}, "reverb:ambient", "Reverb", false, false, reverbAmbientParameters},
+    {{InternalEffectKind::chorus, InternalEffectMode::none}, "chorus", "Chorus", false, false, chorusParameters},
 }};
 
 /// Returns the catalog entry of one effect identity, or `nullptr` when the

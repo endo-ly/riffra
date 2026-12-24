@@ -79,7 +79,7 @@ public:
     }
     [[nodiscard]] PluginSidechainCapability sidechainCapability() const noexcept override;
     [[nodiscard]] bool reportsGainReduction() const noexcept override {
-        return specification->type.kind == effects::InternalEffectKind::compressor;
+        return specification->reportsGainReduction;
     }
     [[nodiscard]] effects::InternalGainReduction consumeGainReduction() noexcept override;
 
