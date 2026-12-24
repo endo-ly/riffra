@@ -131,8 +131,7 @@ export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
 
         <label className={styles.faderControl}>
           <span className={styles.faderLabel}>
-            <span>GAIN</span>
-            {props.volumeAutomation?.points.length ? <b>AUTO</b> : null}
+            {props.volumeAutomation?.points.length ? <b>AUTO</b> : 'GAIN'}
           </span>
           <ValueSlider
             control={gain}

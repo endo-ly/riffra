@@ -1,8 +1,10 @@
 .area {
+  container-type: inline-size;
   position: relative;
   isolation: isolate;
   height: var(--lower-height);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 36px minmax(0, 1fr);
   overflow: hidden;
   color: var(--color-text-primary);
@@ -35,12 +37,16 @@
 }
 
 .tabs {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .tab {
+  flex: 0 0 auto;
   height: 26px;
   display: inline-flex;
   align-items: center;
@@ -96,6 +102,7 @@
 }
 
 .actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -127,4 +134,10 @@
   min-height: 0;
   overflow: auto;
   background: var(--color-bg-surface);
+}
+
+@container (max-width: 480px) {
+  .tab svg {
+    display: none;
+  }
 }

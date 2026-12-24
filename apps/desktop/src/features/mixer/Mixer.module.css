@@ -256,9 +256,12 @@
   white-space: nowrap;
 }
 
+.panControl b {
+  margin-left: auto;
+}
+
 .panControl b,
 .faderLabel b {
-  margin-left: auto;
   color: var(--color-status-warning);
   font-size: var(--font-size-micro);
   letter-spacing: 0.12em;
@@ -303,19 +306,6 @@
 
 .mixControl {
   min-height: 64px;
-}
-
-.faderLabel {
-  width: 100%;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.faderLabel > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .meterGroup {
