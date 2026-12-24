@@ -279,10 +279,6 @@ jobs:
 
       - uses: mozilla-actions/sccache-action@v0.0.11
 
-      - name: Install loudness mastering dependency
-        shell: pwsh
-        run: choco install ffmpeg --no-progress -y
-
       - uses: actions/cache@v6
         with:
           path: native/audio-engine/build/_deps
