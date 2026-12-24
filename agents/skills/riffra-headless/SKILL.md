@@ -349,10 +349,10 @@ User Instrumentは `instrument save` で登録し、応答のIDを割当へ渡�
 
 ```powershell
 riffra --attach project export-events lead-events.json --track-id <t> --section chorus --occurrence 1
-sonalloy render events <definitionPath> lead-events.json --output lead.wav --sample-rate <sampleRate> --duration-frames <durationFrames> --tempo <tempoBpm>
+sonalloy render events <definitionPath> lead-events.json --output lead.wav --sample-rate <sampleRate> --duration-frames <durationFrames> --tempo <tempoBpm> --block-size 512
 ```
 
-2行目の値は1行目の応答から取る。直すときは、`definitionPath` のファイルを書き換えず、フォルダごとコピーした定義を渡す。音を比べる間は同じイベントファイルを使い回せる。`warnings` には、曲で鳴る音と違ってくる点（範囲の前から鳴り続けているノート、途中のテンポ変更、外部音声の入力など）が出る。範囲の開始時に効いているペダルやMod Wheelなどの操作は、イベントの先頭に復元される。書き出しはTrackのMuteに従わない。
+2行目の値は1行目の応答から取る。`--block-size 512` はRiffraのRenderと同じ処理単位で、揃えないと音がわずかに変わる音源がある。直すときは、`definitionPath` のファイルを書き換えず、フォルダごとコピーした定義を渡す。音を比べる間は同じイベントファイルを使い回せる。リバーブの揺れやドリフトのように、鳴らし始めからの時間で動く部分を持つ音源は、区間だけの書き出しでは曲中と細部が変わる。曲中とまったく同じ音で比べるときは全曲を書き出す。`warnings` には、曲で鳴る音と違ってくる点（範囲の前から鳴り続けているノート、途中のテンポ変更、外部音声の入力など）が出る。範囲の開始時に効いているペダルやMod Wheelなどの操作は、イベントの先頭に復元される。書き出しはTrackのMuteに従わない。
 
 ### ミックス
 

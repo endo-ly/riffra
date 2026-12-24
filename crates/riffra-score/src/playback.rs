@@ -22,11 +22,15 @@ pub(crate) struct ClipPass<'a> {
     pub(crate) clip: &'a MidiClip,
     pub(crate) start_tick: u64,
     pub(crate) end_tick: u64,
+    first_note_id: u64,
     clip_order: usize,
     iteration: usize,
 }
 
 pub(crate) struct PlayedNote<'a> {
+    /// Identifier the audio engine gives the note. Instruments seed the note's
+    /// random phases and noise with it.
+    pub(crate) note_id: u64,
     pub(crate) start_tick: u64,
     pub(crate) end_tick: u64,
     /// The note the Instrument receives.
@@ -290,8 +294,23 @@ fn playing_clips<'a>(
 }
 
 fn passes<'a>(arrangement: &'a Arrangement, track: &TrackId, end_tick: u64) -> Vec<ClipPass<'a>> {
+    let clips = arrangement
+        .midi_clips
+        .iter()
+        .filter(|clip| clip.track_id == *track)
+        .collect::<Vec<_>>();
+    let notes_per_iteration = clips
+        .iter()
+        .map(|clip| clip.notes.len() as u64)
+        .sum::<u64>();
     let mut passes = Vec::new();
-    for (clip_order, clip) in playing_clips(arrangement, track).enumerate() {
+    let mut next_note_id = 0;
+    for (clip_order, clip) in clips.into_iter().enumerate() {
+        let mut first_note_id = next_note_id;
+        next_note_id += clip.notes.len() as u64;
+        if clip.muted {
+            continue;
+        }
         let mut start = clip.start_tick.0;
         let mut iteration = 0;
         while start < end_tick {
@@ -300,6 +319,7 @@ fn passes<'a>(arrangement: &'a Arrangement, track: &TrackId, end_tick: u64) -> V
                 clip,
                 start_tick: start,
                 end_tick: end.min(end_tick),
+                first_note_id,
                 clip_order,
                 iteration,
             });
@@ -307,6 +327,7 @@ fn passes<'a>(arrangement: &'a Arrangement, track: &TrackId, end_tick: u64) -> V
                 break;
             }
             start = end;
+            first_note_id += notes_per_iteration;
             iteration += 1;
         }
     }
@@ -319,7 +340,7 @@ fn notes<'a>(
     end_tick: u64,
 ) -> Vec<PlayedNote<'a>> {
     let mut notes = Vec::new();
-    for note in &pass.clip.notes {
+    for (note_id, note) in (pass.first_note_id..).zip(&pass.clip.notes) {
         let start_tick = pass.start_tick.saturating_add(note.start_tick.0);
         if start_tick >= end_tick {
             continue;
@@ -336,6 +357,7 @@ fn notes<'a>(
             continue;
         }
         notes.push(PlayedNote {
+            note_id,
             start_tick,
             end_tick: start_tick
                 .saturating_add(note.duration_ticks)
@@ -469,6 +491,67 @@ mod tests {
             loop_enabled: false,
             recording_take_id: None,
         }
+    }
+
+    fn note(note: u8, start_tick: u64) -> MidiNote {
+        MidiNote {
+            id: format!("note:{note}"),
+            note,
+            start_tick: TimelineTick(start_tick),
+            duration_ticks: 240,
+            velocity: 100,
+            channel: 1,
+            lyric: None,
+        }
+    }
+
+    #[test]
+    fn note_ids_count_every_clip_and_loop_pass_like_the_engine() {
+        // Arrange: the engine numbers the notes of muted Clips and of silent notes too.
+        let mut muted = clip("muted", 0);
+        muted.notes = vec![note(60, 0), note(61, 240)];
+        muted.muted = true;
+        let mut looping = clip("looping", 0);
+        looping.notes = vec![note(62, 480), note(127, 0), note(63, 0)];
+        looping.loop_enabled = true;
+        let mut later = clip("later", 960);
+        later.notes = vec![note(64, 0)];
+        let mut instrument = TrackInstrument::built_in(
+            "device:keys".try_into().unwrap(),
+            "Keys".into(),
+            "01-keys".into(),
+            "{}".into(),
+        )
+        .unwrap();
+        instrument.midi.transpose_semitones = 1;
+        let arrangement = Arrangement {
+            midi_clips: vec![muted, looping, later],
+            ..Default::default()
+        };
+
+        // Act
+        let playback = expand(
+            &arrangement,
+            &"keys".try_into().unwrap(),
+            &instrument,
+            1_920,
+        );
+
+        // Assert
+        assert_eq!(
+            playback
+                .notes
+                .iter()
+                .map(|note| (note.start_tick, note.midi, note.note_id))
+                .collect::<Vec<_>>(),
+            [
+                (0, 64, 4),
+                (480, 63, 2),
+                (960, 64, 10),
+                (960, 65, 5),
+                (1_440, 63, 8),
+            ]
+        );
     }
 
     fn played_controls(clips: Vec<MidiClip>, end_tick: u64) -> Vec<(u64, u8, String)> {

@@ -138,12 +138,12 @@ pub fn export(
         .notes
         .partition_point(|note| note.start_tick < range.start);
     let (earlier, notes) = playback.notes.split_at(first);
-    for (note_id, note) in (1..).zip(notes) {
+    for note in notes {
         let on = clock.frame(note.start_tick).min(frames - 1);
         events.push(SequencedEvent {
             absolute_frame: on,
             event: Event::NoteOn {
-                note_id,
+                note_id: note.note_id,
                 note: note.midi,
                 velocity: note.note.velocity,
             },
@@ -151,11 +151,14 @@ pub fn export(
         });
         events.push(SequencedEvent {
             absolute_frame: clock.frame(note.end_tick).max(on + 1),
-            event: Event::NoteOff { note_id },
+            event: Event::NoteOff {
+                note_id: note.note_id,
+            },
             order: note.off_order(),
         });
     }
     events.sort_by_key(|event| (event.absolute_frame, event.order));
+    press_pedals_after_releases(&mut events);
 
     let tempo_bpm = clock.start_tempo();
     let mut warnings = Vec::new();
@@ -208,6 +211,9 @@ pub fn export(
 }
 
 /// Places ticks on the frames counted from the range start.
+///
+/// The audio engine rounds every position from the start of the song, so a
+/// range keeps the frames its events have there.
 struct Clock<'a> {
     timebase: &'a ProjectTimebase,
     start_tick: u64,
@@ -216,8 +222,12 @@ struct Clock<'a> {
 
 impl Clock<'_> {
     fn frame(&self, tick: u64) -> u64 {
+        self.song_frame(tick) - self.song_frame(self.start_tick)
+    }
+
+    fn song_frame(&self, tick: u64) -> u64 {
         self.timebase
-            .ticks_to_frames_between(self.start_tick, tick, self.sample_rate)
+            .ticks_to_frames_between(0, tick, self.sample_rate)
     }
 
     fn start_tempo(&self) -> f64 {
@@ -302,6 +312,28 @@ impl Clock<'_> {
         }
         events
     }
+}
+
+/// Moves pedals pressed on the frame of a note-off one frame later.
+///
+/// Sonalloy applies the pedal before the note-offs of its frame, which would
+/// hold the notes the audio engine releases before it presses the pedal.
+/// `events` is in the order of the audio engine and stays sorted.
+fn press_pedals_after_releases(events: &mut [SequencedEvent<'_>]) {
+    let mut released = None;
+    let mut deferred = None;
+    for event in events.iter_mut() {
+        let frame = Some(event.absolute_frame);
+        match event.event {
+            Event::NoteOff { .. } => released = frame,
+            Event::SustainPedal { down } if deferred == frame || (down && released == frame) => {
+                deferred = frame;
+                event.absolute_frame += 1;
+            }
+            _ => {}
+        }
+    }
+    events.sort_by_key(|event| (event.absolute_frame, event.order));
 }
 
 fn drives_same_target(left: ControlValue<'_>, right: ControlValue<'_>) -> bool {
@@ -413,19 +445,19 @@ mod tests {
         assert_eq!(
             events,
             json!([
-                {"absolute_frame": 0, "type": "note_on", "note_id": 1, "note": 60, "velocity": 100},
-                {"absolute_frame": 8000, "type": "note_off", "note_id": 1},
-                {"absolute_frame": 8000, "type": "note_on", "note_id": 2, "note": 62, "velocity": 100},
-                {"absolute_frame": 12000, "type": "note_off", "note_id": 2},
-                {"absolute_frame": 12000, "type": "sustain_pedal", "down": true},
+                {"absolute_frame": 0, "type": "note_on", "note_id": 0, "note": 60, "velocity": 100},
+                {"absolute_frame": 8000, "type": "note_off", "note_id": 0},
+                {"absolute_frame": 8000, "type": "note_on", "note_id": 1, "note": 62, "velocity": 100},
+                {"absolute_frame": 12000, "type": "note_off", "note_id": 1},
                 {"absolute_frame": 12000, "type": "mod_wheel", "value": 0.5},
-                {"absolute_frame": 12000, "type": "note_on", "note_id": 3, "note": 64, "velocity": 100},
-                {"absolute_frame": 18000, "type": "note_off", "note_id": 3},
+                {"absolute_frame": 12000, "type": "note_on", "note_id": 2, "note": 64, "velocity": 100},
+                {"absolute_frame": 12001, "type": "sustain_pedal", "down": true},
+                {"absolute_frame": 18000, "type": "note_off", "note_id": 2},
                 {"absolute_frame": 24000, "type": "parameter_change", "parameter": "macro.tone", "native_value": 0.5},
                 {"absolute_frame": 48000, "type": "pitch_bend", "value": -0.25},
                 {"absolute_frame": 48000, "type": "parameter_ramp", "parameter": "macro.tone", "to_value": 1.0, "duration_frames": 48000},
-                {"absolute_frame": 96000, "type": "note_on", "note_id": 4, "note": 67, "velocity": 100},
-                {"absolute_frame": 144000, "type": "note_off", "note_id": 4},
+                {"absolute_frame": 96000, "type": "note_on", "note_id": 3, "note": 67, "velocity": 100},
+                {"absolute_frame": 144000, "type": "note_off", "note_id": 3},
                 {"absolute_frame": 144000, "type": "sustain_pedal", "down": false},
             ])
         );
@@ -480,6 +512,39 @@ mod tests {
         );
         assert_eq!(held.tempo_bpm, 60.0);
         assert!(held.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_partial_range_keeps_the_frames_of_the_whole_song() {
+        // Arrange: no beat of this tempo starts on a whole frame.
+        let mut fixture = Fixture::new();
+        let timebase = &mut fixture.session.arrangement.timebase;
+        for change in &mut timebase.tempo_changes {
+            change.bpm = 133.0;
+        }
+        let start = fixture.quarters(1) / 4;
+        let end = fixture.quarters(7);
+        let start_frame = fixture
+            .session
+            .arrangement
+            .timebase
+            .ticks_to_frames_between(0, start, DEFAULT_SAMPLE_RATE);
+        let note_frames = |events: &Value, offset: u64| {
+            events
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|event| event["type"] == "note_on" && event["note_id"] != 0)
+                .map(|event| event["absolute_frame"].as_u64().unwrap() + offset)
+                .collect::<Vec<_>>()
+        };
+
+        // Act
+        let (_, whole) = fixture.export("whole", 0..end).unwrap();
+        let (_, partial) = fixture.export("partial", start..end).unwrap();
+
+        // Assert
+        assert_eq!(note_frames(&partial, start_frame), note_frames(&whole, 0));
     }
 
     #[test]

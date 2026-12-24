@@ -973,7 +973,7 @@ pub(super) fn instrument_of(track: &Track) -> Option<&TrackInstrument> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::built_in_catalog;
+    use crate::test_support::{built_in_catalog, plugin_catalog};
 
     fn plan(
         session: &CreativeSession,
@@ -985,7 +985,6 @@ mod tests {
         let db = riffra_host::LibraryDb::open(data_root).unwrap();
         super::plan(session, path, &db, catalog, scanner)
     }
-    use crate::test_support::plugin_catalog;
     use riffra_core::{
         CreativeSession, InstrumentControlEventKind, MidiClip, MidiNote, MixBusKind, TimelineTick,
     };
