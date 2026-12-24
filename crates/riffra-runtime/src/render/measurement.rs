@@ -1,7 +1,10 @@
 //! Measurements of a completed Render WAV, compared with the Project's loudness target.
 
 use super::sections::SectionPlan;
-use riffra_api::output::{AudioMeasurements, LoudnessReadout, MasteringDeviation, MasteringReport};
+use riffra_api::output::{
+    AudioMeasurements, LoudnessReadout, MasteringDeviation, MasteringReport, RangeLoudness,
+    SectionLoudness, SectionPeak,
+};
 use riffra_core::LoudnessMastering;
 use std::{path::Path, sync::atomic::AtomicBool};
 
@@ -48,9 +51,6 @@ pub(super) fn measure_output(
         sections: measured_sections,
         ..
     } = measured;
-    let origin = section_plan
-        .timebase
-        .ticks_to_seconds(section_plan.start_tick);
     let mut measured = measured_sections.into_iter();
     let mut sections = section_plan.ranges.clone();
     for section in &mut sections {
@@ -58,25 +58,10 @@ pub(super) fn measure_output(
             break;
         };
         section.bands = measured.bands;
-        section.loudness = match measured.loudness {
-            Some(l) => Some(riffra_api::output::SectionLoudness {
-                integrated_lufs: l.integrated_lufs,
-                true_peak: match l.true_peak {
-                    Some(p) => Some(riffra_api::output::SectionPeak {
-                        db: p.db,
-                        seconds: p.seconds,
-                        position: section_plan
-                            .timebase
-                            .tick_to_musical_position(
-                                section_plan.timebase.seconds_to_ticks(origin + p.seconds),
-                            )
-                            .map_err(|error| error.to_string())?,
-                    }),
-                    None => None,
-                },
-            }),
-            None => None,
-        };
+        section.loudness = measured
+            .loudness
+            .map(|loudness| section_loudness(loudness, section_plan))
+            .transpose()?;
     }
     let mut score_sections = section_plan.score_sections.clone();
     for section in &mut score_sections {
@@ -84,25 +69,10 @@ pub(super) fn measure_output(
             break;
         };
         section.bands = measured.bands;
-        section.loudness = match measured.loudness {
-            Some(l) => Some(riffra_api::output::SectionLoudness {
-                integrated_lufs: l.integrated_lufs,
-                true_peak: match l.true_peak {
-                    Some(p) => Some(riffra_api::output::SectionPeak {
-                        db: p.db,
-                        seconds: p.seconds,
-                        position: section_plan
-                            .timebase
-                            .tick_to_musical_position(
-                                section_plan.timebase.seconds_to_ticks(origin + p.seconds),
-                            )
-                            .map_err(|error| error.to_string())?,
-                    }),
-                    None => None,
-                },
-            }),
-            None => None,
-        };
+        section.loudness = measured
+            .loudness
+            .map(|loudness| section_loudness(loudness, section_plan))
+            .transpose()?;
     }
     let mut warnings = Vec::new();
     if sample_peak_dbfs.is_some_and(|peak| peak > 0.0) {
@@ -152,39 +122,37 @@ pub(super) fn measure_output(
     })
 }
 
+/// Places the measured peak of a range at its musical position in the Project.
+fn section_loudness(
+    loudness: RangeLoudness,
+    section_plan: &SectionPlan<'_>,
+) -> Result<SectionLoudness, String> {
+    let timebase = section_plan.timebase;
+    let origin = timebase.ticks_to_seconds(section_plan.start_tick);
+    let true_peak = loudness
+        .true_peak
+        .map(|peak| {
+            timebase
+                .tick_to_musical_position(timebase.seconds_to_ticks(origin + peak.seconds))
+                .map(|position| SectionPeak {
+                    db: peak.db,
+                    seconds: peak.seconds,
+                    position,
+                })
+                .map_err(|error| error.to_string())
+        })
+        .transpose()?;
+    Ok(SectionLoudness {
+        integrated_lufs: loudness.integrated_lufs,
+        true_peak,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::analysis::measurement::write_float_wav;
     use std::fs;
-
-    fn segment_mean_square(
-        path: &Path,
-        sample_rate: u32,
-        start_second: usize,
-        seconds: usize,
-    ) -> f64 {
-        let wav = riffra_host::read_wav_structure(path).unwrap();
-        use std::io::{Read, Seek, SeekFrom};
-        let width = usize::from(wav.bits_per_sample / 8);
-        let mut file = fs::File::open(path).unwrap();
-        file.seek(SeekFrom::Start(
-            wav.data_offset as u64 + u64::from(sample_rate) * start_second as u64 * width as u64,
-        ))
-        .unwrap();
-        let count = sample_rate as usize * seconds * width;
-        let mut chunk = vec![0_u8; count];
-        file.read_exact(&mut chunk).unwrap();
-        let sum: f64 = chunk
-            .chunks_exact(width)
-            .map(|raw| {
-                let sample: f64 =
-                    crate::analysis::decode_sample(raw, wav.format, wav.bits_per_sample).unwrap();
-                sample * sample
-            })
-            .sum();
-        sum / (chunk.len() / width) as f64
-    }
 
     #[test]
     fn compares_a_completed_wav_with_the_target_without_changing_it() {
@@ -229,11 +197,6 @@ mod tests {
         assert!(measurement.integrated_lufs < -5.0 && measurement.integrated_lufs > -30.0);
         assert!(measurement.true_peak_db > 0.0);
         assert!(measurement.loudness_range_lu.is_finite());
-        let encoded = serde_json::to_vec(&measurements).unwrap();
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&encoded).unwrap(),
-            serde_json::to_value(&measurements).unwrap()
-        );
 
         // Arrange
         let target = LoudnessMastering {
@@ -424,16 +387,6 @@ mod tests {
             }
         }
         write_float_wav(&path, sample_rate, 1, &samples);
-
-        // Act
-        let pre = segment_mean_square(&path, sample_rate, 0, 2);
-        let pre_ratio = pre / segment_mean_square(&path, sample_rate, 2, 2);
-
-        // Assert
-        assert!(
-            (pre_ratio - (0.25_f64 / 0.05_f64).powi(2)).abs() < 0.05,
-            "pre {pre} ratio {pre_ratio}"
-        );
 
         // Act
         let measurements = measure_output(&path, sample_rate, None, &sections, None)

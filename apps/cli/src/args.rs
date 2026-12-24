@@ -3009,9 +3009,10 @@ pub enum RenderCommand {
     /// Each stem of --from replaces its Track as audio, and the Track keeps its Group Bus, Sends,
     /// Sidechain routes, and the Buses and Master keep their processing, so the result is
     /// measured like `render start` and appears in the Render history. Gain and pan are applied on
-    /// top of what the stem already contains, so `--track ID=0` reproduces the stem as rendered. The remix is an approximation of a full render: a Send taken before the
-    /// fader follows the changed gain, a changed pan acts as a balance on the already panned
-    /// stem, and Sidechain sources are the post-fader stems. Nothing is saved to the Project.
+    /// top of what the stem already contains, so `--track ID=0` reproduces the stem as rendered.
+    /// The remix is an approximation of a full render: a Send taken before the fader follows the
+    /// changed gain, a changed pan acts as a balance on the already panned stem, and Sidechain
+    /// sources are the post-fader stems. Nothing is saved to the Project.
     Remix(RenderRemixArgs),
     /// Capture selected Track, Bus and Master outputs together without changing routing.
     Capture(RenderCaptureArgs),
@@ -3043,7 +3044,7 @@ pub struct RenderStartArgs {
     /// One-based occurrence of --section among Score regions with the same name.
     #[arg(long)]
     pub occurrence: Option<u32>,
-    /// Apply peak normalization to 0.98 of full scale to the rendered audio; defaults to false when omitted.
+    /// Peak-normalize the rendered audio to 0.98 of full scale; defaults to false when omitted.
     #[arg(long)]
     pub normalize: Option<bool>,
     /// Force the pacing for inspection. Without it Riffra decides from the plugins the rendered signal path loads: real-time (1.0x, with the longest warm-up) when the plugin catalog marks one of them as synthesizing in wall-clock time (`plugin catalog realtime`), otherwise as fast as possible. `offline` on such a path is rejected; the result's `pacing` reports the mode, warm-up, and plugins.
