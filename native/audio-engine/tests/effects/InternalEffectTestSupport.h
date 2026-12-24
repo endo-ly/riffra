@@ -329,6 +329,24 @@ inline void place(const StereoBuffer& source, StereoBuffer& destination, const s
     return samples.empty() ? 0.0 : total / static_cast<double>(samples.size());
 }
 
+/// RT60 extrapolated from the 5 dB to 35 dB span of the backward-integrated
+/// energy decay.
+[[nodiscard]] inline double reverberationSeconds(const std::vector<float>& response,
+                                                 const double sampleRate) {
+    std::vector<double> remaining(response.size() + 1, 0.0);
+    for (auto index = response.size(); index-- > 0;) {
+        const auto value = static_cast<double>(response[index]);
+        remaining[index] = remaining[index + 1] + value * value;
+    }
+    const auto reached = [&remaining](const double decibels) {
+        const auto threshold = remaining.front() * std::pow(10.0, decibels / 10.0);
+        return std::ranges::find_if(remaining,
+                                    [threshold](const double value) { return value < threshold; }) -
+               remaining.begin();
+    };
+    return 2.0 * static_cast<double>(reached(-35.0) - reached(-5.0)) / sampleRate;
+}
+
 /// Root mean square of one range of a channel.
 [[nodiscard]] inline double rootMeanSquare(const std::vector<float>& samples,
                                            const std::size_t begin, const std::size_t end) {

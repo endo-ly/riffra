@@ -44,22 +44,6 @@ double windowEnergy(const std::vector<float>& samples, const std::size_t begin,
     return energy;
 }
 
-/// Time a decaying response needs to fall by 60 dB, from the slope of its
-/// backward-integrated energy between -5 dB and -25 dB.
-double reverberationSeconds(const std::vector<float>& samples) {
-    std::vector<double> remaining(samples.size() + 1, 0.0);
-    for (auto index = samples.size(); index-- > 0;)
-        remaining[index] =
-            remaining[index + 1] + static_cast<double>(samples[index]) * samples[index];
-    const auto fallsBelow = [&remaining](const double decibels) {
-        const auto threshold = remaining.front() * std::pow(10.0, decibels / 10.0);
-        const auto position = std::find_if(remaining.begin(), remaining.end(),
-                                           [&](const double energy) { return energy < threshold; });
-        return static_cast<double>(position - remaining.begin());
-    };
-    return 3.0 * (fallsBelow(-25.0) - fallsBelow(-5.0)) / kSampleRate;
-}
-
 /// Render of one impulse response with the wet band opened up. The impulse
 /// sits behind a short silence so every smoother has settled on its value
 /// before it arrives.
@@ -147,11 +131,12 @@ TEST(AmbientReverbProcessorTest, TakesNewInputAtFullDecay) {
 TEST(AmbientReverbProcessorTest, KeepsTheReverberationTimeWhenLofiChanges) {
     // Arrange: a small tank keeps the measured decay inside the render.
     const auto decayTime = [](const double lofi) {
-        return reverberationSeconds(
+        return test::reverberationSeconds(
             impulseResponse(
                 test::valuesWith(kType,
                                  {{"decay", 0.0}, {"size", 20.0}, {"lofi", lofi}, {"mix", 100.0}}))
-                .left);
+                .left,
+            kSampleRate);
     };
 
     // Act

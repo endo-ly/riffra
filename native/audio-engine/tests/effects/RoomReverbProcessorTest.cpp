@@ -35,23 +35,6 @@ StereoBuffer impulseResponse(
                      overrides);
 }
 
-/// RT60 extrapolated from the 5 dB to 35 dB span of the backward-integrated
-/// energy decay.
-double reverberationSeconds(const std::vector<float>& response, const double sampleRate) {
-    std::vector<double> remaining(response.size() + 1, 0.0);
-    for (auto index = response.size(); index-- > 0;) {
-        const auto value = static_cast<double>(response[index]);
-        remaining[index] = remaining[index + 1] + value * value;
-    }
-    const auto reached = [&remaining](const double decibels) {
-        const auto threshold = remaining.front() * std::pow(10.0, decibels / 10.0);
-        return std::ranges::find_if(remaining,
-                                    [threshold](const double value) { return value < threshold; }) -
-               remaining.begin();
-    };
-    return 2.0 * static_cast<double>(reached(-35.0) - reached(-5.0)) / sampleRate;
-}
-
 /// Level of one channel between 200 Hz and 5 kHz after the first second, in dB.
 double bandLevelDecibels(std::vector<float> samples, const double sampleRate) {
     test::applyHighPass(samples, sampleRate, 200.0);
@@ -62,8 +45,8 @@ double bandLevelDecibels(std::vector<float> samples, const double sampleRate) {
 
 TEST(RoomReverbProcessorTest, KeepsItsDecayAndLevelAcrossSampleRates) {
     const auto decaySeconds = [](const double sampleRate) {
-        return reverberationSeconds(impulseResponse(sampleRate, 4.0, {{"decay", 50.0}}).left,
-                                    sampleRate);
+        return test::reverberationSeconds(impulseResponse(sampleRate, 4.0, {{"decay", 50.0}}).left,
+                                          sampleRate);
     };
     const auto wetGain = [](const double sampleRate) {
         const auto noise = test::whiteNoise(static_cast<std::size_t>(6.0 * sampleRate), 0.3, 7U);
@@ -79,8 +62,8 @@ TEST(RoomReverbProcessorTest, LengthensTheTailWithDecay) {
     const auto dead = impulseResponse(kSampleRate, 4.0, {{"decay", 10.0}});
     const auto live = impulseResponse(kSampleRate, 4.0, {{"decay", 70.0}});
 
-    EXPECT_GT(reverberationSeconds(live.left, kSampleRate),
-              3.0 * reverberationSeconds(dead.left, kSampleRate));
+    EXPECT_GT(test::reverberationSeconds(live.left, kSampleRate),
+              3.0 * test::reverberationSeconds(dead.left, kSampleRate));
 }
 
 TEST(RoomReverbProcessorTest, DarkensTheTailWithDamping) {
