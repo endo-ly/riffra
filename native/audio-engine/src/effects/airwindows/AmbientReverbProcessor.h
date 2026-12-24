@@ -79,16 +79,17 @@ private:
                            double& wetRight) noexcept;
     void runTankStep() noexcept;
     void clearTankBuffers() noexcept;
-    void deriveParameters(double replace, double brightness, double detune, double derezValue,
-                          double bigness) noexcept;
+    void deriveParameters() noexcept;
 
     ReverbWrapper wrapper;
-    ParameterSmoother replace;
+    ParameterSmoother decay;
+    Crossfade freeze;
     ParameterSmoother brightness;
     ParameterSmoother detune;
-    ParameterSmoother derez;
-    ParameterSmoother bigness;
+    ParameterSmoother lofi;
+    ParameterSmoother size;
     DeterministicRng rng;
+    double rate = 48000.0;
     double overallScale = 1.0;
     double sqrtOverallScale = 1.0;
     int tail = 0;
@@ -96,7 +97,10 @@ private:
     double attenuate = 0.0;
     double lowpass = 0.0;
     double drift = 0.0;
-    double derezValue = 1.0;
+    /// Audio samples per tank step.
+    int stepPeriod = 2;
+    /// Audio samples since the last tank step.
+    int stepPhase = 0;
     std::array<int, 12> delays{};
     int maxDelaySteps = 0;
     int delayVib = 256;
@@ -130,7 +134,6 @@ private:
     double bezUnInR = 0.0;
     double bezSampL = 0.0;
     double bezSampR = 0.0;
-    double bezCycle = 1.0;
     std::int64_t bezSteps = 0;
     std::int64_t lastLoudTankStep = -(std::int64_t{1} << 40);
     std::int64_t audioSamples = 0;

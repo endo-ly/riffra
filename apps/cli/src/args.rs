@@ -5385,7 +5385,7 @@ mod tests {
                 "--native-mode",
                 "ambient",
                 "--params-json",
-                r#"{"bigness":90,"mix":35}"#,
+                r#"{"size":90,"mix":35}"#,
             ])
             .unwrap(),
         );
@@ -5421,7 +5421,7 @@ mod tests {
         );
         assert_eq!(
             ambient_set.params["params"],
-            json!({"bigness": 90.0, "mix": 35.0})
+            json!({"size": 90.0, "mix": 35.0})
         );
         assert!(matches!(unsupported_mode, Err(RequestError::Usage(_))));
     }

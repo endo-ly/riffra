@@ -1480,7 +1480,7 @@ instruments:
         native:
           type: reverb
           mode: ambient
-          params: {replace: 30, derez: 60, bigness: 90, mix: 35}
+          params: {decay: 70, lofi: 40, size: 90, mix: 35}
       - id: keys-chorus
         native:
           type: chorus

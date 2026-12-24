@@ -314,13 +314,14 @@ inline constexpr std::array<InternalParameterSpec, 6> reverbPlateParameters {{
 }};
 
 /// Reverb parameters in projection index order.
-inline constexpr std::array<InternalParameterSpec, 10> reverbAmbientParameters {{
+inline constexpr std::array<InternalParameterSpec, 11> reverbAmbientParameters {{
     {"pre_delay_ms", "Pre-Delay", ParameterUnit::ms, 0.0, 250.0, 20.0, ParameterCurve::linear, 0, {}, true},
-    {"replace", "Replace", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"decay", "Decay", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"freeze", "Freeze", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, {}, true},
     {"brightness", "Brightness", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
     {"detune", "Detune", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
-    {"derez", "Derez", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
-    {"bigness", "Bigness", ParameterUnit::percent, 0.0, 100.0, 80.0, ParameterCurve::linear, 0, {}, true},
+    {"lofi", "Lo-Fi", ParameterUnit::percent, 0.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"size", "Size", ParameterUnit::percent, 0.0, 100.0, 80.0, ParameterCurve::linear, 0, {}, true},
     {"hp_hz", "HPF", ParameterUnit::hz, 20.0, 2000.0, 120.0, ParameterCurve::log2, 0, {}, true},
     {"lp_hz", "LPF", ParameterUnit::hz, 500.0, 20000.0, 8000.0, ParameterCurve::log2, 0, {}, true},
     {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 30.0, ParameterCurve::linear, 0, {}, true},

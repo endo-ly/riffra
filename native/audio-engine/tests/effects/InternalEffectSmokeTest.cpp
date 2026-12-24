@@ -70,7 +70,7 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
             // trim is the switch that can click.
             return {"output_db", 12.0};
         case InternalEffectKindSpec::reverb:
-            return type.mode == InternalEffectModeSpec::ambient ? AudibleChange{"bigness", 20.0}
+            return type.mode == InternalEffectModeSpec::ambient ? AudibleChange{"size", 20.0}
                                                                 : AudibleChange{"decay", 90.0};
         case InternalEffectKindSpec::chorus:
             return {"depth_ms", 12.0};

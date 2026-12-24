@@ -14,11 +14,12 @@ namespace riffra::effects {
 namespace {
 
 inline constexpr std::size_t kPreDelayMs = catalogIndex(reverbAmbientParameters, "pre_delay_ms");
-inline constexpr std::size_t kReplace = catalogIndex(reverbAmbientParameters, "replace");
+inline constexpr std::size_t kDecay = catalogIndex(reverbAmbientParameters, "decay");
+inline constexpr std::size_t kFreeze = catalogIndex(reverbAmbientParameters, "freeze");
 inline constexpr std::size_t kBrightness = catalogIndex(reverbAmbientParameters, "brightness");
 inline constexpr std::size_t kDetune = catalogIndex(reverbAmbientParameters, "detune");
-inline constexpr std::size_t kDerez = catalogIndex(reverbAmbientParameters, "derez");
-inline constexpr std::size_t kBigness = catalogIndex(reverbAmbientParameters, "bigness");
+inline constexpr std::size_t kLofi = catalogIndex(reverbAmbientParameters, "lofi");
+inline constexpr std::size_t kSize = catalogIndex(reverbAmbientParameters, "size");
 inline constexpr std::size_t kHpHz = catalogIndex(reverbAmbientParameters, "hp_hz");
 inline constexpr std::size_t kLpHz = catalogIndex(reverbAmbientParameters, "lp_hz");
 inline constexpr std::size_t kMix = catalogIndex(reverbAmbientParameters, "mix");
@@ -26,16 +27,25 @@ inline constexpr std::size_t kOutputDb = catalogIndex(reverbAmbientParameters, "
 
 /// Tail the processor keeps producing signal for, in seconds.
 constexpr double kTailSeconds = 2.0;
-/// Reference rate the tank delays are voiced at, in Hz.
+/// Rate the vibrato and the input filters are voiced at, in Hz.
 constexpr double kReferenceRateHz = 44100.0;
+/// Rate the tank delays are voiced at and the tank targets without lo-fi, in
+/// Hz.
+constexpr double kReferenceTankRateHz = 22050.0;
+/// Octaves the tank rate drops at full lo-fi.
+constexpr double kLofiOctaves = 5.0;
+/// Fewest audio samples per tank step.
+constexpr int kMinimumStepPeriod = 2;
+/// Delay scale at zero size, and its growth up to full size.
+constexpr double kMinimumDelayScale = 0.1;
+constexpr double kDelayScaleRange = 1.77;
+/// Largest tank rate over its reference that rounding the step period yields.
+constexpr double kMaximumTankRateRatio = 1.25;
 /// Vibrato delay length at the reference rate, in samples.
 constexpr double kReferenceVibDelaySamples = 256.0;
-/// Tank delay lengths at bigness one, in tank steps, in comb order.
+/// Unscaled tank delay lengths at the reference tank rate, in comb order.
 constexpr std::array<double, 12> kBaseDelays{3407.0, 1823.0, 859.0,  331.0,  4801.0, 2909.0,
                                              1153.0, 461.0,  7607.0, 4217.0, 2269.0, 1597.0};
-/// Storage capacity of each comb, in comb order.
-constexpr std::array<int, 12> kCombCapacities{6480, 3660, 1720,  680,  9700, 6000,
-                                              2320, 940,  15220, 8460, 4540, 3200};
 /// One full turn of the vibrato phase.
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
 
@@ -55,7 +65,7 @@ constexpr double kTwoPi = 2.0 * std::numbers::pi;
 }  // namespace
 
 void AmbientReverbProcessor::prepare(const double value, const int) {
-    const auto rate = std::max(1.0, value);
+    rate = std::max(1.0, value);
     tail = static_cast<int>(std::ceil(kTailSeconds * rate));
     overallScale = rate / kReferenceRateHz;
     sqrtOverallScale = std::sqrt(overallScale);
@@ -63,13 +73,17 @@ void AmbientReverbProcessor::prepare(const double value, const int) {
     vibL.assign(static_cast<std::size_t>(delayVib) + 16, 0.0);
     vibR.assign(static_cast<std::size_t>(delayVib) + 16, 0.0);
     for (std::size_t index = 0; index < combs.size(); ++index)
-        combs[index].prepare(kCombCapacities[index]);
+        combs[index].prepare(
+            static_cast<int>(kBaseDelays[index] * (kMinimumDelayScale + kDelayScaleRange) *
+                             kMaximumTankRateRatio) +
+            2);
     wrapper.prepare(rate);
-    replace.prepare(rate, ParameterSmoother::Domain::linear);
+    decay.prepare(rate, ParameterSmoother::Domain::linear);
+    freeze.prepare(rate);
     brightness.prepare(rate, ParameterSmoother::Domain::linear);
     detune.prepare(rate, ParameterSmoother::Domain::linear);
-    derez.prepare(rate, ParameterSmoother::Domain::linear);
-    bigness.prepare(rate, ParameterSmoother::Domain::linear);
+    lofi.prepare(rate, ParameterSmoother::Domain::linear);
+    size.prepare(rate, ParameterSmoother::Domain::linear);
     setCatalogDefaults(*this, reverbAmbientParameters);
     reset();
 }
@@ -77,11 +91,12 @@ void AmbientReverbProcessor::prepare(const double value, const int) {
 void AmbientReverbProcessor::setParameterValues(const std::span<const double> values,
                                                 const std::uint32_t immediateMask) noexcept {
     if (values.size() < reverbAmbientParameters.size()) return;
-    applyParameter(replace, values, kReplace, immediateMask);
+    applyParameter(decay, values, kDecay, immediateMask);
+    freeze.setGoal(values[kFreeze] >= 0.5 ? 1.0 : 0.0);
     applyParameter(brightness, values, kBrightness, immediateMask);
     applyParameter(detune, values, kDetune, immediateMask);
-    applyParameter(derez, values, kDerez, immediateMask);
-    applyParameter(bigness, values, kBigness, immediateMask);
+    applyParameter(lofi, values, kLofi, immediateMask);
+    applyParameter(size, values, kSize, immediateMask);
     ReverbWrapperParams params;
     params.preDelayMs = values[kPreDelayMs];
     params.hpHz = values[kHpHz];
@@ -106,29 +121,32 @@ void AmbientReverbProcessor::process(const InternalEffectBlock& block) noexcept 
 }
 
 void AmbientReverbProcessor::beginTankSegment(const int samples) noexcept {
-    replace.advance(samples);
+    decay.advance(samples);
+    freeze.advance(samples);
     brightness.advance(samples);
     detune.advance(samples);
-    derez.advance(samples);
-    bigness.advance(samples);
-    deriveParameters(replace.value() * 0.01, brightness.value() * 0.01, detune.value() * 0.01,
-                     derez.value() * 0.01, bigness.value() * 0.01);
+    lofi.advance(samples);
+    size.advance(samples);
+    deriveParameters();
 }
 
-void AmbientReverbProcessor::deriveParameters(const double replaceValue,
-                                              const double brightnessValue,
-                                              const double detuneValue, const double derezParam,
-                                              const double bignessValue) noexcept {
-    regen = 0.0625 + ((1.0 - replaceValue) * 0.0625);
-    attenuate = (1.0 - (regen / 0.125)) * 1.333;
-    const auto lowpassBase = brightnessValue + 0.00001;
+void AmbientReverbProcessor::deriveParameters() noexcept {
+    const auto frozen = freeze.value();
+    const auto loopGain = (0.5 + 0.475 * decay.value() * 0.01) * (1.0 - frozen) + frozen;
+    regen = 0.125 * loopGain;
+    attenuate = (1.0 - loopGain) * 1.333;
+    const auto lowpassBase = brightness.value() * 0.01 + 0.00001;
     lowpass = (lowpassBase * lowpassBase) / sqrtOverallScale;
-    drift = detuneValue * detuneValue * detuneValue * 0.001;
-    auto derezRate = std::clamp(derezParam / overallScale, 0.0005, 1.0);
-    derezValue = 1.0 / static_cast<double>(static_cast<int>(1.0 / derezRate));
-    const auto size = (bignessValue * 1.77) + 0.1;
+    const auto detuneAmount = detune.value() * 0.01;
+    drift = detuneAmount * detuneAmount * detuneAmount * 0.001;
+    const auto targetTankRate =
+        kReferenceTankRateHz * std::exp2(-kLofiOctaves * lofi.value() * 0.01);
+    stepPeriod = std::max(kMinimumStepPeriod, static_cast<int>(std::lround(rate / targetTankRate)));
+    const auto tankRateRatio = rate / static_cast<double>(stepPeriod) / kReferenceTankRateHz;
+    const auto delayScale =
+        (kDelayScaleRange * size.value() * 0.01 + kMinimumDelayScale) * tankRateRatio;
     for (std::size_t index = 0; index < delays.size(); ++index)
-        delays[index] = static_cast<int>(kBaseDelays[index] * size);
+        delays[index] = std::max(1, static_cast<int>(kBaseDelays[index] * delayScale));
     maxDelaySteps = delays[8];
 }
 
@@ -166,22 +184,23 @@ void AmbientReverbProcessor::processTankSample(const double inputLeft, const dou
     iirAR = flushDenormal((iirAR * (1.0 - lowpass)) + (right * lowpass));
     right = iirAR;
 
-    bezCycle += derezValue;
-    bezSampL = flushDenormal(bezSampL + ((left + bezInL) * derezValue));
-    bezSampR = flushDenormal(bezSampR + ((right + bezInR) * derezValue));
+    const auto inputGain = 2.0 / static_cast<double>(stepPeriod);
+    bezSampL = flushDenormal(bezSampL + ((left + bezInL) * inputGain));
+    bezSampR = flushDenormal(bezSampR + ((right + bezInR) * inputGain));
     bezInL = left;
     bezInR = right;
-    if (bezCycle > 1.0) {
-        bezCycle = 0.0;
+    if (++stepPhase >= stepPeriod) {
+        stepPhase = 0;
         runTankStep();
     }
 
-    const auto cbL = (bezCL * (1.0 - bezCycle)) + (bezBL * bezCycle);
-    const auto cbR = (bezCR * (1.0 - bezCycle)) + (bezBR * bezCycle);
-    const auto baL = (bezBL * (1.0 - bezCycle)) + (bezAL * bezCycle);
-    const auto baR = (bezBR * (1.0 - bezCycle)) + (bezAR * bezCycle);
-    left = (bezBL + (cbL * (1.0 - bezCycle)) + (baL * bezCycle)) * 0.125;
-    right = (bezBR + (cbR * (1.0 - bezCycle)) + (baR * bezCycle)) * 0.125;
+    const auto position = static_cast<double>(stepPhase) / static_cast<double>(stepPeriod - 1);
+    const auto cbL = (bezCL * (1.0 - position)) + (bezBL * position);
+    const auto cbR = (bezCR * (1.0 - position)) + (bezBR * position);
+    const auto baL = (bezBL * (1.0 - position)) + (bezAL * position);
+    const auto baR = (bezBR * (1.0 - position)) + (bezAR * position);
+    left = (bezBL + (cbL * (1.0 - position)) + (baL * position)) * 0.125;
+    right = (bezBR + (cbR * (1.0 - position)) + (baR * position)) * 0.125;
 
     iirBL = flushDenormal((iirBL * (1.0 - lowpass)) + (left * lowpass));
     wetLeft = iirBL;
@@ -279,40 +298,39 @@ void AmbientReverbProcessor::runTankStep() noexcept {
 
 void AmbientReverbProcessor::advanceSilence(const int numSamples) noexcept {
     if (numSamples <= 0) return;
-    replace.advance(numSamples);
+    decay.advance(numSamples);
+    freeze.advance(numSamples);
     brightness.advance(numSamples);
     detune.advance(numSamples);
-    derez.advance(numSamples);
-    bigness.advance(numSamples);
+    lofi.advance(numSamples);
+    size.advance(numSamples);
     wrapper.advanceSilence(numSamples);
     clearTankBuffers();
-    deriveParameters(replace.value() * 0.01, brightness.value() * 0.01, detune.value() * 0.01,
-                     derez.value() * 0.01, bigness.value() * 0.01);
+    deriveParameters();
     for (auto sample = 0; sample < numSamples; ++sample) {
         vibM += (oldfpd * drift) / overallScale;
         if (vibM > kTwoPi) {
             vibM = 0.0;
             oldfpd = 0.4294967295 + (static_cast<double>(rng.nextUInt32()) * 0.0000000000618);
         }
-        bezCycle += derezValue;
-        if (bezCycle > 1.0) bezCycle = 0.0;
     }
+    stepPhase = (stepPhase + numSamples) % stepPeriod;
 }
 
 void AmbientReverbProcessor::reset() noexcept {
-    replace.snapToTarget();
+    decay.snapToTarget();
+    freeze.snapToGoal();
     brightness.snapToTarget();
     detune.snapToTarget();
-    derez.snapToTarget();
-    bigness.snapToTarget();
+    lofi.snapToTarget();
+    size.snapToTarget();
     wrapper.reset();
     clearTankBuffers();
     rng.reset();
     vibM = 3.0;
     oldfpd = 429496.7295;
-    bezCycle = 1.0;
-    deriveParameters(replace.value() * 0.01, brightness.value() * 0.01, detune.value() * 0.01,
-                     derez.value() * 0.01, bigness.value() * 0.01);
+    stepPhase = 0;
+    deriveParameters();
 }
 
 void AmbientReverbProcessor::clearTankBuffers() noexcept {
