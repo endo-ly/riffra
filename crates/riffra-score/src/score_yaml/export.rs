@@ -1448,7 +1448,7 @@ instruments:
       - id: drum-clip
         native:
           type: clipper
-          params: {boost_db: 4.5, ceiling_db: -0.3, clip_mode: gain_matched}
+          params: {boost_db: 4.5, ceiling_db: -0.3, output_mode: gain_matched}
       - id: bus-tape
         native:
           type: saturator
@@ -1626,7 +1626,7 @@ mix:
             clipper.get("mode").is_none(),
             "a kind without modes declares no mode"
         );
-        assert_eq!(clipper["params"]["clip_mode"], "gain_matched");
+        assert_eq!(clipper["params"]["output_mode"], "gain_matched");
         assert_eq!(
             declarations[9]["native"]["mode"], "tape",
             "a modeful kind always declares its mode, even the default"

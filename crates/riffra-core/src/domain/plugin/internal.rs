@@ -1492,16 +1492,11 @@ fn tremolo_parameters() -> Vec<InternalParameterSpec> {
     ]
 }
 
-const CLIP_MODES: &[&str] = &[
-    "normal",
-    "gain_matched",
-    "clip_only",
-    "afterburner",
-    "explode",
-    "nuke",
-    "apocalypse",
-    "apotheosis",
-];
+const CLIPPER_OUTPUT_MODES: &[&str] = &["normal", "gain_matched", "overshoot"];
+
+const CLIPPER_STAGES: &[&str] = &["1", "2", "3", "4", "5", "6"];
+
+const CLIPPER_STAGE_COUNTS: &[f64] = &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
 
 fn clipper_parameters() -> Vec<InternalParameterSpec> {
     vec![
@@ -1521,7 +1516,21 @@ fn clipper_parameters() -> Vec<InternalParameterSpec> {
             -0.5,
             ParameterCurve::Linear,
         ),
-        choice("clip_mode", "Clip Mode", CLIP_MODES, "normal", false),
+        choice(
+            "output_mode",
+            "Output Mode",
+            CLIPPER_OUTPUT_MODES,
+            "normal",
+            false,
+        ),
+        choice_with_values(
+            "stages",
+            "Stages",
+            CLIPPER_STAGES,
+            CLIPPER_STAGE_COUNTS,
+            "1",
+            false,
+        ),
         number(
             "mix",
             "Mix",
@@ -2156,7 +2165,14 @@ mod tests {
         );
         assert_eq!(
             ids(InternalEffectType::Clipper),
-            ["boost_db", "ceiling_db", "clip_mode", "mix", "output_db"]
+            [
+                "boost_db",
+                "ceiling_db",
+                "output_mode",
+                "stages",
+                "mix",
+                "output_db"
+            ]
         );
         assert_eq!(
             ids(InternalEffectType::Saturator(SaturatorMode::Tape)),

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 #include "effects/InternalEffectTestSupport.h"
@@ -18,6 +19,15 @@ constexpr int kMaximumBlockSize = 512;
 
 const auto kType = test::effectType(InternalEffectKind::clipper);
 
+/// Projection values of the `output_mode` choices.
+constexpr double kNormal = 0.0;
+constexpr double kGainMatched = 1.0;
+constexpr double kOvershoot = 2.0;
+
+constexpr std::array<double, 6> kStageCounts{1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+
+double stagesValue(const double count) { return test::choiceForValue(kType, "stages", count); }
+
 /// First index whose left sample exceeds `floor`, or the buffer size.
 std::size_t firstAudibleIndex(const StereoBuffer& buffer, const double floor) {
     for (std::size_t index = 0; index < buffer.size(); ++index)
@@ -25,12 +35,10 @@ std::size_t firstAudibleIndex(const StereoBuffer& buffer, const double floor) {
     return buffer.size();
 }
 
-/// Renders a sine while the clip mode jumps to `targetMode` at `change`.
-StereoBuffer renderModeSwitch(const double targetMode, const std::size_t change,
-                              const StereoBuffer& input) {
-    const auto initial = test::valuesWith(kType, {{"boost_db", 6.0}, {"ceiling_db", -0.5}});
-    auto changed = initial;
-    changed[test::parameterIndex(kType, "clip_mode")] = targetMode;
+/// Renders `input` while the parameters jump from `initial` to `changed` at
+/// `change`.
+StereoBuffer renderSwitch(const std::vector<double>& initial, const std::vector<double>& changed,
+                          const std::size_t change, const StereoBuffer& input) {
     auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, initial);
     StereoBuffer output(input.size());
     constexpr std::size_t kChunk = 256;
@@ -63,40 +71,76 @@ TEST(ClipperProcessorTest, LimitsThePeakAtTheCeiling) {
 
 TEST(ClipperProcessorTest, DelaysEveryModeBySixSamplesAtEverySampleRate) {
     for (const auto sampleRate : {44'100.0, 48'000.0, 96'000.0, 192'000.0}) {
-        for (auto mode = 0; mode < 8; ++mode) {
-            SCOPED_TRACE(sampleRate);
-            SCOPED_TRACE(mode);
-            const auto values = test::valuesWith(kType, {{"boost_db", 12.0},
-                                                         {"ceiling_db", -1.0},
-                                                         {"clip_mode", static_cast<double>(mode)}});
-            auto effect = test::makeRuntime(kType, sampleRate, kMaximumBlockSize, values);
-            const auto output = test::render(*effect, test::unitImpulse(1024), 256);
+        for (const auto mode : {kNormal, kGainMatched, kOvershoot}) {
+            for (const auto stages : kStageCounts) {
+                SCOPED_TRACE(sampleRate);
+                SCOPED_TRACE(mode);
+                SCOPED_TRACE(stages);
+                const auto values = test::valuesWith(kType, {{"boost_db", 12.0},
+                                                             {"ceiling_db", -1.0},
+                                                             {"output_mode", mode},
+                                                             {"stages", stagesValue(stages)}});
+                auto effect = test::makeRuntime(kType, sampleRate, kMaximumBlockSize, values);
+                const auto output = test::render(*effect, test::unitImpulse(1024), 256);
 
-            EXPECT_EQ(effect->latencySamples(), 6);
-            EXPECT_EQ(firstAudibleIndex(output, 1.0e-6), 6U);
+                EXPECT_EQ(effect->latencySamples(), 6);
+                EXPECT_EQ(firstAudibleIndex(output, 1.0e-6), 6U);
+            }
         }
     }
 }
 
-TEST(ClipperProcessorTest, OutputsTheDelayedOvershootInClipOnlyMode) {
-    // Arrange: a constant input whose overshoot is a constant (DC) level.
-    const auto values =
-        test::valuesWith(kType, {{"boost_db", 12.0}, {"ceiling_db", 0.0}, {"clip_mode", 2.0}});
-    StereoBuffer input(256);
-    std::fill(input.left.begin(), input.left.end(), 1.0f);
-    std::fill(input.right.begin(), input.right.end(), 1.0f);
-    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
+TEST(ClipperProcessorTest, KeepsTheSmallSignalGainInGainMatchedModeAtEveryStageCount) {
+    // Arrange
+    const auto input = test::sine(4096, kSampleRate, 1000.0, 0.01);
 
-    // Act
-    const auto output = test::render(*effect, input, 256);
+    for (const auto stages : kStageCounts) {
+        SCOPED_TRACE(stages);
+        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                        test::valuesWith(kType, {{"boost_db", 12.0},
+                                                                 {"ceiling_db", 0.0},
+                                                                 {"output_mode", kGainMatched},
+                                                                 {"stages", stagesValue(stages)}}));
 
-    // Assert: silence for the six-sample latency, then the overshoot level
-    // (|1 * phi * gain| - phi) * (1 / phi) = gain - 1.
-    for (std::size_t index = 0; index < 6; ++index) EXPECT_EQ(output.left[index], 0.0f);
-    const auto expected = decibelsToGain(12.0) - 1.0;
-    EXPECT_NEAR(output.left[6], expected, 1.0e-3);
-    EXPECT_NEAR(output.left[255], expected, 1.0e-3);
-    EXPECT_GT(test::meanValue(output.left), 1.0);
+        // Act
+        const auto output = test::render(*effect, input, 256);
+
+        // Assert
+        EXPECT_NEAR(test::steadyGainDecibels(input.left, output.left, kSampleRate, 1000.0, 96), 0.0,
+                    0.01);
+    }
+}
+
+TEST(ClipperProcessorTest, OutputsTheSignedOvershootAtEveryStageCount) {
+    // Arrange: whole periods after the latency, so any mean is an offset.
+    constexpr std::size_t kLatency = 6;
+    const auto input = test::sine(4800 + kLatency, kSampleRate, 1000.0, 0.9);
+    const auto gain = decibelsToGain(12.0);
+    const auto ceiling = decibelsToGain(-3.0);
+
+    for (const auto stages : kStageCounts) {
+        SCOPED_TRACE(stages);
+        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                        test::valuesWith(kType, {{"boost_db", 12.0},
+                                                                 {"ceiling_db", -3.0},
+                                                                 {"output_mode", kOvershoot},
+                                                                 {"stages", stagesValue(stages)}}));
+
+        // Act
+        const auto output = test::render(*effect, input, 256);
+
+        // Assert
+        auto difference = 0.0;
+        for (std::size_t index = kLatency; index < output.size(); ++index) {
+            const auto boosted = static_cast<double>(input.left[index - kLatency]) * gain;
+            const auto expected =
+                std::copysign(std::max(0.0, std::abs(boosted) - 1.0), boosted) * ceiling;
+            difference =
+                std::max(difference, std::abs(static_cast<double>(output.left[index]) - expected));
+        }
+        EXPECT_LT(difference, 1.0e-6);
+        EXPECT_NEAR(test::meanValue(output.left), 0.0, 1.0e-6);
+    }
 }
 
 TEST(ClipperProcessorTest, PassesTheDelayedDryAtZeroMix) {
@@ -116,22 +160,24 @@ TEST(ClipperProcessorTest, PassesTheDelayedDryAtZeroMix) {
     EXPECT_EQ(difference, 0.0);
 }
 
-TEST(ClipperProcessorTest, CrossfadesClipModeSwitchesWithoutAClick) {
+TEST(ClipperProcessorTest, CrossfadesModeAndStageSwitchesWithoutAClick) {
     constexpr std::size_t kChangeSample = 4096;
     const auto input = test::sine(16'384, kSampleRate, 1000.0, 0.5);
     const auto initial = test::valuesWith(kType, {{"boost_db", 6.0}, {"ceiling_db", -0.5}});
     auto beforeEffect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, initial);
     const auto before = test::render(*beforeEffect, input, 256);
-    for (const auto targetMode : {2.0, 7.0}) {
-        SCOPED_TRACE(targetMode);
-        const auto output = renderModeSwitch(targetMode, kChangeSample, input);
+    const std::array<std::pair<const char*, double>, 2> switches{
+        {{"output_mode", kOvershoot}, {"stages", stagesValue(6.0)}}};
+    for (const auto& [id, value] : switches) {
+        SCOPED_TRACE(id);
         auto changed = initial;
-        changed[test::parameterIndex(kType, "clip_mode")] = targetMode;
+        changed[test::parameterIndex(kType, id)] = value;
+        const auto output = renderSwitch(initial, changed, kChangeSample, input);
         auto afterEffect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, changed);
         const auto after = test::render(*afterEffect, input, 256);
 
         // The ideal transition blends the two steady outputs along the 15 ms
-        // mode crossfade; only a click in the actual output leaves a
+        // crossfade; only a click in the actual output leaves a
         // high-frequency residual against it.
         StereoBuffer ideal(input.size());
         const auto fadeSamples = 0.015 * kSampleRate;

@@ -251,11 +251,14 @@ inline constexpr std::array<InternalParameterSpec, 6> tremoloParameters {{
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
 
+/// Clipper Stages in label order.
+inline constexpr std::array<double, 6> clipperStagesChoiceValues {{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}};
 /// Clipper parameters in projection index order.
-inline constexpr std::array<InternalParameterSpec, 5> clipperParameters {{
+inline constexpr std::array<InternalParameterSpec, 6> clipperParameters {{
     {"boost_db", "Boost", ParameterUnit::db, 0.0, 18.0, 0.0, ParameterCurve::linear, 0, {}, true},
     {"ceiling_db", "Ceiling", ParameterUnit::db, -12.0, 0.0, -0.5, ParameterCurve::linear, 0, {}, true},
-    {"clip_mode", "Clip Mode", ParameterUnit::discrete, 0.0, 7.0, 0.0, ParameterCurve::discrete, 8, {}, false},
+    {"output_mode", "Output Mode", ParameterUnit::discrete, 0.0, 2.0, 0.0, ParameterCurve::discrete, 3, {}, false},
+    {"stages", "Stages", ParameterUnit::discrete, 0.0, 5.0, 0.0, ParameterCurve::discrete, 6, clipperStagesChoiceValues, false},
     {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};

@@ -8,39 +8,33 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace riffra::effects {
 namespace {
 
 inline constexpr std::size_t kBoostDb = catalogIndex(clipperParameters, "boost_db");
 inline constexpr std::size_t kCeilingDb = catalogIndex(clipperParameters, "ceiling_db");
-inline constexpr std::size_t kClipMode = catalogIndex(clipperParameters, "clip_mode");
+inline constexpr std::size_t kOutputMode = catalogIndex(clipperParameters, "output_mode");
+inline constexpr std::size_t kStages = catalogIndex(clipperParameters, "stages");
 inline constexpr std::size_t kMix = catalogIndex(clipperParameters, "mix");
 inline constexpr std::size_t kOutputDb = catalogIndex(clipperParameters, "output_db");
 
-/// Index of the clip-only mode, whose output is the overshoot taken before
-/// the cascade instead of the cascade output.
-constexpr int kClipOnlyMode = 2;
-/// Index of the gain-matched mode, which divides the cascade gain back out.
-constexpr int kGainMatchedMode = 1;
-
-/// Number of cascade stages one mode runs; every stage delays one sample.
-[[nodiscard]] int stageCountForMode(const int mode) noexcept { return std::max(1, mode - 1); }
-
-/// Padding frames that bring one mode to the fixed six-sample latency. The
-/// clip-only overshoot is taken before the cascade, so it pads all six.
-[[nodiscard]] int paddingForMode(const int mode) noexcept {
-    return mode == kClipOnlyMode ? 6 : 6 - stageCountForMode(mode);
+/// Signed part of one boosted sample above full scale.
+[[nodiscard]] double overshootOf(const double sample) noexcept {
+    return std::copysign(std::max(0.0, std::abs(sample) - 1.0), sample);
 }
 
 }  // namespace
 
 void ClipperProcessor::prepare(const double value, const int) {
-    boostDb.prepare(std::max(1.0, value), ParameterSmoother::Domain::linear);
-    ceilingDb.prepare(std::max(1.0, value), ParameterSmoother::Domain::linear);
-    mix.prepare(std::max(1.0, value), ParameterSmoother::Domain::linear);
-    output.prepare(std::max(1.0, value));
-    fadeTotal = std::max(1, static_cast<int>(std::ceil(kCrossfadeSeconds * std::max(1.0, value))));
+    const auto rate = std::max(1.0, value);
+    boostDb.prepare(rate, ParameterSmoother::Domain::linear);
+    ceilingDb.prepare(rate, ParameterSmoother::Domain::linear);
+    mix.prepare(rate, ParameterSmoother::Domain::linear);
+    output.prepare(rate);
+    voiceFade.prepare(rate);
+    voiceFade.snapTo(1.0);
     setCatalogDefaults(*this, clipperParameters);
     reset();
 }
@@ -52,16 +46,15 @@ void ClipperProcessor::setParameterValues(const std::span<const double> values,
     applyParameter(ceilingDb, values, kCeilingDb, immediateMask);
     applyParameter(mix, values, kMix, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
-    const auto nextMode =
-        static_cast<int>(choiceIndex(clipperParameters[kClipMode], values[kClipMode]));
-    if (nextMode != voices[static_cast<std::size_t>(activeVoice)].mode) {
-        const auto incoming = 1 - activeVoice;
-        auto& voice = voices[static_cast<std::size_t>(incoming)];
-        voice.reset();
-        voice.mode = nextMode;
-        activeVoice = incoming;
-        modeFading = true;
-        fadeElapsed = 0;
+    const Configuration next{
+        static_cast<OutputMode>(choiceIndex(clipperParameters[kOutputMode], values[kOutputMode])),
+        static_cast<std::size_t>(selectedChoiceValue(clipperParameters[kStages], values[kStages]))};
+    if (next != voices[activeVoice].configuration) {
+        activeVoice = 1 - activeVoice;
+        voices[activeVoice].reset();
+        voices[activeVoice].configuration = next;
+        voiceFade.snapTo(0.0);
+        voiceFade.setGoal(1.0);
     }
 }
 
@@ -71,48 +64,35 @@ void ClipperProcessor::beginSegment(const int samples) noexcept {
     mix.advance(samples);
     output.beginSegment(samples);
     boostGain.moveTo(decibelsToGain(boostDb.value()), samples);
-    ceilingGain.moveTo(decibelsToGain(ceilingDb.value()) / kAdClipThreshold, samples);
+    ceilingGain.moveTo(decibelsToGain(ceilingDb.value()), samples);
     mixAmount.moveTo(std::clamp(mix.value() * 0.01, 0.0, 1.0), samples);
 }
 
-std::array<double, 2> ClipperProcessor::processVoice(Voice& voice, const double left,
-                                                     const double right, const double totalGain,
-                                                     const double ceiling) noexcept {
-    const auto stages = stageCountForMode(voice.mode);
-    const auto stageGain = (totalGain - 1.0) / static_cast<double>(stages) + 1.0;
-    auto sampleLeft = left * kAdClipThreshold;
-    auto sampleRight = right * kAdClipThreshold;
-    auto overshootLeft = 0.0;
-    auto overshootRight = 0.0;
-    for (auto stage = 0; stage < stages; ++stage) {
-        if (stageGain != 1.0) {
-            sampleLeft *= stageGain;
-            sampleRight *= stageGain;
-        }
-        if (stage == 0) {
-            overshootLeft = std::max(0.0, std::abs(sampleLeft) - kAdClipThreshold);
-            overshootRight = std::max(0.0, std::abs(sampleRight) - kAdClipThreshold);
-        }
-        const auto processed =
-            voice.stages[static_cast<std::size_t>(stage)].process(sampleLeft, sampleRight);
-        sampleLeft = processed[0];
-        sampleRight = processed[1];
+std::array<double, 2> ClipperProcessor::Voice::process(const double left, const double right,
+                                                       const double totalGain,
+                                                       const double ceiling) noexcept {
+    if (configuration.outputMode == OutputMode::overshoot)
+        return delay(
+            {overshootOf(left * totalGain) * ceiling, overshootOf(right * totalGain) * ceiling},
+            kLatencyFrames);
+    const auto stageGain = (totalGain - 1.0) / static_cast<double>(configuration.stages) + 1.0;
+    auto cascadeGain = 1.0;
+    std::array<double, 2> frame{left * kAdClipThreshold, right * kAdClipThreshold};
+    for (std::size_t stage = 0; stage < configuration.stages; ++stage) {
+        frame = stages[stage].process(frame[0] * stageGain, frame[1] * stageGain);
+        cascadeGain *= stageGain;
     }
-    if (voice.mode == kGainMatchedMode) {
-        sampleLeft /= stageGain;
-        sampleRight /= stageGain;
-    } else if (voice.mode == kClipOnlyMode) {
-        sampleLeft = overshootLeft;
-        sampleRight = overshootRight;
-    }
-    sampleLeft *= ceiling;
-    sampleRight *= ceiling;
-    const auto padding = paddingForMode(voice.mode);
-    if (padding == 0) return {sampleLeft, sampleRight};
-    const auto head = voice.paddingHead;
-    const auto delayed = voice.padding[head];
-    voice.padding[head] = {sampleLeft, sampleRight};
-    voice.paddingHead = head + 1 == static_cast<std::size_t>(padding) ? 0 : head + 1;
+    auto outputGain = ceiling / kAdClipThreshold;
+    if (configuration.outputMode == OutputMode::gainMatched) outputGain /= cascadeGain;
+    return delay({frame[0] * outputGain, frame[1] * outputGain},
+                 kLatencyFrames - configuration.stages);
+}
+
+std::array<double, 2> ClipperProcessor::Voice::delay(const std::array<double, 2>& frame,
+                                                     const std::size_t frames) noexcept {
+    if (frames == 0) return frame;
+    const auto delayed = std::exchange(padding[paddingHead], frame);
+    paddingHead = paddingHead + 1 == frames ? 0 : paddingHead + 1;
     return delayed;
 }
 
@@ -133,16 +113,11 @@ void ClipperProcessor::process(const InternalEffectBlock& block) noexcept {
             const auto trim = output.next();
             const auto inputLeft = block.inputSample(0, index);
             const auto inputRight = block.inputSample(1, index);
-            auto wet = processVoice(voices[static_cast<std::size_t>(activeVoice)], inputLeft,
-                                    inputRight, totalGain, ceiling);
-            if (modeFading) {
-                const auto blend = std::min(
-                    1.0, static_cast<double>(fadeElapsed) / static_cast<double>(fadeTotal));
-                ++fadeElapsed;
-                if (fadeElapsed >= fadeTotal) modeFading = false;
+            auto wet = voices[activeVoice].process(inputLeft, inputRight, totalGain, ceiling);
+            const auto blend = voiceFade.advance(1);
+            if (blend < 1.0) {
                 const auto outgoing =
-                    processVoice(voices[static_cast<std::size_t>(1 - activeVoice)], inputLeft,
-                                 inputRight, totalGain, ceiling);
+                    voices[1 - activeVoice].process(inputLeft, inputRight, totalGain, ceiling);
                 wet = {outgoing[0] + (wet[0] - outgoing[0]) * blend,
                        outgoing[1] + (wet[1] - outgoing[1]) * blend};
             }
@@ -166,11 +141,10 @@ void ClipperProcessor::advanceSilence(const int numSamples) noexcept {
     mix.advance(numSamples);
     output.advanceSilence(numSamples);
     boostGain.snapTo(decibelsToGain(boostDb.value()));
-    ceilingGain.snapTo(decibelsToGain(ceilingDb.value()) / kAdClipThreshold);
+    ceilingGain.snapTo(decibelsToGain(ceilingDb.value()));
     mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
     for (auto& voice : voices) voice.reset();
-    modeFading = false;
-    fadeElapsed = 0;
+    voiceFade.advance(numSamples);
 }
 
 void ClipperProcessor::reset() noexcept {
@@ -179,11 +153,10 @@ void ClipperProcessor::reset() noexcept {
     mix.snapToTarget();
     output.snapToTarget();
     boostGain.snapTo(decibelsToGain(boostDb.value()));
-    ceilingGain.snapTo(decibelsToGain(ceilingDb.value()) / kAdClipThreshold);
+    ceilingGain.snapTo(decibelsToGain(ceilingDb.value()));
     mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
     for (auto& voice : voices) voice.reset();
-    modeFading = false;
-    fadeElapsed = 0;
+    voiceFade.snapToGoal();
 }
 
 }  // namespace riffra::effects
