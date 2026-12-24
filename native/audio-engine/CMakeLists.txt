@@ -173,6 +173,8 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/airwindows/DriveSaturatorProcessor.h
   src/effects/airwindows/PlateReverbProcessor.cpp
   src/effects/airwindows/PlateReverbProcessor.h
+  src/effects/airwindows/RoomReverbProcessor.cpp
+  src/effects/airwindows/RoomReverbProcessor.h
   src/effects/airwindows/TapeSaturatorProcessor.cpp
   src/effects/airwindows/TapeSaturatorProcessor.h
   src/effects/airwindows/WavefoldSaturatorProcessor.cpp
@@ -591,6 +593,7 @@ if(BUILD_TESTING)
     tests/effects/LimiterProcessorTest.cpp
     tests/effects/PhaserProcessorTest.cpp
     tests/effects/PlateReverbProcessorTest.cpp
+    tests/effects/RoomReverbProcessorTest.cpp
     tests/effects/TapeSaturatorProcessorTest.cpp
     tests/effects/TransientShaperProcessorTest.cpp
     tests/effects/TremoloProcessorTest.cpp

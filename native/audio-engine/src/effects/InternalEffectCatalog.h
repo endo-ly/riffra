@@ -33,7 +33,7 @@ enum class InternalEffectKind {
 };
 
 /// Mode of a mode-carrying family; `none` for a family without modes.
-enum class InternalEffectMode { none, clean, character, tape, drive, wavefold, plate, ambient };
+enum class InternalEffectMode { none, clean, character, tape, drive, wavefold, plate, room, ambient };
 
 /// Catalog identity of one internal effect. A mode selects a catalog whose
 /// parameters differ from its siblings.
@@ -313,6 +313,19 @@ inline constexpr std::array<InternalParameterSpec, 6> reverbPlateParameters {{
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
 
+/// Room Reverb parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 9> reverbRoomParameters {{
+    {"pre_delay_ms", "Pre-Delay", ParameterUnit::ms, 0.0, 250.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"decay", "Decay", ParameterUnit::percent, 0.0, 100.0, 30.0, ParameterCurve::linear, 0, {}, true},
+    {"damping", "Damping", ParameterUnit::percent, 0.0, 100.0, 40.0, ParameterCurve::linear, 0, {}, true},
+    {"distance", "Distance", ParameterUnit::percent, 0.0, 100.0, 40.0, ParameterCurve::linear, 0, {}, false},
+    {"early_level", "Early Level", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"hp_hz", "HPF", ParameterUnit::hz, 20.0, 2000.0, 100.0, ParameterCurve::log2, 0, {}, true},
+    {"lp_hz", "LPF", ParameterUnit::hz, 500.0, 20000.0, 12000.0, ParameterCurve::log2, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 20.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
 /// Reverb parameters in projection index order.
 inline constexpr std::array<InternalParameterSpec, 11> reverbAmbientParameters {{
     {"pre_delay_ms", "Pre-Delay", ParameterUnit::ms, 0.0, 250.0, 20.0, ParameterCurve::linear, 0, {}, true},
@@ -346,7 +359,7 @@ struct InternalEffectSpec final {
     std::span<const InternalParameterSpec> parameters;
 };
 
-inline constexpr std::array<InternalEffectSpec, 20> internalEffectCatalog{{
+inline constexpr std::array<InternalEffectSpec, 21> internalEffectCatalog{{
     {{InternalEffectKind::eq, InternalEffectMode::none}, "eq", "EQ", false, false, eqParameters},
     {{InternalEffectKind::compressor, InternalEffectMode::clean}, "compressor:clean", "Compressor", true, true, compressorCleanParameters},
     {{InternalEffectKind::compressor, InternalEffectMode::character}, "compressor:character", "Compressor", false, true, compressorCharacterParameters},
@@ -365,6 +378,7 @@ inline constexpr std::array<InternalEffectSpec, 20> internalEffectCatalog{{
     {{InternalEffectKind::saturator, InternalEffectMode::wavefold}, "saturator:wavefold", "Saturator", false, false, saturatorWavefoldParameters},
     {{InternalEffectKind::bitcrusher, InternalEffectMode::none}, "bitcrusher", "Bitcrusher", false, false, bitcrusherParameters},
     {{InternalEffectKind::reverb, InternalEffectMode::plate}, "reverb:plate", "Reverb", false, false, reverbPlateParameters},
+    {{InternalEffectKind::reverb, InternalEffectMode::room}, "reverb:room", "Room Reverb", false, false, reverbRoomParameters},
     {{InternalEffectKind::reverb, InternalEffectMode::ambient}, "reverb:ambient", "Reverb", false, false, reverbAmbientParameters},
     {{InternalEffectKind::chorus, InternalEffectMode::none}, "chorus", "Chorus", false, false, chorusParameters},
 }};

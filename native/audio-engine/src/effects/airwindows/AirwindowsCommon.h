@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 
 #include "../InternalDspPrimitives.h"
 #include "../InternalEffectProcessor.h"
@@ -116,6 +118,24 @@ struct ReverbWrapperParams final {
     double outputDb = 0.0;
 };
 
+/// Catalog indices of the reverb wrapper parameters.
+struct ReverbWrapperIndices final {
+    std::size_t preDelayMs = 0;
+    std::size_t hpHz = 0;
+    std::size_t lpHz = 0;
+    std::size_t mix = 0;
+    std::size_t outputDb = 0;
+};
+
+/// Compile-time wrapper parameter indices of one reverb catalog entry.
+template <std::size_t Size>
+consteval ReverbWrapperIndices reverbWrapperIndices(
+    const std::array<InternalParameterSpec, Size>& parameters) {
+    return {catalogIndex(parameters, "pre_delay_ms"), catalogIndex(parameters, "hp_hz"),
+            catalogIndex(parameters, "lp_hz"), catalogIndex(parameters, "mix"),
+            catalogIndex(parameters, "output_db")};
+}
+
 /// Which reverb wrapper parameters snap instead of smoothing.
 struct ReverbWrapperImmediate final {
     bool preDelay = false;
@@ -123,6 +143,31 @@ struct ReverbWrapperImmediate final {
     bool lp = false;
     bool mix = false;
     bool output = false;
+};
+
+/// Tracks how many tank steps ago a tank delay last took an audible value.
+class TankActivity final {
+public:
+    void beginStep() noexcept { ++steps; }
+
+    /// Records one value written to a tank delay in the current step.
+    void track(const double value) noexcept {
+        if (std::abs(value) > kLoudThreshold) lastLoudStep = steps;
+    }
+
+    /// Whether an audible value was written within the last `delaySteps` steps.
+    [[nodiscard]] bool pendingWithin(const int delaySteps) const noexcept {
+        return steps - lastLoudStep <= delaySteps;
+    }
+
+    void reset() noexcept { *this = {}; }
+
+private:
+    /// Magnitude above which a tank write keeps the processor awake.
+    static constexpr double kLoudThreshold = 1.0e-6;
+
+    std::int64_t steps = 0;
+    std::int64_t lastLoudStep = -(std::int64_t{1} << 40);
 };
 
 /// Pre-delay, wet filtering, dry/wet blend, and output trim around a reverb
@@ -172,6 +217,18 @@ public:
         else
             mix.setTarget(params.mixPercent);
         output.setTarget(params.outputDb, immediate.output);
+    }
+
+    /// Applies the wrapper parameters of one catalog projection.
+    void setTargets(const std::span<const double> values, const ReverbWrapperIndices& indices,
+                    const std::uint32_t immediateMask) noexcept {
+        setTargets(
+            {values[indices.preDelayMs], values[indices.hpHz], values[indices.lpHz],
+             values[indices.mix], values[indices.outputDb]},
+            {isImmediate(immediateMask, indices.preDelayMs),
+             isImmediate(immediateMask, indices.hpHz), isImmediate(immediateMask, indices.lpHz),
+             isImmediate(immediateMask, indices.mix),
+             isImmediate(immediateMask, indices.outputDb)});
     }
 
     /// Runs pre-delay, then `processTankSample`, then the wet filters, the

@@ -3889,6 +3889,7 @@
       "type": "string",
       "enum": [
         "plate",
+        "room",
         "ambient"
       ],
       "description": "Room law of the native reverb."

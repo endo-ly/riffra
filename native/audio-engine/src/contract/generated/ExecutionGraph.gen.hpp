@@ -99,7 +99,7 @@ struct GraphPluginState final {
     std::optional<std::uint64_t> acknowledgedEditToken{};
 };
 
-enum class ReverbMode { plate, ambient };
+enum class ReverbMode { plate, room, ambient };
 
 enum class SaturatorMode { tape, drive, wavefold };
 

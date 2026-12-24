@@ -523,6 +523,26 @@
               0.0,
               0.0
             ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-reverb-room",
+            "effectType": {
+              "kind": "reverb",
+              "mode": "room"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              0.0,
+              30.0,
+              40.0,
+              40.0,
+              50.0,
+              100.0,
+              12000.0,
+              20.0,
+              0.0
+            ]
           }
         ],
         "instrument": {

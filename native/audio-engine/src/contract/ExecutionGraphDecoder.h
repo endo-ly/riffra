@@ -131,6 +131,8 @@ inline InternalEffectModeSpec projectReverbMode(const wire::ReverbMode mode) noe
     switch (mode) {
         case wire::ReverbMode::plate:
             return InternalEffectModeSpec::plate;
+        case wire::ReverbMode::room:
+            return InternalEffectModeSpec::room;
         case wire::ReverbMode::ambient:
             return InternalEffectModeSpec::ambient;
     }

@@ -3,4 +3,4 @@
 /**
  * Room law of the native reverb.
  */
-export type ReverbMode = "plate" | "ambient";
+export type ReverbMode = "plate" | "room" | "ambient";

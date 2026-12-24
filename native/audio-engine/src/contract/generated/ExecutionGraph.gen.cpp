@@ -1495,6 +1495,10 @@ bool decodeReverbMode(const juce::var& value, const juce::String& path, ReverbMo
         output = ReverbMode::plate;
         return true;
     }
+    if (text == "room") {
+        output = ReverbMode::room;
+        return true;
+    }
     if (text == "ambient") {
         output = ReverbMode::ambient;
         return true;
@@ -1506,6 +1510,8 @@ juce::var encodeReverbMode(const ReverbMode& value) {
     switch (value) {
         case ReverbMode::plate:
             return juce::var("plate");
+        case ReverbMode::room:
+            return juce::var("room");
         case ReverbMode::ambient:
             return juce::var("ambient");
     }

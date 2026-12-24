@@ -29,7 +29,7 @@ export const NATIVE_EFFECTS: readonly NativeEffectChoice[] = [
 export const NATIVE_EFFECT_MODES = {
   compressor: ['clean', 'character'],
   saturator: ['tape', 'drive', 'wavefold'],
-  reverb: ['plate', 'ambient'],
+  reverb: ['plate', 'room', 'ambient'],
 } as const satisfies {
   compressor: readonly CompressorMode[];
   saturator: readonly SaturatorMode[];

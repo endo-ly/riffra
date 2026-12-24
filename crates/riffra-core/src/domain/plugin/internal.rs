@@ -67,6 +67,7 @@ pub enum SaturatorMode {
 #[serde(rename_all = "snake_case")]
 pub enum ReverbMode {
     Plate,
+    Room,
     Ambient,
 }
 
@@ -167,6 +168,7 @@ impl InternalEffectType {
             Self::Saturator(SaturatorMode::Drive) => Some("drive"),
             Self::Saturator(SaturatorMode::Wavefold) => Some("wavefold"),
             Self::Reverb(ReverbMode::Plate) => Some("plate"),
+            Self::Reverb(ReverbMode::Room) => Some("room"),
             Self::Reverb(ReverbMode::Ambient) => Some("ambient"),
             Self::Eq
             | Self::Gate
@@ -193,6 +195,7 @@ impl InternalEffectType {
             Self::Saturator(SaturatorMode::Drive) => "saturator:drive",
             Self::Saturator(SaturatorMode::Wavefold) => "saturator:wavefold",
             Self::Reverb(ReverbMode::Plate) => "reverb:plate",
+            Self::Reverb(ReverbMode::Room) => "reverb:room",
             Self::Reverb(ReverbMode::Ambient) => "reverb:ambient",
             Self::Eq
             | Self::Gate
@@ -475,7 +478,7 @@ impl InternalEffect {
 
 /// The parameter tables of every native effect.
 pub struct InternalEffectCatalog {
-    specs: [InternalEffectSpec; 20],
+    specs: [InternalEffectSpec; 21],
 }
 
 static CATALOG: LazyLock<InternalEffectCatalog> = LazyLock::new(InternalEffectCatalog::build);
@@ -645,6 +648,13 @@ impl InternalEffectCatalog {
                     supports_sidechain: false,
                     reports_gain_reduction: false,
                     parameters: reverb_plate_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Reverb(ReverbMode::Room),
+                    display_name: "Room Reverb",
+                    supports_sidechain: false,
+                    reports_gain_reduction: false,
+                    parameters: reverb_room_parameters(),
                 },
                 InternalEffectSpec {
                     effect_type: InternalEffectType::Reverb(ReverbMode::Ambient),
@@ -1855,6 +1865,86 @@ fn reverb_plate_parameters() -> Vec<InternalParameterSpec> {
     ]
 }
 
+fn reverb_room_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "pre_delay_ms",
+            "Pre-Delay",
+            ParameterUnit::Ms,
+            (0.0, 250.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "decay",
+            "Decay",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            30.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "damping",
+            "Damping",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            40.0,
+            ParameterCurve::Linear,
+        ),
+        InternalParameterSpec {
+            automatable: false,
+            ..number(
+                "distance",
+                "Distance",
+                ParameterUnit::Percent,
+                (0.0, 100.0),
+                40.0,
+                ParameterCurve::Linear,
+            )
+        },
+        number(
+            "early_level",
+            "Early Level",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "hp_hz",
+            "HPF",
+            ParameterUnit::Hz,
+            (20.0, 2000.0),
+            100.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "lp_hz",
+            "LPF",
+            ParameterUnit::Hz,
+            (500.0, 20000.0),
+            12000.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            20.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
 fn reverb_ambient_parameters() -> Vec<InternalParameterSpec> {
     vec![
         number(
@@ -2214,6 +2304,20 @@ mod tests {
             ]
         );
         assert_eq!(
+            ids(InternalEffectType::Reverb(ReverbMode::Room)),
+            [
+                "pre_delay_ms",
+                "decay",
+                "damping",
+                "distance",
+                "early_level",
+                "hp_hz",
+                "lp_hz",
+                "mix",
+                "output_db",
+            ]
+        );
+        assert_eq!(
             ids(InternalEffectType::Reverb(ReverbMode::Ambient)),
             [
                 "pre_delay_ms",
@@ -2336,6 +2440,7 @@ mod tests {
                 InternalEffectType::Saturator(SaturatorMode::Wavefold),
                 InternalEffectType::Bitcrusher,
                 InternalEffectType::Reverb(ReverbMode::Plate),
+                InternalEffectType::Reverb(ReverbMode::Room),
                 InternalEffectType::Reverb(ReverbMode::Ambient),
                 InternalEffectType::Chorus,
             ]
@@ -2374,6 +2479,7 @@ mod tests {
             InternalEffectType::Saturator(SaturatorMode::Wavefold),
             InternalEffectType::Bitcrusher,
             InternalEffectType::Reverb(ReverbMode::Plate),
+            InternalEffectType::Reverb(ReverbMode::Room),
             InternalEffectType::Reverb(ReverbMode::Ambient),
             InternalEffectType::Chorus,
         ] {
@@ -2396,6 +2502,7 @@ mod tests {
             ),
             (InternalEffectType::Bitcrusher, "Bitcrusher"),
             (InternalEffectType::Reverb(ReverbMode::Plate), "Reverb"),
+            (InternalEffectType::Reverb(ReverbMode::Room), "Room Reverb"),
             (InternalEffectType::Chorus, "Chorus"),
         ] {
             assert_eq!(InternalEffectCatalog::display_name(effect_type), name);
@@ -2649,7 +2756,7 @@ enum class InternalEffectKind {
 };
 
 /// Mode of a mode-carrying family; `none` for a family without modes.
-enum class InternalEffectMode { none, clean, character, tape, drive, wavefold, plate, ambient };
+enum class InternalEffectMode { none, clean, character, tape, drive, wavefold, plate, room, ambient };
 
 /// Catalog identity of one internal effect. A mode selects a catalog whose
 /// parameters differ from its siblings.
@@ -2749,6 +2856,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
                 "InternalEffectMode::wavefold"
             }
             InternalEffectType::Reverb(ReverbMode::Plate) => "InternalEffectMode::plate",
+            InternalEffectType::Reverb(ReverbMode::Room) => "InternalEffectMode::room",
             InternalEffectType::Reverb(ReverbMode::Ambient) => "InternalEffectMode::ambient",
             InternalEffectType::Eq
             | InternalEffectType::Gate
@@ -2823,6 +2931,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             InternalEffectType::Saturator(SaturatorMode::Wavefold) => "saturatorWavefold",
             InternalEffectType::Bitcrusher => "bitcrusher",
             InternalEffectType::Reverb(ReverbMode::Plate) => "reverbPlate",
+            InternalEffectType::Reverb(ReverbMode::Room) => "reverbRoom",
             InternalEffectType::Reverb(ReverbMode::Ambient) => "reverbAmbient",
             InternalEffectType::Chorus => "chorus",
         }

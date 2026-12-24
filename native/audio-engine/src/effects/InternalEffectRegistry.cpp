@@ -21,6 +21,7 @@
 #include "airwindows/ClipperProcessor.h"
 #include "airwindows/DriveSaturatorProcessor.h"
 #include "airwindows/PlateReverbProcessor.h"
+#include "airwindows/RoomReverbProcessor.h"
 #include "airwindows/TapeSaturatorProcessor.h"
 #include "airwindows/WavefoldSaturatorProcessor.h"
 
@@ -101,6 +102,9 @@ namespace {
         case InternalEffectModeSpec::plate:
             result.mode = InternalEffectMode::plate;
             break;
+        case InternalEffectModeSpec::room:
+            result.mode = InternalEffectMode::room;
+            break;
         case InternalEffectModeSpec::ambient:
             result.mode = InternalEffectMode::ambient;
             break;
@@ -166,6 +170,8 @@ std::unique_ptr<InternalEffectProcessor> createProcessor(const InternalEffectSpe
             switch (spec.type.mode) {
                 case InternalEffectMode::plate:
                     return std::make_unique<PlateReverbProcessor>();
+                case InternalEffectMode::room:
+                    return std::make_unique<RoomReverbProcessor>();
                 case InternalEffectMode::ambient:
                     return std::make_unique<AmbientReverbProcessor>();
                 default:

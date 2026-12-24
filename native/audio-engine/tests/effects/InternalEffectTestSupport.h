@@ -96,6 +96,9 @@ namespace riffra::effects::test {
         case InternalEffectMode::plate:
             projected.mode = InternalEffectModeSpec::plate;
             break;
+        case InternalEffectMode::room:
+            projected.mode = InternalEffectModeSpec::room;
+            break;
         case InternalEffectMode::ambient:
             projected.mode = InternalEffectModeSpec::ambient;
             break;

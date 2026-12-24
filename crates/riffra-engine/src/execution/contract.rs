@@ -626,6 +626,16 @@ mod tests {
                         bypassed: false,
                         parameter_values: vec![0.0, 4.0, 10.0, 50.0, 0.0, 0.0],
                     },
+                    GraphEffectDevice::Internal {
+                        id: device_id_value("fx-reverb-room"),
+                        effect_type: riffra_core::InternalEffectType::Reverb(
+                            riffra_core::ReverbMode::Room,
+                        ),
+                        bypassed: false,
+                        parameter_values: vec![
+                            0.0, 30.0, 40.0, 40.0, 50.0, 100.0, 12000.0, 20.0, 0.0,
+                        ],
+                    },
                 ],
                 instrument,
                 audio_clips,
