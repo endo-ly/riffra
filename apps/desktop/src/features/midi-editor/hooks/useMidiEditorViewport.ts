@@ -11,8 +11,14 @@ import { flushSync } from 'react-dom';
 import type { MidiClip } from '@/model/generated';
 import { LANE_LABEL_WIDTH, PITCH_HIGH } from '@/features/midi-editor/model/pitch-grid';
 import { toViewportStep, visibleLaneRange } from '@/features/midi-editor/model/visible-range';
+import { usePlaybackFrame } from '@/session';
 import { scrollWheelVertically } from '@/shared/input';
-import { applyProgrammaticScroll } from '@/shared/dom/scroll';
+import {
+  applyProgrammaticScroll,
+  FOLLOW_LINE_RATIO,
+  readFollowScroll,
+  writeFollowScroll,
+} from '@/shared/dom/scroll';
 
 const ZOOM_STEP = 1.25;
 // The minimum fits a few minutes of clip on one screen.
@@ -161,24 +167,16 @@ export function useMidiEditorViewport(
   useEffect(() => {
     const viewport = laneViewportRef.current;
     if (!viewport) return;
-    let frame = 0;
     const onScroll = () => {
       if (programmaticScrollRef.current) {
         programmaticScrollRef.current = false;
       } else {
         followPausedRef.current = true;
       }
-      if (frame) cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        syncScrollFrame(viewport.scrollLeft);
-      });
+      syncScrollFrame(viewport.scrollLeft);
     };
     viewport.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      viewport.removeEventListener('scroll', onScroll);
-      if (frame) cancelAnimationFrame(frame);
-    };
+    return () => viewport.removeEventListener('scroll', onScroll);
   }, [hasClip, syncScrollFrame]);
 
   // Narrower content can leave the browser at another scroll position.
@@ -224,47 +222,20 @@ export function useMidiEditorViewport(
   // line the view scrolls continuously to keep it there. A manual scroll pauses
   // the follow while the playhead stays in view; when it leaves the viewport the
   // follow resumes automatically.
-  useEffect(() => {
-    if (!playing || !hasClip) return;
+  usePlaybackFrame(() => {
     const viewport = laneViewportRef.current;
     if (!viewport) return;
-    let frame = requestAnimationFrame(function follow() {
-      // Read the scroll position before the frame writes anything to the DOM.
-      const left = viewport.scrollLeft;
-      const width = viewport.clientWidth;
+    const tick = playheadTickRef.current - clipStartTick;
+    previousPlayheadTickRef.current = tick;
+    const headX = LANE_LABEL_WIDTH + tick * pixelsPerTick;
+    const followScroll = readFollowScroll(viewport, headX, followPausedRef);
+    const target = tick >= 0 && tick <= visibleTicks ? followScroll : null;
+    return () => {
+      if (target !== null) writeFollowScroll(viewport, target, programmaticScrollRef);
       updatePlayhead();
-      const tick = playheadTickRef.current - clipStartTick;
-      previousPlayheadTickRef.current = tick;
-      const headX = LANE_LABEL_WIDTH + tick * pixelsPerTick;
-      const followOffset = width * 0.32;
-      if (followPausedRef.current) {
-        if (headX < left || headX > left + width) {
-          followPausedRef.current = false;
-        }
-      }
-      const inClip = tick >= 0 && tick <= visibleTicks;
-      let scrollLeft = left;
-      if (inClip && !followPausedRef.current && (headX < left || headX >= left + followOffset)) {
-        scrollLeft = Math.max(0, headX - followOffset);
-        if (Math.round(scrollLeft) !== Math.round(left)) {
-          applyProgrammaticScroll(viewport, 'scrollLeft', scrollLeft, programmaticScrollRef);
-          scrollLeft = viewport.scrollLeft;
-        }
-      }
-      syncScrollFrame(scrollLeft);
-      frame = requestAnimationFrame(follow);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [
-    clipStartTick,
-    hasClip,
-    pixelsPerTick,
-    playheadTickRef,
-    playing,
-    syncScrollFrame,
-    updatePlayhead,
-    visibleTicks,
-  ]);
+      if (target !== null) syncScrollFrame(target);
+    };
+  });
 
   // Outside playback the position advances only through seeks, so re-sync the
   // playhead elements whenever a React render publishes a new position.
@@ -290,7 +261,7 @@ export function useMidiEditorViewport(
       applyProgrammaticScroll(
         viewport,
         'scrollLeft',
-        headX - viewport.clientWidth * 0.32,
+        headX - viewport.clientWidth * FOLLOW_LINE_RATIO,
         programmaticScrollRef,
       );
       syncScrollContent(viewport.scrollLeft);

@@ -29,7 +29,14 @@ function audioNeedsImmediateUpdate(previous: AudioStatus, next: AudioStatus): bo
   );
 }
 
-export function bindSessionRuntime({ api, store, meters, queries, actions }: Session): () => void {
+export function bindSessionRuntime({
+  api,
+  store,
+  meters,
+  playbackFrames,
+  queries,
+  actions,
+}: Session): () => void {
   let disposed = false;
   let hostUnlisten: (() => void) | null = null;
   let startupUnlisten: (() => void) | null = null;
@@ -129,6 +136,7 @@ export function bindSessionRuntime({ api, store, meters, queries, actions }: Ses
     const current = mirror();
     if (!clockRunning() || current.bootstrap.kind !== 'ready') return;
     actions.transport.advance(now, current.bootstrap.boot.canonical.session.arrangement.timebase);
+    playbackFrames.run();
     if (clockRunning() && frame === 0) frame = requestAnimationFrame(animate);
   };
 

@@ -4,9 +4,14 @@ import {
   TRACK_HEADER_WIDTH,
   BASE_PIXELS_PER_QUARTER,
 } from '@/features/timeline/model/timeline-layout';
-import { useMirror, useSessionSnapshot } from '@/session';
+import { useMirror, usePlaybackFrame, useSessionSnapshot } from '@/session';
 import { scrollWheelVertically } from '@/shared/input';
-import { applyProgrammaticScroll } from '@/shared/dom/scroll';
+import {
+  applyProgrammaticScroll,
+  FOLLOW_LINE_RATIO,
+  readFollowScroll,
+  writeFollowScroll,
+} from '@/shared/dom/scroll';
 
 interface UseTimelineViewportOptions {
   timebase: ProjectTimebase;
@@ -16,12 +21,10 @@ interface UseTimelineViewportOptions {
 // 10% fits a few minutes of song on one screen; 1600% gives a quarter note 384 px.
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 16;
-const FOLLOW_LINE_RATIO = 0.32;
 const WHEEL_PIXELS_PER_NOTCH = 40;
 
 export function useTimelineViewport({ timebase, displayTickRef }: UseTimelineViewportOptions) {
   const snapshot = useSessionSnapshot();
-  const playing = useMirror((mirror) => mirror.transportStatus?.state === 'playing');
   const discontinuity = useMirror((mirror) => mirror.transportStatus?.discontinuity ?? null);
   const [zoom, setZoom] = useState(1);
   const rulerRef = useRef<HTMLDivElement>(null);
@@ -105,33 +108,14 @@ export function useTimelineViewport({ timebase, displayTickRef }: UseTimelineVie
   // line the view scrolls continuously to keep it there. A manual scroll pauses
   // the follow while the playhead stays in view; when it leaves the viewport the
   // follow resumes automatically.
-  useEffect(() => {
-    if (!playing) return;
+  usePlaybackFrame(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    let frame = 0;
-    const update = () => {
-      const playheadX = TRACK_HEADER_WIDTH + displayTickRef.current * pixelsPerTick;
-      const left = scroller.scrollLeft;
-      const followOffset = scroller.clientWidth * FOLLOW_LINE_RATIO;
-      if (followPausedRef.current) {
-        if (playheadX < left || playheadX > left + scroller.clientWidth) {
-          followPausedRef.current = false;
-        }
-      }
-      if (!followPausedRef.current && (playheadX < left || playheadX >= left + followOffset)) {
-        applyProgrammaticScroll(
-          scroller,
-          'scrollLeft',
-          playheadX - followOffset,
-          programmaticScrollRef,
-        );
-      }
-      frame = requestAnimationFrame(update);
-    };
-    frame = requestAnimationFrame(update);
-    return () => cancelAnimationFrame(frame);
-  }, [displayTickRef, pixelsPerTick, playing]);
+    const playheadX = TRACK_HEADER_WIDTH + displayTickRef.current * pixelsPerTick;
+    const target = readFollowScroll(scroller, playheadX, followPausedRef);
+    if (target === null) return;
+    return () => writeFollowScroll(scroller, target, programmaticScrollRef);
+  });
 
   useEffect(() => {
     const scroller = scrollerRef.current;

@@ -552,6 +552,7 @@ describe('TimelineView', () => {
       const { container } = renderWorkspace(api);
       const scroller = container.querySelector('[class*="scroller"]') as HTMLDivElement;
       Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 800 });
+      Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 2_000 });
 
       await act(async () => {
         api.emitTransportStatus({ state: 'playing', timelineTick: 8_000, discontinuity: 1 });

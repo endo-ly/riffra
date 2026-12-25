@@ -61,6 +61,39 @@ it('runs the playhead clock only during playback and stops it on pause or dispos
   expect(advance).toHaveBeenCalledTimes(calls);
 });
 
+it('finishes every read of a playback frame before the first write and survives a failing view', async () => {
+  // Arrange
+  const { api, session } = setup();
+  const reportError = vi.fn();
+  vi.stubGlobal('reportError', reportError);
+  unbind = bindSessionRuntime(session);
+  await vi.advanceTimersByTimeAsync(0);
+  const steps: string[] = [];
+  const failure = new Error('view failed');
+  const view = (name: string) => () => {
+    steps.push(`read ${name}`);
+    return () => {
+      steps.push(`write ${name}`);
+    };
+  };
+  session.playbackFrames.subscribe(view('a'));
+  session.playbackFrames.subscribe(() => {
+    throw failure;
+  });
+  const unsubscribe = session.playbackFrames.subscribe(view('b'));
+
+  // Act
+  api.emitTransportStatus({ state: 'playing' });
+  vi.advanceTimersToNextFrame();
+  unsubscribe();
+  vi.advanceTimersToNextFrame();
+  vi.unstubAllGlobals();
+
+  // Assert
+  expect(steps).toEqual(['read a', 'read b', 'write a', 'write b', 'read a', 'write a']);
+  expect(reportError).toHaveBeenCalledWith(failure);
+});
+
 it('rejects old Project reads when the active Project changes', async () => {
   const { api, session, mirror } = setup();
   let resolveAudio!: (status: AudioStatus) => void;

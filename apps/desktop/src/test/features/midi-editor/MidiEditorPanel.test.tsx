@@ -485,6 +485,7 @@ describe('MidiEditorPanel', () => {
     await screen.findByLabelText('MIDI Editor');
     const viewport = document.querySelector('[data-midi-pitch-viewport]') as HTMLDivElement;
     Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 800 });
+    Object.defineProperty(viewport, 'scrollWidth', { configurable: true, value: 2_000 });
 
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'performance'] });
     try {
