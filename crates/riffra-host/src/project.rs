@@ -172,7 +172,7 @@ pub fn export(
         assets,
         instrument_snapshots,
     };
-    let payload = serde_json::to_vec_pretty(&manifest)
+    let payload = serde_json::to_vec(&manifest)
         .map_err(|error| format!("Project manifest could not be encoded: {error}"))?;
     let mut packaged_session = session.clone();
     if let Some(source) = packaged_session.score_source.as_mut() {

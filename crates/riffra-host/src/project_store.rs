@@ -347,7 +347,7 @@ impl ProjectStore {
     fn persist_workspace(&self, project_id: &str) -> io::Result<()> {
         validate_project_id(project_id).map_err(invalid_data)?;
         let workspace = self.data_root.join(WORKSPACE_FILE);
-        let payload = serde_json::to_vec_pretty(&WorkspaceState {
+        let payload = serde_json::to_vec(&WorkspaceState {
             active_project_id: project_id.to_owned(),
         })
         .map_err(invalid_data)?;

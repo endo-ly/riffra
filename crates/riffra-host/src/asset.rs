@@ -661,7 +661,7 @@ pub fn resolve_content_locations(
             .collect::<Vec<_>>()
             .join(",");
         let mut statement = connection
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "SELECT id, content_location FROM assets WHERE id IN ({placeholders})"
             ))
             .map_err(|error| error.to_string())?;

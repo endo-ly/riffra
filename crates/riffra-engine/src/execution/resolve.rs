@@ -108,19 +108,16 @@ pub fn resolve(
         }
     }
 
-    let own_score_entries: Vec<_> = riffra_catalog::plugins::load(data_root)
-        .map_err(|error| format!("plugin catalog could not be read: {error}"))?
-        .into_iter()
-        .filter(|entry| entry.plays_own_score)
-        .collect();
+    let own_score_paths = riffra_catalog::plugins::catalog::own_score_paths(data_root)
+        .map_err(|error| format!("plugin catalog could not be read: {error}"))?;
     let mut own_score_plugin_paths = HashSet::new();
     let mut existing_plugin_paths = HashSet::new();
     let mut built_in_base_dirs = HashMap::new();
     for track in &session.arrangement.tracks {
         if let Some(plugin) = track.instrument.as_ref().and_then(TrackInstrument::as_vst3)
-            && own_score_entries.iter().any(|entry| {
-                riffra_catalog::plugins::catalog::same_plugin_path(&entry.path, &plugin.path)
-            })
+            && own_score_paths
+                .iter()
+                .any(|path| riffra_catalog::plugins::catalog::same_plugin_path(path, &plugin.path))
         {
             own_score_plugin_paths.insert(plugin.path.clone());
         }

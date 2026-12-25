@@ -121,22 +121,6 @@ fn decode<T: DeserializeOwned>(payload: &[u8]) -> Result<T, DocumentError> {
     Ok(serde_json::from_slice(payload)?)
 }
 
-/// Encodes one revision.
-///
-/// # Errors
-///
-/// Returns a JSON error when the document cannot be encoded.
-pub fn serialize_revision(
-    meta: &RevisionMeta,
-    session: &CreativeSession,
-) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec_pretty(&RevisionDocument {
-        schema_version: DOCUMENT_SCHEMA_VERSION,
-        meta,
-        session,
-    })
-}
-
 /// Decodes one revision.
 ///
 /// # Errors
@@ -194,7 +178,7 @@ pub fn deserialize_revision_json(
 ///
 /// Returns a JSON error when the document cannot be encoded.
 pub fn serialize_work(work: &WorkState) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec_pretty(&WorkDocument {
+    serde_json::to_vec(&WorkDocument {
         schema_version: DOCUMENT_SCHEMA_VERSION,
         work,
     })
@@ -246,7 +230,7 @@ pub fn serialize_package_session(
     session: &CreativeSession,
     work: &WorkState,
 ) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec_pretty(&PackageDocument {
+    serde_json::to_vec(&PackageDocument {
         schema_version: DOCUMENT_SCHEMA_VERSION,
         session,
         work,
@@ -298,8 +282,8 @@ mod tests {
         )]);
 
         // Act
-        let revision = deserialize_revision(&serialize_revision(&meta(), &session).unwrap());
-        let compact_revision = serialize_revision_json(&meta(), &session).unwrap();
+        let revision_payload = serialize_revision_json(&meta(), &session).unwrap();
+        let revision = deserialize_revision(&revision_payload);
         let loaded_work = deserialize_work(&serialize_work(&work).unwrap());
         let history_payload = serialize_history(&history, &revisions).unwrap();
         let loaded_history = deserialize_history(&history_payload);
@@ -308,7 +292,7 @@ mod tests {
 
         // Assert
         assert_eq!(revision.unwrap(), (meta(), session.clone()));
-        assert!(!compact_revision.contains(&b'\n'));
+        assert!(!revision_payload.contains(&b'\n'));
         assert!(!history_payload.contains(&b'\n'));
         assert_eq!(loaded_work.unwrap(), work);
         assert_eq!(loaded_history.unwrap(), (history, revisions));

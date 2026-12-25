@@ -2,14 +2,17 @@
 
 use crate::host_process::detached_host_command;
 use crate::model::BootstrapState;
-use riffra_api::output::{HostBootstrap, HostStatus};
+use riffra_api::output::{HostBootstrap, HostStatus, ProjectActivationResult};
 use riffra_api::params::EmptyParams;
-use riffra_api::{CommandDecodeError, CommandScope, ControlCommand, ControlOutput, RuntimeCommand};
+use riffra_api::{
+    CommandDecodeError, CommandScope, ControlCommand, ControlOutput, ControlOutputType,
+    RuntimeCommand,
+};
 use riffra_control::{
-    ControlRequest, ControlResponse, EXIT_DATA_ROOT_IN_USE, ErrorCode, HOST_SHUTDOWN_BUDGET,
-    HostEventFrame, LocalHostClient, LocalHostClientError, LocalHostEventStreamHandle,
-    LoggedProcess, ProtocolError, RequestOrigin, process_is_alive, process_log_path,
-    transport::TransportError,
+    CommandResult, ControlRequest, ControlResponse, EXIT_DATA_ROOT_IN_USE, ErrorCode,
+    HOST_SHUTDOWN_BUDGET, HostEventFrame, LocalHostClient, LocalHostClientError,
+    LocalHostEventStreamHandle, LoggedProcess, ProtocolError, RequestOrigin, process_is_alive,
+    process_log_path, transport::TransportError,
 };
 use riffra_core::new_instance_id;
 use serde::{Deserialize, Serialize};
@@ -967,7 +970,7 @@ impl HostConnectionManager {
                 format!("desktop-bootstrap-{}", new_instance_id()),
                 RequestOrigin::Person,
             );
-        match self.request_attached(client, generation, &request)? {
+        match decode_output(self.request_attached(client, generation, &request)?)? {
             ControlOutput::HostBootstrap(bootstrap) => Ok(*bootstrap),
             output => Err(unexpected_output(output)),
         }
@@ -980,9 +983,9 @@ impl HostConnectionManager {
         client: &LocalHostClient,
         generation: u64,
         request: &ControlRequest,
-    ) -> Result<ControlOutput, NativeCommandError> {
+    ) -> Result<CommandResult, NativeCommandError> {
         let error = match client.request(request) {
-            Ok(response) => return response_output(response),
+            Ok(response) => return response_result(response),
             Err(error) => error,
         };
         let reason = error.to_string();
@@ -1058,7 +1061,7 @@ impl HostConnectionManager {
     ///
     /// A Project-scoped command is bound to the active Project known to this
     /// Desktop, which follows every Project activation result.
-    pub fn dispatch(&self, command: ControlCommand) -> Result<ControlOutput, NativeCommandError> {
+    pub fn dispatch(&self, command: ControlCommand) -> Result<CommandResult, NativeCommandError> {
         let _read = self.operation_barrier.read().map_err(|_| {
             NativeCommandError::command_failed("Host operation barrier was poisoned")
         })?;
@@ -1090,12 +1093,16 @@ impl HostConnectionManager {
             RequestOrigin::Person,
         );
         request.expected_project_id = expected_project_id;
-        let output = self.request_attached(&client, generation, &request)?;
-        if let ControlOutput::ProjectActivation(activation) = &output {
+        let result = self.request_attached(&client, generation, &request)?;
+        if ControlOutputType::of(&result).map_err(undecodable_result)?
+            == ControlOutputType::ProjectActivation
+        {
+            let activation =
+                ProjectActivationResult::deserialize(&result.value).map_err(undecodable_result)?;
             self.router
                 .set_active_project(&activation.project_state.active_project_id);
         }
-        Ok(output)
+        Ok(result)
     }
 
     /// Shuts down the Host owned by this Desktop process.
@@ -1369,7 +1376,10 @@ fn request_host_status(client: &LocalHostClient) -> Result<HostStatus, HostStatu
                 HostStatusError::Unreachable(error.to_string())
             }
         })?;
-    match response_output(response).map_err(HostStatusError::Rejected)? {
+    match response_result(response)
+        .and_then(decode_output)
+        .map_err(HostStatusError::Rejected)?
+    {
         ControlOutput::HostStatus(status) => Ok(status),
         output => Err(HostStatusError::Rejected(unexpected_output(output))),
     }
@@ -1431,7 +1441,7 @@ fn send_host_shutdown(client: &LocalHostClient) -> Result<(), String> {
             RequestOrigin::Person,
         );
     match client.request_within(&request, HOST_PROBE_TIMEOUT) {
-        Ok(response) => match response_output(response) {
+        Ok(response) => match response_result(response).and_then(decode_output) {
             Ok(_) => Ok(()),
             Err(error) if error.code == ErrorCode::HostUnavailable.as_str() => Ok(()),
             Err(error) => Err(error.to_string()),
@@ -1441,18 +1451,25 @@ fn send_host_shutdown(client: &LocalHostClient) -> Result<(), String> {
     }
 }
 
-fn response_output(response: ControlResponse) -> Result<ControlOutput, NativeCommandError> {
+fn response_result(response: ControlResponse) -> Result<CommandResult, NativeCommandError> {
     if !response.ok {
         return Err(response.error.map_or_else(
             || NativeCommandError::command_failed("Host command failed"),
             protocol_failure,
         ));
     }
-    let result = response
+    response
         .result
-        .ok_or_else(|| protocol_violation("Host response did not contain a result"))?;
-    ControlOutput::try_from(result)
-        .map_err(|error| protocol_violation(format!("Host response could not be decoded: {error}")))
+        .ok_or_else(|| protocol_violation("Host response did not contain a result"))
+}
+
+/// Decodes a command result for a caller that reads its typed value.
+pub(crate) fn decode_output(result: CommandResult) -> Result<ControlOutput, NativeCommandError> {
+    ControlOutput::try_from(result).map_err(undecodable_result)
+}
+
+fn undecodable_result(error: serde_json::Error) -> NativeCommandError {
+    protocol_violation(format!("Host response could not be decoded: {error}"))
 }
 
 fn protocol_failure(error: ProtocolError) -> NativeCommandError {
@@ -1518,8 +1535,8 @@ mod tests {
         ScoreSyncStatus,
     };
     use riffra_control::{
-        CommandResult, EndpointDescriptor, HelloRequest, HelloResponse, LocalControlEndpoint,
-        publish_endpoint, transport,
+        EndpointDescriptor, HelloRequest, HelloResponse, LocalControlEndpoint, publish_endpoint,
+        transport,
     };
     use riffra_core::{CreativeSession, HistoryState, Origin, RevisionMeta, WorkState};
     use std::path::Path;
@@ -1850,7 +1867,10 @@ mod tests {
         assert_eq!(connected.mode, HostConnectionMode::Attached);
         assert_eq!(connected.pid, Some(pid));
         assert_eq!(bootstrap.canonical.sequence, 0);
-        assert!(matches!(status, ControlOutput::HostStatus(_)));
+        assert!(matches!(
+            decode_output(status),
+            Ok(ControlOutput::HostStatus(_))
+        ));
         assert_eq!(manager.state().mode, HostConnectionMode::Disconnected);
         assert_eq!(host.shutdown_requests.load(Ordering::Acquire), 0);
         assert!(outlet.events().iter().any(|event| matches!(

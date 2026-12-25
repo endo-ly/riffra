@@ -23,7 +23,7 @@ pub(crate) fn host_event_to_client_frame(
     let (event, payload) = match event {
         HostEvent::CanonicalStateChanged(value) => (
             "canonical-state-changed",
-            serde_json::to_value(client_state::canonical_state(value))?,
+            serde_json::to_value(client_state::canonical_state(value.clone()))?,
         ),
         HostEvent::ProjectStateChanged(value) => {
             ("project-state-changed", serde_json::to_value(value)?)
@@ -218,11 +218,11 @@ impl EventQueue {
 }
 
 impl EventQueueState {
-    fn recv(&self) -> Result<HostEventFrame, mpsc::RecvError> {
+    fn recv(&self) -> Result<Arc<HostEventFrame>, mpsc::RecvError> {
         let mut pending = self.pending.lock().expect("Host event queue was poisoned");
         loop {
             if let Some(frame) = pending.frames.pop_front() {
-                return Ok((*frame).clone());
+                return Ok(frame);
             }
             if pending.closed {
                 return Err(mpsc::RecvError);
@@ -320,13 +320,6 @@ impl Drop for HostEventHub {
 
 impl HostEventSink for HostEventHub {
     fn emit(&self, event: HostEvent) {
-        let _emit_gate = self
-            .emit_gate
-            .lock()
-            .expect("Host event emit gate was poisoned");
-        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
-            return;
-        }
         let (needs_frame, needs_persistence) = {
             let subscribers = self
                 .subscribers
@@ -354,10 +347,17 @@ impl HostEventSink for HostEventHub {
         let persistence_event = needs_persistence
             .then(|| plugin_persistence_event(&event))
             .flatten();
-        self.shell.emit(event);
         let telemetry = frame
             .as_ref()
             .is_some_and(|frame| is_telemetry_frame(&frame.event));
+        let _emit_gate = self
+            .emit_gate
+            .lock()
+            .expect("Host event emit gate was poisoned");
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        self.shell.emit(event);
         let mut subscribers = self
             .subscribers
             .lock()
@@ -380,7 +380,7 @@ pub(crate) struct HostEventSubscription {
 
 impl HostEventSubscription {
     /// Waits for the next event or for the Host to close the subscription.
-    pub(crate) fn recv(&self) -> Result<HostEventFrame, mpsc::RecvError> {
+    pub(crate) fn recv(&self) -> Result<Arc<HostEventFrame>, mpsc::RecvError> {
         self.queue.state.recv()
     }
 }
@@ -460,7 +460,7 @@ pub(crate) mod tests {
 
     pub(crate) fn try_recv(
         subscription: &HostEventSubscription,
-    ) -> Result<HostEventFrame, mpsc::TryRecvError> {
+    ) -> Result<Arc<HostEventFrame>, mpsc::TryRecvError> {
         let mut pending = subscription
             .queue
             .state
@@ -468,7 +468,7 @@ pub(crate) mod tests {
             .lock()
             .expect("Host event queue was poisoned");
         if let Some(frame) = pending.frames.pop_front() {
-            return Ok((*frame).clone());
+            return Ok(frame);
         }
         if pending.closed {
             return Err(mpsc::TryRecvError::Disconnected);
@@ -479,7 +479,7 @@ pub(crate) mod tests {
     pub(crate) fn recv_timeout(
         subscription: &HostEventSubscription,
         timeout: std::time::Duration,
-    ) -> Result<HostEventFrame, mpsc::RecvTimeoutError> {
+    ) -> Result<Arc<HostEventFrame>, mpsc::RecvTimeoutError> {
         let deadline = Instant::now() + timeout;
         let mut pending = subscription
             .queue
@@ -489,7 +489,7 @@ pub(crate) mod tests {
             .expect("Host event queue was poisoned");
         loop {
             if let Some(frame) = pending.frames.pop_front() {
-                return Ok((*frame).clone());
+                return Ok(frame);
             }
             if pending.closed {
                 return Err(mpsc::RecvTimeoutError::Disconnected);

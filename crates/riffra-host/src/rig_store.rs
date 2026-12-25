@@ -121,7 +121,7 @@ impl RigStore {
         normalized
             .validate_and_normalize()
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        let payload = serde_json::to_vec_pretty(&RigDocument {
+        let payload = serde_json::to_vec(&RigDocument {
             schema_version: RIG_SCHEMA_VERSION,
             rig: &normalized,
         })
@@ -160,7 +160,7 @@ impl RigStore {
     /// Returns an error for an invalid identity or a failed write.
     pub fn record_played(&self, rig_id: &str) -> io::Result<()> {
         validate_rig_id(rig_id)?;
-        let payload = serde_json::to_vec_pretty(&RigStoreState {
+        let payload = serde_json::to_vec(&RigStoreState {
             schema_version: STATE_SCHEMA_VERSION,
             last_played_rig_id: Some(rig_id.to_owned()),
         })

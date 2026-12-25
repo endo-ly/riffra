@@ -21,7 +21,7 @@ use std::{
     fs, io,
     marker::PhantomData,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 const HASH_HEX_CHARS: usize = 64;
@@ -66,16 +66,13 @@ impl BlobCache {
         compute: impl FnOnce(&str) -> io::Result<String>,
     ) -> io::Result<String> {
         let key = value.as_ptr() as usize;
-        let mut hashes = self
-            .hashes
-            .lock()
-            .map_err(|_| io::Error::other("blob hash cache lock was poisoned"))?;
-        if let Some(known) = hashes.get(&key)
+        if let Some(known) = self.lock_hashes()?.get(&key)
             && Arc::ptr_eq(&known.value, value)
         {
             return Ok(known.hash.clone());
         }
         let hash = compute(value)?;
+        let mut hashes = self.lock_hashes()?;
         hashes.retain(|_, known| Arc::strong_count(&known.value) > 1);
         hashes.insert(
             key,
@@ -85,6 +82,12 @@ impl BlobCache {
             },
         );
         Ok(hash)
+    }
+
+    fn lock_hashes(&self) -> io::Result<MutexGuard<'_, HashMap<usize, HashedValue>>> {
+        self.hashes
+            .lock()
+            .map_err(|_| io::Error::other("blob hash cache lock was poisoned"))
     }
 }
 

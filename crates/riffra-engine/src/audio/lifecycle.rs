@@ -404,11 +404,18 @@ impl AudioSupervisor {
         if let Err(error) = thread::Builder::new()
             .name("riffra-engine-stdout".into())
             .spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let mut reader = BufReader::new(stdout);
+                let mut buffer = Vec::new();
+                loop {
+                    buffer.clear();
+                    match reader.read_until(b'\n', &mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
                     if event_process.current_generation() != generation {
                         break;
                     }
-                    event_supervisor.handle_sidecar_line(generation, line.as_bytes());
+                    event_supervisor.handle_sidecar_line(generation, buffer.trim_ascii_end());
                 }
                 if event_process.current_generation() == generation {
                     event_supervisor.handle_sidecar_exit(

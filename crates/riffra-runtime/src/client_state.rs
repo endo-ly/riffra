@@ -9,21 +9,21 @@ use std::sync::Arc;
 
 /// Projects a canonical state for clients, replacing VST3 state bodies with
 /// short hashes keyed by device id.
-pub(crate) fn canonical_state(canonical: &CanonicalState) -> ClientCanonicalState {
-    let (session, plugin_state_hashes) = strip_session(&canonical.session);
+pub(crate) fn canonical_state(canonical: CanonicalState) -> ClientCanonicalState {
+    let (session, plugin_state_hashes) = strip_session(canonical.session);
     ClientCanonicalState {
-        project_id: canonical.project_id.clone(),
+        project_id: canonical.project_id,
         session,
-        work: canonical.work.clone(),
+        work: canonical.work,
         sequence: canonical.sequence,
-        history: canonical.history.clone(),
+        history: canonical.history,
         plugin_state_hashes,
     }
 }
 
 /// Projects the song and work state for `session.get`.
 pub(crate) fn session_view(canonical: &CanonicalState) -> SessionView {
-    let (session, plugin_state_hashes) = strip_session(&canonical.session);
+    let (session, plugin_state_hashes) = strip_session(canonical.session.clone());
     SessionView {
         session,
         work: canonical.work.clone(),
@@ -69,13 +69,12 @@ pub(crate) fn state_body_hash(state: &str) -> String {
     short_hash(&state)
 }
 
-fn strip_session(session: &CreativeSession) -> (CreativeSession, BTreeMap<DeviceId, String>) {
-    let mut stripped = session.clone();
+fn strip_session(mut session: CreativeSession) -> (CreativeSession, BTreeMap<DeviceId, String>) {
     let mut hashes = BTreeMap::new();
-    stripped.for_each_vst3_device_mut(|device_id, plugin| {
+    session.for_each_vst3_device_mut(|device_id, plugin| {
         take_hash(device_id, plugin, &mut hashes);
     });
-    (stripped, hashes)
+    (session, hashes)
 }
 
 fn take_hash(

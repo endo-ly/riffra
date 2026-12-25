@@ -2163,7 +2163,7 @@ impl HostState {
             Err(message) => {
                 self.runtime.fail_projection(message.clone());
                 ArrangementMutationResult {
-                    canonical: crate::client_state::canonical_state(&canonical),
+                    canonical: crate::client_state::canonical_state(canonical),
                     projection: ArrangementProjectionOutcome::Failed { message },
                     created_entity_ids: Default::default(),
                 }
@@ -2176,7 +2176,7 @@ impl HostState {
                 context::project_committed(canonical, self)
             }
             Ok(()) => ArrangementMutationResult {
-                canonical: crate::client_state::canonical_state(&canonical),
+                canonical: crate::client_state::canonical_state(canonical),
                 projection: ArrangementProjectionOutcome::NotRequired,
                 created_entity_ids: Default::default(),
             },
@@ -3451,7 +3451,7 @@ mod tests {
         let published = || {
             let mut events = Vec::new();
             while let Ok(frame) = crate::events::tests::try_recv(&subscription) {
-                events.push(frame.event);
+                events.push(frame.event.clone());
             }
             events.extend(supervisor_events.0.lock().unwrap().drain(..).map(|event| {
                 assert!(matches!(event, HostEvent::AudioStatus(_)));
@@ -3485,7 +3485,7 @@ mod tests {
         assert_eq!(published(), ["audio-status"]);
         state.publish_audio_status(&ControlOutput::RecordingStop(Box::new(
             riffra_api::output::RecordingStopResult {
-                canonical: crate::client_state::canonical_state(&state.canonical().unwrap()),
+                canonical: crate::client_state::canonical_state(state.canonical().unwrap()),
                 audio: status,
                 projection: ArrangementProjectionOutcome::NotRequired,
                 finalization: riffra_api::output::RecordingFinalizationOutcome::NotRequired,

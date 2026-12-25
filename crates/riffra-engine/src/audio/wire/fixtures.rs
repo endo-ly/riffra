@@ -233,7 +233,7 @@ fn command_fixtures() -> Vec<(String, String)> {
         .iter()
         .map(|command| {
             let line = encode_command(1, command).unwrap();
-            let value = serde_json::from_str::<Value>(&line).unwrap();
+            let value = serde_json::from_slice::<Value>(&line).unwrap();
             let name = value["command"]["payload"]["type"]
                 .as_str()
                 .unwrap()
