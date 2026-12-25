@@ -1,15 +1,7 @@
 import type { EditorCommit } from './useTimelineEditor';
 import { useCallback } from 'react';
-import type {
-  TrackId,
-  ClipId,
-  AudioAnalysis,
-  AudioClip,
-  CreativeSession,
-  MidiClip,
-  TrackKind,
-} from '@/model/generated';
-import { useSessionApi } from '@/session';
+import type { AudioClip, ClipId, MidiClip, TrackKind } from '@/model/generated';
+import { useActiveSessionSnapshot, useSessionApi } from '@/session';
 import { notify } from '@/shared/notify';
 import { framesToTicks, ticksDeltaToFrames } from '@/model/timebase';
 import { usePointerGesture } from '@/shared/hooks/usePointerGesture';
@@ -31,12 +23,10 @@ import {
 import { asClipId } from '@/model/ids';
 
 interface ClipInteractionOptions {
-  session: CreativeSession;
-  selectedClipIds: ClipId[];
+  readSelectedClipIds: () => readonly ClipId[];
   setSelectedClipIds: (ids: ClipId[]) => void;
   tool: TimelineTool;
   pixelsPerTick: number;
-  analyses: Record<string, AudioAnalysis | null>;
   snapTick: (tick: number, temporaryOff?: boolean) => number;
   commit: EditorCommit;
   setSnapGuide: (tick: number | null) => void;
@@ -45,28 +35,21 @@ interface ClipInteractionOptions {
 
 export function useClipInteractions(options: ClipInteractionOptions) {
   const {
-    session,
-    selectedClipIds,
+    readSelectedClipIds,
     setSelectedClipIds,
     tool,
     pixelsPerTick,
-    analyses,
     snapTick,
     commit,
     setSnapGuide,
     onSplitToolUsed,
   } = options;
-  const { arrangement } = session;
+  const activeSession = useActiveSessionSnapshot();
   const commands = useSessionApi();
-  const { timebase } = arrangement;
   const startGesture = usePointerGesture();
-  const trackAcceptsKind = useCallback(
-    (trackId: TrackId, kind: TrackKind) =>
-      arrangement.tracks.some((track) => track.id === trackId && track.kind === kind),
-    [arrangement.tracks],
-  );
   const splitClip = useCallback(
     async (clip: AudioClip, tick: number) => {
+      const { timebase } = activeSession().session.arrangement;
       const target = snapTick(tick);
       const end = clip.startTick + clipDurationTicks(clip, timebase);
       if (target <= clip.startTick || target >= end) {
@@ -78,7 +61,7 @@ export function useClipInteractions(options: ClipInteractionOptions) {
         setSelectedClipIds((next.createdEntityIds.audioClips ?? []).map(asClipId));
       }
     },
-    [commands, commit, setSelectedClipIds, snapTick, timebase],
+    [activeSession, commands, commit, setSelectedClipIds, snapTick],
   );
 
   const splitMidiClip = useCallback(
@@ -104,6 +87,7 @@ export function useClipInteractions(options: ClipInteractionOptions) {
       onDuplicate: (anchor: number) => void,
       onMove: (moves: ClipMove[]) => void,
     ) => {
+      const { tracks } = activeSession().session.arrangement;
       bindClipMoveGesture({
         event,
         clip,
@@ -113,15 +97,16 @@ export function useClipInteractions(options: ClipInteractionOptions) {
         pixelsPerTick,
         snapTick,
         trackRows: readTrackRows(clip.trackId),
-        trackIds: arrangement.tracks.map((track) => track.id),
-        trackAcceptsKind,
+        trackIds: tracks.map((track) => track.id),
+        trackAcceptsKind: (trackId, trackKind) =>
+          tracks.some((track) => track.id === trackId && track.kind === trackKind),
         setSnapGuide,
         startGesture,
         onDuplicate,
         onMove,
       });
     },
-    [arrangement.tracks, pixelsPerTick, setSnapGuide, snapTick, startGesture, trackAcceptsKind],
+    [activeSession, pixelsPerTick, setSnapGuide, snapTick, startGesture],
   );
 
   const beginMove = useCallback(
@@ -134,7 +119,8 @@ export function useClipInteractions(options: ClipInteractionOptions) {
         );
         return;
       }
-      let movingIds = selectedClipIds.includes(clip.id) ? selectedClipIds : [clip.id];
+      const selectedClipIds = readSelectedClipIds();
+      let movingIds = selectedClipIds.includes(clip.id) ? [...selectedClipIds] : [clip.id];
       if (event.ctrlKey) {
         movingIds = selectedClipIds.includes(clip.id)
           ? selectedClipIds.filter((id) => id !== clip.id)
@@ -145,7 +131,8 @@ export function useClipInteractions(options: ClipInteractionOptions) {
         setSelectedClipIds([clip.id]);
       }
 
-      const selected = arrangement.audioClips.filter((item) => movingIds.includes(item.id));
+      const { audioClips } = activeSession().session.arrangement;
+      const selected = audioClips.filter((item) => movingIds.includes(item.id));
       beginClipMove(
         event,
         clip,
@@ -157,13 +144,13 @@ export function useClipInteractions(options: ClipInteractionOptions) {
       );
     },
     [
-      arrangement.audioClips,
+      activeSession,
       beginClipMove,
       commands,
       commit,
       onSplitToolUsed,
       pixelsPerTick,
-      selectedClipIds,
+      readSelectedClipIds,
       setSelectedClipIds,
       splitClip,
       tool,
@@ -180,26 +167,23 @@ export function useClipInteractions(options: ClipInteractionOptions) {
         ).then(() => onSplitToolUsed?.());
         return;
       }
+      const { midiClips } = activeSession().session.arrangement;
+      const selectedClipIds = readSelectedClipIds();
       let movingIds = selectedClipIds.includes(clip.id)
-        ? selectedClipIds.filter((id) => arrangement.midiClips.some((item) => item.id === id))
+        ? selectedClipIds.filter((id) => midiClips.some((item) => item.id === id))
         : [clip.id];
       if (event.ctrlKey) {
         movingIds = selectedClipIds.includes(clip.id)
           ? selectedClipIds.filter(
-              (id) => id !== clip.id && arrangement.midiClips.some((item) => item.id === id),
+              (id) => id !== clip.id && midiClips.some((item) => item.id === id),
             )
-          : [
-              ...selectedClipIds.filter((id) =>
-                arrangement.midiClips.some((item) => item.id === id),
-              ),
-              clip.id,
-            ];
+          : [...selectedClipIds.filter((id) => midiClips.some((item) => item.id === id)), clip.id];
         setSelectedClipIds(movingIds);
         if (!movingIds.includes(clip.id)) return;
       } else if (!selectedClipIds.includes(clip.id)) {
         setSelectedClipIds([clip.id]);
       }
-      const selected = arrangement.midiClips.filter((item) => movingIds.includes(item.id));
+      const selected = midiClips.filter((item) => movingIds.includes(item.id));
       beginClipMove(
         event,
         clip,
@@ -211,13 +195,13 @@ export function useClipInteractions(options: ClipInteractionOptions) {
       );
     },
     [
-      arrangement.midiClips,
+      activeSession,
       beginClipMove,
       commands,
       commit,
       onSplitToolUsed,
       pixelsPerTick,
-      selectedClipIds,
+      readSelectedClipIds,
       setSelectedClipIds,
       splitMidiClip,
       tool,
@@ -266,17 +250,22 @@ export function useClipInteractions(options: ClipInteractionOptions) {
   );
 
   const beginTrim = useCallback(
-    (event: React.PointerEvent<HTMLSpanElement>, clip: AudioClip, side: 'left' | 'right') => {
+    (
+      event: React.PointerEvent<HTMLSpanElement>,
+      clip: AudioClip,
+      side: 'left' | 'right',
+      sourceFrames: number,
+    ) => {
       event.stopPropagation();
       if (clip.loopEnabled && side === 'left') {
         notify.info('Disable Clip Loop before trimming the source start');
         return;
       }
+      const { timebase } = activeSession().session.arrangement;
       const element = event.currentTarget.parentElement as HTMLButtonElement;
       const originX = event.clientX;
       const originStart = clip.startTick;
       const originRange = clip.sourceRange;
-      const sourceFrames = analyses[clip.assetId]?.samples ?? originRange.end;
       const originLeft = element.style.left;
       const originWidth = element.style.width;
       let startTick = originStart;
@@ -319,13 +308,14 @@ export function useClipInteractions(options: ClipInteractionOptions) {
         onCancel: () => restoreClipElementStyle(element, originLeft, originWidth, setSnapGuide),
       });
     },
-    [analyses, commands, commit, pixelsPerTick, setSnapGuide, snapTick, startGesture, timebase],
+    [activeSession, commands, commit, pixelsPerTick, setSnapGuide, snapTick, startGesture],
   );
 
   const mergeAudioClip = useCallback(
     async (clip: AudioClip, direction: 'next' | 'previous') => {
+      const { audioClips, timebase } = activeSession().session.arrangement;
       const clipEndTick = clip.startTick + clipDurationTicks(clip, timebase);
-      const adjacent = arrangement.audioClips.find(
+      const adjacent = audioClips.find(
         (item) =>
           item.id !== clip.id &&
           item.trackId === clip.trackId &&
@@ -343,13 +333,14 @@ export function useClipInteractions(options: ClipInteractionOptions) {
       const second = direction === 'next' ? adjacent : clip;
       await commit(commands.mergeAudioClips(target.id, second.id));
     },
-    [arrangement.audioClips, commands, commit, timebase],
+    [activeSession, commands, commit],
   );
 
   const mergeMidiClip = useCallback(
     async (clip: MidiClip, direction: 'next' | 'previous') => {
+      const { midiClips } = activeSession().session.arrangement;
       const clipEndTick = clip.startTick + midiClipDurationTicks(clip);
-      const adjacent = arrangement.midiClips.find(
+      const adjacent = midiClips.find(
         (item) =>
           item.id !== clip.id &&
           item.trackId === clip.trackId &&
@@ -365,12 +356,13 @@ export function useClipInteractions(options: ClipInteractionOptions) {
       const shifted = direction === 'next' ? adjacent : clip;
       await commit(commands.mergeMidiClips(target.id, shifted.id));
     },
-    [arrangement.midiClips, commands, commit],
+    [activeSession, commands, commit],
   );
 
   const beginFade = useCallback(
     (event: React.PointerEvent<HTMLSpanElement>, clip: AudioClip, side: 'in' | 'out') => {
       event.stopPropagation();
+      const { timebase } = activeSession().session.arrangement;
       const handle = event.currentTarget;
       const originX = event.clientX;
       const origin = side === 'in' ? clip.fadeIn.frames : clip.fadeOut.frames;
@@ -407,7 +399,7 @@ export function useClipInteractions(options: ClipInteractionOptions) {
         onCancel: () => restoreFadeHandleStyle(handle, originLeft),
       });
     },
-    [commands, commit, pixelsPerTick, startGesture, timebase],
+    [activeSession, commands, commit, pixelsPerTick, startGesture],
   );
 
   return {

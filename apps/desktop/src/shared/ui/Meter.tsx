@@ -5,7 +5,7 @@ export function Meter({ value }: { value: number }) {
   const level = Math.max(0, Math.min(100, value));
   return (
     <span className={styles.meter}>
-      <i style={{ left: `${level}%` }} />
+      <i style={{ transform: `translateX(${level}%)` }} />
     </span>
   );
 }

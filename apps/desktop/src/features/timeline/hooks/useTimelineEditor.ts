@@ -1,7 +1,6 @@
 import { snapToBar } from '@/model/timebase';
-import { useCallback, useMemo, useRef, type MutableRefObject } from 'react';
-import type { AudioAnalysis, ClipId, CreativeSession, WorkState } from '@/model/generated';
-import type { EditorSelection } from '@/model/editor-selection';
+import { useCallback, useRef, useState, type MutableRefObject } from 'react';
+import type { ClientCanonicalState, ClipId } from '@/model/generated';
 import { type TimelineTool, TRACK_HEADER_WIDTH } from '@/features/timeline/model/timeline-layout';
 import { timelineObjectEndTick } from '@/model/clip-time';
 import { snapGridTicks, type SnapGrid } from '@/model/clip-grid';
@@ -9,48 +8,66 @@ import { isEditableTypingTarget } from '@/shared/input';
 import { idsInClientRect } from '@/shared/rect-selection';
 import { usePointerGesture } from '@/shared/hooks/usePointerGesture';
 import { useClipInteractions } from './useClipInteractions';
-import { useSessionApi, useSessionCommand, type SessionCommit } from '@/session';
+import {
+  useActiveSessionSnapshot,
+  useSessionActions,
+  useSessionApi,
+  useSessionCommand,
+  useSessionSnapshot,
+  useView,
+  type SessionCommit,
+} from '@/session';
 import { notify } from '@/shared/notify';
 import { asClipId } from '@/model/ids';
 export type EditorCommit = SessionCommit;
 
 interface UseTimelineEditorOptions {
-  session: CreativeSession;
-  work: WorkState;
-  selection: EditorSelection;
-  setSelection: (selection: EditorSelection) => void;
   tool: TimelineTool;
   snap: SnapGrid;
   pixelsPerTick: number;
   displayTickRef: MutableRefObject<number>;
-  analyses: Record<string, AudioAnalysis | null>;
   onSplitToolUsed?: () => void;
 }
 
+/** Reads the ticks a drag snaps to, collecting them once per canonical state. */
+function snapEdgeReader() {
+  let source: ClientCanonicalState | null = null;
+  let edges: readonly number[] = [];
+  return (canonical: ClientCanonicalState) => {
+    if (canonical === source) return edges;
+    const { work } = canonical;
+    const { audioClips, midiClips, timebase } = canonical.session.arrangement;
+    source = canonical;
+    edges = [
+      ...[...audioClips, ...midiClips].flatMap((clip) => [
+        clip.startTick,
+        timelineObjectEndTick(clip, timebase),
+      ]),
+      ...work.markers.map((marker) => marker.tick),
+      work.loopRange.startTick,
+      work.loopRange.endTick,
+      ...(work.punchRange ? [work.punchRange.startTick, work.punchRange.endTick] : []),
+    ];
+    return edges;
+  };
+}
+
 export function useTimelineEditor(options: UseTimelineEditorOptions) {
-  const {
-    session,
-    work,
-    selection,
-    setSelection,
-    tool,
-    snap,
-    pixelsPerTick,
-    displayTickRef,
-    analyses,
-  } = options;
-  const selectedClipIds = useMemo(
-    () => (selection.kind === 'clips' ? selection.clipIds : []),
-    [selection],
-  );
+  const { tool, snap, pixelsPerTick, displayTickRef } = options;
+  const api = useSessionApi();
+  const snapshot = useSessionSnapshot();
+  const activeSession = useActiveSessionSnapshot();
+  const selection = useView((view) => view.workspace.selection);
+  const { setSelection } = useSessionActions().workspace;
+  const readSelectedClipIds = useCallback((): readonly ClipId[] => {
+    const { selection: current } = snapshot().view.workspace;
+    return current.kind === 'clips' ? current.clipIds : [];
+  }, [snapshot]);
   const setSelectedClipIds = useCallback(
     (ids: ClipId[]) =>
       setSelection(ids.length ? { kind: 'clips', clipIds: ids } : { kind: 'none' }),
     [setSelection],
   );
-  const { arrangement } = session;
-  const { timebase } = arrangement;
-  const api = useSessionApi();
   const sessionCommit = useSessionCommand(JSON.stringify(selection));
   const startGesture = usePointerGesture();
   const commit: EditorCommit = sessionCommit;
@@ -86,47 +103,30 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
     audioIds: [],
     midiIds: [],
   });
-  const edgeTicks = useMemo(
-    () => [
-      ...arrangement.audioClips.flatMap((clip) => [
-        clip.startTick,
-        timelineObjectEndTick(clip, timebase),
-      ]),
-      ...arrangement.midiClips.flatMap((clip) => [
-        clip.startTick,
-        timelineObjectEndTick(clip, timebase),
-      ]),
-      ...work.markers.map((marker) => marker.tick),
-      work.loopRange.startTick,
-      work.loopRange.endTick,
-      ...(work.punchRange ? [work.punchRange.startTick, work.punchRange.endTick] : []),
-    ],
-    [arrangement.audioClips, arrangement.midiClips, timebase, work],
-  );
-
+  const [snapEdges] = useState(snapEdgeReader);
   const snapTick = useCallback(
     (raw: number, temporaryOff = false) => {
       if (temporaryOff || snap === 'off') return Math.max(0, Math.round(raw));
+      const { canonical, session } = activeSession();
+      const { timebase } = session.arrangement;
       const step = snapGridTicks(snap, timebase);
       let result = snap === 'bar' ? snapToBar(raw, timebase) : Math.round(raw / step) * step;
       const threshold = 8 / pixelsPerTick;
-      for (const edge of edgeTicks) {
+      for (const edge of snapEdges(canonical)) {
         if (Math.abs(edge - raw) < threshold && Math.abs(edge - raw) < Math.abs(result - raw)) {
           result = edge;
         }
       }
       return Math.max(0, Math.round(result));
     },
-    [edgeTicks, pixelsPerTick, snap, timebase],
+    [activeSession, pixelsPerTick, snap, snapEdges],
   );
 
   const clipInteractions = useClipInteractions({
-    session,
-    selectedClipIds,
+    readSelectedClipIds,
     setSelectedClipIds,
     tool,
     pixelsPerTick,
-    analyses,
     snapTick,
     commit,
     setSnapGuide,
@@ -137,6 +137,7 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
 
   const selectClip = useCallback(
     (clipId: ClipId, append = false) => {
+      const selectedClipIds = readSelectedClipIds();
       setSelectedClipIds(
         append
           ? selectedClipIds.includes(clipId)
@@ -145,7 +146,7 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
           : [clipId],
       );
     },
-    [selectedClipIds, setSelectedClipIds],
+    [readSelectedClipIds, setSelectedClipIds],
   );
 
   const beginMarquee = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -180,7 +181,9 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
           bottom: Math.max(originY, pointer.clientY),
         },
       );
-      setSelectedClipIds(event.ctrlKey ? [...new Set([...selectedClipIds, ...nextIds])] : nextIds);
+      setSelectedClipIds(
+        event.ctrlKey ? [...new Set([...readSelectedClipIds(), ...nextIds])] : nextIds,
+      );
       drawMarquee(null);
     };
     startGesture(event, {
@@ -195,6 +198,8 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
     (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
       if (isEditableTypingTarget(event.target)) return false;
+      const { arrangement } = activeSession().session;
+      const selectedClipIds = readSelectedClipIds();
       if (event.ctrlKey && key === 'a') {
         event.preventDefault();
         setSelectedClipIds([
@@ -240,7 +245,9 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
         const clips = [...arrangement.audioClips, ...arrangement.midiClips].filter((clip) =>
           selectedClipIds.includes(clip.id),
         );
-        const target = Math.max(...clips.map((clip) => timelineObjectEndTick(clip, timebase)));
+        const target = Math.max(
+          ...clips.map((clip) => timelineObjectEndTick(clip, arrangement.timebase)),
+        );
         void commit(
           pasteTimelineClips(
             arrangement.audioClips
@@ -280,18 +287,16 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
       return true;
     },
     [
-      arrangement.audioClips,
-      arrangement.midiClips,
+      activeSession,
       commit,
       displayTickRef,
       pasteTimelineClips,
       removeTimelineClips,
-      selectedClipIds,
+      readSelectedClipIds,
       setSelectedClipIds,
       snapTick,
       splitClip,
       splitMidiClip,
-      timebase,
     ],
   );
 

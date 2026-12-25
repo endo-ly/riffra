@@ -1,5 +1,5 @@
 import type { EditorCommit } from '@/features/timeline/hooks/useTimelineEditor';
-import type { CSSProperties } from 'react';
+import { memo, useMemo, type CSSProperties } from 'react';
 import type {
   AudioAnalysis,
   AudioClip,
@@ -9,9 +9,10 @@ import type {
   Track,
   TrackId,
 } from '@/model/generated';
+import type { TrackClips } from '@/model/session-read-model';
 import {
+  buildTrackTimeline,
   trackLaneHeight,
-  type TrackTimeline,
   type TrackSize,
 } from '@/features/timeline/model/timeline-layout';
 import { selectTrackWork, useMirror } from '@/session';
@@ -23,16 +24,16 @@ import styles from './TimelineView.module.css';
 export interface TimelineTrackProps {
   sessionId: string;
   track: Track;
-  trackIndex?: number;
-  timeline: TrackTimeline;
+  trackIndex: number;
+  clips: TrackClips;
   timebase: ProjectTimebase;
   analyses: Record<string, AudioAnalysis | null>;
-  selectedClipIds: ClipId[];
+  selectedClipIds: ReadonlySet<ClipId>;
   selected: boolean;
   focused: boolean;
   /** Whether any track in the session is soloed, which silences the others. */
   soloActive: boolean;
-  unavailableClipIds: ClipId[];
+  unavailableClipIds: ReadonlySet<ClipId>;
   timelineWidth: number;
   pixelsPerTick: number;
   trackSize: TrackSize;
@@ -48,47 +49,76 @@ export interface TimelineTrackProps {
     side: 'left' | 'right',
   ) => void;
   onSelect: (clipId: ClipId, append?: boolean) => void;
-  onSelectTrack: () => void;
+  onSelectTrack: (trackId: TrackId) => void;
   onTrim: (
     event: React.PointerEvent<HTMLSpanElement>,
     clip: AudioClip,
     side: 'left' | 'right',
+    sourceFrames: number,
   ) => void;
   onFade: (event: React.PointerEvent<HTMLSpanElement>, clip: AudioClip, side: 'in' | 'out') => void;
   onOpenMidiEditor?: (clip: MidiClip) => void;
   onDoubleClickLane?: (event: React.MouseEvent, trackId: TrackId, tick: number) => void;
   onAudioClipContextMenu?: (event: React.MouseEvent, clip: AudioClip) => void;
   onMidiClipContextMenu?: (event: React.MouseEvent, clip: MidiClip) => void;
-  onRename: (name: string) => void;
-  onDuplicate: () => void;
-  onDelete: () => void;
-  onReorder: (sourceTrackId: TrackId, insertAfter: boolean) => void;
-  onSetTrackSize?: (size: TrackSize) => void;
-  onOpenDevices: () => void;
+  onRename: (trackId: TrackId, name: string) => void;
+  onDuplicate: (trackId: TrackId) => void;
+  onDelete: (trackId: TrackId) => void;
+  onReorder: (sourceTrackId: TrackId, targetIndex: number, insertAfter: boolean) => void;
+  onSetTrackSize: (trackId: TrackId, size: TrackSize) => void;
+  onOpenDevices: (trackId: TrackId) => void;
 }
 
-export function TimelineTrack(props: TimelineTrackProps) {
-  const trackWork = useMirror((mirror) => selectTrackWork(mirror, props.track.id));
-  const audible = !trackWork.muted && (!props.soloActive || trackWork.solo);
+export const TimelineTrack = memo(function TimelineTrack(props: TimelineTrackProps) {
+  const { track, clips, timebase, trackSize } = props;
+  const trackWork = useMirror((mirror) => selectTrackWork(mirror, track.id));
+  const timeline = useMemo(() => buildTrackTimeline(clips, timebase), [clips, timebase]);
+  const inaudible = trackWork.muted || (props.soloActive && !trackWork.solo);
   return (
     <div
       className={styles.trackRow}
       style={
         {
-          '--track-height': `${props.timeline.laneCount * trackLaneHeight(props.trackSize)}px`,
-          '--track-color': resolveTrackColor(trackWork.color, props.trackIndex ?? 0),
+          '--track-height': `${timeline.laneCount * trackLaneHeight(trackSize)}px`,
+          '--track-color': resolveTrackColor(trackWork.color, props.trackIndex),
         } as CSSProperties
       }
       data-arrange-track
-      data-track-id={props.track.id}
+      data-track-id={track.id}
       data-selected={props.selected || undefined}
       data-focused={props.focused || undefined}
-      data-inaudible={!audible || undefined}
+      data-inaudible={inaudible || undefined}
       onDragOver={(event) => event.preventDefault()}
-      onDrop={(event) => props.onDrop(event, props.track.id, props.track.kind)}
+      onDrop={(event) => props.onDrop(event, track.id, track.kind)}
     >
-      <TrackHeader {...props} />
-      <TrackLane {...props} />
+      <TrackHeader {...props} trackWork={trackWork} inaudible={inaudible} />
+      <TrackLane
+        trackId={track.id}
+        trackKind={track.kind}
+        timeline={timeline}
+        timebase={timebase}
+        analyses={props.analyses}
+        selectedClipIds={props.selectedClipIds}
+        unavailableClipIds={props.unavailableClipIds}
+        selected={props.selected}
+        inaudible={inaudible}
+        timelineWidth={props.timelineWidth}
+        pixelsPerTick={props.pixelsPerTick}
+        trackSize={trackSize}
+        changeHighlightRange={props.changeHighlightRange}
+        onDrop={props.onDrop}
+        onContextMenu={props.onContextMenu}
+        onDoubleClickLane={props.onDoubleClickLane}
+        onSelect={props.onSelect}
+        onMove={props.onMove}
+        onTrim={props.onTrim}
+        onFade={props.onFade}
+        onAudioClipContextMenu={props.onAudioClipContextMenu}
+        onMoveMidi={props.onMoveMidi}
+        onTrimMidi={props.onTrimMidi}
+        onOpenMidiEditor={props.onOpenMidiEditor}
+        onMidiClipContextMenu={props.onMidiClipContextMenu}
+      />
     </div>
   );
-}
+});

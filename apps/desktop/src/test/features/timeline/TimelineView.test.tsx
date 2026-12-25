@@ -28,17 +28,17 @@ import {
 import { DEFAULT_TRACK_WORK } from '@/model/work';
 import { asAssetId, asTrackId, asClipId } from '@/model/ids';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
-import type { TimelineTrack } from '@/features/timeline/TimelineTrack';
+import type { TrackHeader } from '@/features/timeline/TrackHeader';
 import { TRACK_HEADER_WIDTH } from '@/features/timeline/model/timeline-layout';
 import { offGridAudioMoveSession, renderWorkspace } from '@/test/support/workspace';
 
-const trackRenders = vi.hoisted(() => ({ count: 0 }));
-vi.mock('@/features/timeline/TimelineTrack', async (importOriginal) => {
-  const original = await importOriginal<{ TimelineTrack: typeof TimelineTrack }>();
+const trackRenders = vi.hoisted((): string[] => []);
+vi.mock('@/features/timeline/TrackHeader', async (importOriginal) => {
+  const original = await importOriginal<{ TrackHeader: typeof TrackHeader }>();
   return {
-    TimelineTrack: (props: Parameters<typeof TimelineTrack>[0]) => {
-      trackRenders.count += 1;
-      return original.TimelineTrack(props);
+    TrackHeader: (props: Parameters<typeof TrackHeader>[0]) => {
+      trackRenders.push(props.track.id);
+      return original.TrackHeader(props);
     },
   };
 });
@@ -137,12 +137,10 @@ describe('TimelineView', () => {
     const { result } = renderHook(
       () =>
         useClipInteractions({
-          session,
-          selectedClipIds: [],
+          readSelectedClipIds: () => [],
           setSelectedClipIds: select,
           tool: 'select',
           pixelsPerTick: 0.1,
-          analyses: {},
           snapTick: (tick) => tick,
           commit: async (operation) => operation,
           setSnapGuide: vi.fn(),
@@ -163,12 +161,14 @@ describe('TimelineView', () => {
     const { container } = renderWorkspace(createFakeNativeApi(), { session });
     await act(async () => undefined);
     const scroller = container.querySelector('[class*="scroller"]') as HTMLDivElement;
-    const before = trackRenders.count;
+    trackRenders.length = 0;
 
     fireEvent.scroll(scroller, { target: { scrollTop: 140 } });
 
-    expect(screen.getByLabelText('Timeline ruler')).toHaveStyle({ top: '140px' });
-    expect(trackRenders.count).toBe(before);
+    expect(screen.getByLabelText('Timeline ruler')).toHaveStyle({
+      transform: 'translate3d(0, 140px, 0)',
+    });
+    expect(trackRenders).toEqual([]);
   });
 
   it('publishes an in-flight waveform after a clip edit and releases removed assets', async () => {
@@ -273,6 +273,38 @@ describe('TimelineView', () => {
     expect(analyze).toHaveBeenCalledWith(second.assetId);
   });
 
+  it('limits concurrent waveform analyses and starts no more once the clips are gone', async () => {
+    // Arrange
+    const api = createFakeNativeApi();
+    const finish: (() => void)[] = [];
+    const analyze = vi.fn(
+      () =>
+        new Promise<AudioAnalysis>((resolve) => {
+          finish.push(() => resolve({} as AudioAnalysis));
+        }),
+    );
+    api.analyzeAsset = analyze;
+    const clips = Array.from({ length: 8 }, (_, index) => ({
+      ...mergeAudioClip(`clip:${index}`, 0, 0),
+      assetId: asAssetId(`asset:${index}`),
+    }));
+    const { rerender } = renderHook((props) => useWaveformAnalyses(props), {
+      initialProps: clips,
+      wrapper: ({ children }) => <TestSessionProvider api={api}>{children}</TestSessionProvider>,
+    });
+    expect(analyze).toHaveBeenCalledTimes(4);
+
+    // Act
+    await act(async () => finish[0]!());
+    const startedWhileShown = analyze.mock.calls.length;
+    rerender([]);
+    await act(async () => finish.forEach((resolve) => resolve()));
+
+    // Assert
+    expect(startedWhileShown).toBe(5);
+    expect(analyze).toHaveBeenCalledTimes(5);
+  });
+
   it('does not re-render the track rows when only the playhead moves', async () => {
     // Arrange
     const session = defaultSession();
@@ -281,7 +313,7 @@ describe('TimelineView', () => {
     const api = createFakeNativeApi();
     const { session: testSession } = renderWorkspace(api, { session });
     await act(() => Promise.resolve());
-    trackRenders.count = 0;
+    trackRenders.length = 0;
 
     // Act
     act(() => {
@@ -290,7 +322,49 @@ describe('TimelineView', () => {
 
     // Assert
     expect(testSession.store.getState().mirror.transportDisplayTick).toBe(1_920);
-    expect(trackRenders.count).toBe(0);
+    expect(trackRenders).toEqual([]);
+  });
+
+  it('re-renders only the track whose clips are selected or edited', async () => {
+    // Arrange
+    const session = defaultSession();
+    session.arrangement.tracks.push(
+      mergeTrack('track:audio', 'audio'),
+      mergeTrack('track:instrument', 'instrument'),
+      mergeTrack('track:idle', 'instrument'),
+    );
+    session.arrangement.audioClips.push(mergeAudioClip('clip:audio', 0, 0));
+    session.arrangement.midiClips.push(
+      mergeMidiClip('clip:midi', 0, 960, 'note', 120, 'event', 100),
+    );
+    const api = createFakeNativeApi();
+    const { session: testSession } = renderWorkspace(api, { session });
+    await act(() => Promise.resolve());
+    const { workspace } = testSession.actions;
+    act(() => workspace.setSelection({ kind: 'clips', clipIds: [asClipId('clip:audio')] }));
+    trackRenders.length = 0;
+
+    // Act
+    act(() =>
+      workspace.setSelection({
+        kind: 'clips',
+        clipIds: [asClipId('clip:audio'), asClipId('clip:midi')],
+      }),
+    );
+    const renderedBySelection = new Set(trackRenders);
+    trackRenders.length = 0;
+    const edited = structuredClone(session);
+    edited.arrangement.midiClips[0]!.startTick = 960;
+    act(() => {
+      testSession.store.dispatchHostEvent({
+        type: 'canonicalChanged',
+        canonical: api.mutationResult(edited).canonical,
+      });
+    });
+
+    // Assert
+    expect(renderedBySelection).toEqual(new Set(['track:instrument']));
+    expect(new Set(trackRenders)).toEqual(new Set(['track:instrument']));
   });
 
   it.each(['next', 'previous'] as const)(

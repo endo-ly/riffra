@@ -1,8 +1,10 @@
 import type {
   Arrangement,
   AudioClip,
+  ClipId,
   MidiClip,
   ProjectTimebase,
+  TrackId,
   WorkState,
 } from '@/model/generated';
 import type { TrackClips } from '@/model/session-read-model';
@@ -24,26 +26,23 @@ export interface TimelineGridDensity {
   labelEveryBars: number;
 }
 
-export interface TimelineAudioItem {
-  kind: 'audio';
+interface TimelineAudioItem {
   key: string;
   clip: AudioClip;
   startTick: number;
   endTick: number;
 }
 
-export interface TimelineMidiItem {
-  kind: 'midi';
+interface TimelineMidiItem {
   key: string;
   clip: MidiClip;
   startTick: number;
   endTick: number;
 }
 
-type TimelineItem = TimelineAudioItem | TimelineMidiItem;
-
 export interface TrackTimeline {
-  items: readonly TimelineItem[];
+  audioItems: readonly TimelineAudioItem[];
+  midiItems: readonly TimelineMidiItem[];
   lanes: ReadonlyMap<string, number>;
   laneCount: number;
 }
@@ -63,7 +62,7 @@ export function timelineGridDensity(
   };
 }
 
-function layoutClipLanes(clips: readonly { id: string; startTick: number; endTick: number }[]) {
+function layoutClipLanes(clips: readonly { key: string; startTick: number; endTick: number }[]) {
   const laneEnds: number[] = [];
   const lanes = new Map<string, number>();
   for (const clip of [...clips].sort((left, right) => {
@@ -71,49 +70,46 @@ function layoutClipLanes(clips: readonly { id: string; startTick: number; endTic
     if (byStart !== 0) return byStart;
     const byEnd = left.endTick - right.endTick;
     if (byEnd !== 0) return byEnd;
-    return left.id.localeCompare(right.id);
+    return left.key.localeCompare(right.key);
   })) {
     const end = clip.endTick;
     const openLane = laneEnds.findIndex((laneEnd) => laneEnd <= clip.startTick);
     const lane = openLane < 0 ? laneEnds.length : openLane;
     laneEnds[lane] = end;
-    lanes.set(clip.id, lane);
+    lanes.set(clip.key, lane);
   }
   return { lanes, count: Math.max(1, laneEnds.length) };
 }
 
-/** Lays out overlaps within each indexed track. */
-export function buildTrackTimelines(
-  clipsByTrack: ReadonlyMap<string, TrackClips>,
-  timebase: ProjectTimebase,
-): ReadonlyMap<string, TrackTimeline> {
+/** Lays out the overlapping clips of one track. */
+export function buildTrackTimeline(clips: TrackClips, timebase: ProjectTimebase): TrackTimeline {
+  const audioItems = clips.audio.map((clip): TimelineAudioItem => ({
+    key: `audio:${clip.id}`,
+    clip,
+    startTick: clip.startTick,
+    endTick: timelineObjectEndTick(clip, timebase),
+  }));
+  const midiItems = clips.midi.map((clip): TimelineMidiItem => ({
+    key: `midi:${clip.id}`,
+    clip,
+    startTick: clip.startTick,
+    endTick: timelineObjectEndTick(clip, timebase),
+  }));
+  const layout = layoutClipLanes([...audioItems, ...midiItems]);
+  return { audioItems, midiItems, lanes: layout.lanes, laneCount: layout.count };
+}
+
+/** Splits clip IDs by the track that holds the clip. */
+export function clipIdsByTrack(
+  clipIds: readonly ClipId[],
+  clipsByTrack: ReadonlyMap<TrackId, TrackClips>,
+): ReadonlyMap<TrackId, ReadonlySet<ClipId>> {
+  const included = new Set(clipIds);
   return new Map(
-    [...clipsByTrack].map(([trackId, clips]) => {
-      const items: TimelineItem[] = [
-        ...clips.audio.map((clip): TimelineAudioItem => ({
-          kind: 'audio',
-          key: `audio:${clip.id}`,
-          clip,
-          startTick: clip.startTick,
-          endTick: timelineObjectEndTick(clip, timebase),
-        })),
-        ...clips.midi.map((clip): TimelineMidiItem => ({
-          kind: 'midi',
-          key: `midi:${clip.id}`,
-          clip,
-          startTick: clip.startTick,
-          endTick: timelineObjectEndTick(clip, timebase),
-        })),
-      ];
-      const layout = layoutClipLanes(
-        items.map((item) => ({
-          id: item.key,
-          startTick: item.startTick,
-          endTick: item.endTick,
-        })),
-      );
-      return [trackId, { items, lanes: layout.lanes, laneCount: layout.count }];
-    }),
+    [...clipsByTrack].map(([trackId, { audio, midi }]) => [
+      trackId,
+      new Set([...audio, ...midi].map((clip) => clip.id).filter((id) => included.has(id))),
+    ]),
   );
 }
 

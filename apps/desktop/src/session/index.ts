@@ -12,7 +12,11 @@ export { useMasterGainValue } from './commands/useMasterGainValue';
 export { usePreviewedValue, type PreviewedValue } from './commands/usePreviewedValue';
 export { useSessionCommand } from './commands/useSessionCommand';
 export { useSidechainSendControl } from './commands/useSidechainSendControl';
-export { ActiveSessionBoundary, useActiveSession } from './mirror/active-session';
+export {
+  ActiveSessionBoundary,
+  useActiveSession,
+  useActiveSessionSnapshot,
+} from './mirror/active-session';
 export type { ActiveSession } from './mirror/active-session';
 export * from './mirror/selectors';
 export type { HostMirrorState } from './mirror/types';

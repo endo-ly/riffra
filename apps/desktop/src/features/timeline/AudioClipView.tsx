@@ -19,6 +19,7 @@ interface AudioClipViewProps {
     event: React.PointerEvent<HTMLSpanElement>,
     clip: AudioClip,
     side: 'left' | 'right',
+    sourceFrames: number,
   ) => void;
   onFade: (event: React.PointerEvent<HTMLSpanElement>, clip: AudioClip, side: 'in' | 'out') => void;
   onContextMenu?: (event: React.MouseEvent, clip: AudioClip) => void;
@@ -27,9 +28,10 @@ interface AudioClipViewProps {
 export const AudioClipView = memo(function AudioClipView(props: AudioClipViewProps) {
   const { clip } = props;
   const duration = clipDurationTicks(clip, props.timebase);
-  const sourceFrames = Math.max(1, clip.sourceRange.end - clip.sourceRange.start);
+  const rangeFrames = Math.max(1, clip.sourceRange.end - clip.sourceRange.start);
+  const sourceFrames = props.analysis?.samples ?? clip.sourceRange.end;
   const loopBoundaries = clip.loopEnabled
-    ? Math.max(0, Math.ceil(clip.timelineDuration.frames / sourceFrames) - 1)
+    ? Math.max(0, Math.ceil(clip.timelineDuration.frames / rangeFrames) - 1)
     : 0;
   return (
     <button
@@ -75,19 +77,19 @@ export const AudioClipView = memo(function AudioClipView(props: AudioClipViewPro
           className={styles.loopBoundary}
           key={index}
           style={{
-            left: `${(((index + 1) * sourceFrames) / clip.timelineDuration.frames) * 100}%`,
+            left: `${(((index + 1) * rangeFrames) / clip.timelineDuration.frames) * 100}%`,
           }}
         />
       ))}
       <span
         data-clip-handle
         className={`${styles.trimHandle} ${styles.trimLeft}`}
-        onPointerDown={(event) => props.onTrim(event, clip, 'left')}
+        onPointerDown={(event) => props.onTrim(event, clip, 'left', sourceFrames)}
       />
       <span
         data-clip-handle
         className={`${styles.trimHandle} ${styles.trimRight}`}
-        onPointerDown={(event) => props.onTrim(event, clip, 'right')}
+        onPointerDown={(event) => props.onTrim(event, clip, 'right', sourceFrames)}
       />
       <span
         data-clip-handle

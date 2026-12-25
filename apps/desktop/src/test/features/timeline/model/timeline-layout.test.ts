@@ -2,7 +2,7 @@ import { defaultSession, defaultWork } from '@/native/preview/fixtures';
 import { describe, expect, it } from 'vitest';
 import type { AudioClip, MidiClip } from '@/model/generated';
 import {
-  buildTrackTimelines,
+  buildTrackTimeline,
   timelineGridDensity,
   timelineLengthTicks,
 } from '@/features/timeline/model/timeline-layout';
@@ -121,28 +121,13 @@ describe('arrange timeline layout', () => {
       loopEnabled: false,
     };
 
-    const otherClip = {
-      ...midiClip,
-      id: asClipId('clip:other'),
-      trackId: asTrackId('track:other'),
-    };
-    const timelines = buildTrackTimelines(
-      new Map([
-        ['track:shared', { audio: [audioClip], midi: [midiClip] }],
-        ['track:other', { audio: [], midi: [otherClip] }],
-        ['track:empty', { audio: [], midi: [] }],
-      ]),
-      timebase,
-    );
-    const timeline = timelines.get('track:shared')!;
-    const audioItem = timeline.items.find((item) => item.kind === 'audio')!;
-    const midiItem = timeline.items.find((item) => item.kind === 'midi')!;
+    const timeline = buildTrackTimeline({ audio: [audioClip], midi: [midiClip] }, timebase);
 
     expect(timeline.laneCount).toBe(2);
-    expect(timeline.lanes.get(audioItem.key)).not.toBe(timeline.lanes.get(midiItem.key));
-    expect(timelines.get('track:other')!.items.map((item) => item.clip.id)).toEqual(['clip:other']);
-    expect(timelines.get('track:empty')!.laneCount).toBe(1);
-    expect(timelines.get('track:empty')!.items).toEqual([]);
+    expect(timeline.lanes.get(timeline.audioItems[0]!.key)).not.toBe(
+      timeline.lanes.get(timeline.midiItems[0]!.key),
+    );
+    expect(buildTrackTimeline({ audio: [], midi: [] }, timebase).laneCount).toBe(1);
   });
 
   it('reuses a lane for adjacent items and orders equal starts deterministically', () => {
@@ -158,35 +143,20 @@ describe('arrange timeline layout', () => {
       muted: false,
       loopEnabled: false,
     });
-    const adjacent = buildTrackTimelines(
-      new Map([
-        [
-          'track:shared',
-          { audio: [], midi: [midiClip('first', 0, 960), midiClip('second', 960, 960)] },
-        ],
-      ]),
+    const adjacent = buildTrackTimeline(
+      { audio: [], midi: [midiClip('first', 0, 960), midiClip('second', 960, 960)] },
       timebase,
-    ).get('track:shared')!;
+    );
     expect(adjacent.laneCount).toBe(1);
 
-    const equalStart = buildTrackTimelines(
-      new Map([
-        [
-          'track:shared',
-          { audio: [], midi: [midiClip('long', 0, 1_920), midiClip('short', 0, 960)] },
-        ],
-      ]),
+    const equalStart = buildTrackTimeline(
+      { audio: [], midi: [midiClip('long', 0, 1_920), midiClip('short', 0, 960)] },
       timebase,
-    ).get('track:shared')!;
-    const equalStartReversed = buildTrackTimelines(
-      new Map([
-        [
-          'track:shared',
-          { audio: [], midi: [midiClip('short', 0, 960), midiClip('long', 0, 1_920)] },
-        ],
-      ]),
+    );
+    const equalStartReversed = buildTrackTimeline(
+      { audio: [], midi: [midiClip('short', 0, 960), midiClip('long', 0, 1_920)] },
       timebase,
-    ).get('track:shared')!;
+    );
     expect(equalStart.lanes.get('midi:short')).toBe(0);
     expect(equalStart.lanes.get('midi:long')).toBe(1);
     expect([...equalStartReversed.lanes.entries()]).toEqual([...equalStart.lanes.entries()]);

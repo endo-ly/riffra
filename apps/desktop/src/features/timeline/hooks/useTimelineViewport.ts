@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { ProjectTimebase } from '@/model/generated';
-import type { TransportStatus } from '@/model/generated';
 import {
   TRACK_HEADER_WIDTH,
   BASE_PIXELS_PER_QUARTER,
 } from '@/features/timeline/model/timeline-layout';
+import { useMirror, useSessionSnapshot } from '@/session';
 import { scrollWheelVertically } from '@/shared/input';
 import { applyProgrammaticScroll } from '@/shared/dom/scroll';
 
 interface UseTimelineViewportOptions {
   timebase: ProjectTimebase;
-  transport: TransportStatus | null;
   displayTickRef: MutableRefObject<number>;
 }
 
@@ -20,11 +19,10 @@ const MAX_ZOOM = 16;
 const FOLLOW_LINE_RATIO = 0.32;
 const WHEEL_PIXELS_PER_NOTCH = 40;
 
-export function useTimelineViewport({
-  timebase,
-  transport,
-  displayTickRef,
-}: UseTimelineViewportOptions) {
+export function useTimelineViewport({ timebase, displayTickRef }: UseTimelineViewportOptions) {
+  const snapshot = useSessionSnapshot();
+  const playing = useMirror((mirror) => mirror.transportStatus?.state === 'playing');
+  const discontinuity = useMirror((mirror) => mirror.transportStatus?.discontinuity ?? null);
   const [zoom, setZoom] = useState(1);
   const rulerRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -82,7 +80,8 @@ export function useTimelineViewport({
     const scroller = scrollerRef.current;
     if (!scroller) return;
     const onScroll = () => {
-      if (rulerRef.current) rulerRef.current.style.top = `${scroller.scrollTop}px`;
+      if (rulerRef.current)
+        rulerRef.current.style.transform = `translate3d(0, ${scroller.scrollTop}px, 0)`;
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
@@ -107,7 +106,7 @@ export function useTimelineViewport({
   // the follow while the playhead stays in view; when it leaves the viewport the
   // follow resumes automatically.
   useEffect(() => {
-    if (transport?.state !== 'playing') return;
+    if (!playing) return;
     const scroller = scrollerRef.current;
     if (!scroller) return;
     let frame = 0;
@@ -132,7 +131,7 @@ export function useTimelineViewport({
     };
     frame = requestAnimationFrame(update);
     return () => cancelAnimationFrame(frame);
-  }, [displayTickRef, pixelsPerTick, transport?.state]);
+  }, [displayTickRef, pixelsPerTick, playing]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -149,13 +148,14 @@ export function useTimelineViewport({
   }, []);
 
   useEffect(() => {
-    if (!transport) return;
+    if (discontinuity === null) return;
     const previous = previousDiscontinuityRef.current;
-    previousDiscontinuityRef.current = transport.discontinuity;
-    if (previous === null || previous === transport.discontinuity) return;
+    previousDiscontinuityRef.current = discontinuity;
+    if (previous === null || previous === discontinuity) return;
 
     const scroller = scrollerRef.current;
-    if (!scroller) return;
+    const transport = snapshot().mirror.transportStatus;
+    if (!scroller || !transport) return;
     const playheadX = TRACK_HEADER_WIDTH + transport.timelineTick * pixelsPerTick;
     applyProgrammaticScroll(
       scroller,
@@ -164,7 +164,7 @@ export function useTimelineViewport({
       programmaticScrollRef,
     );
     followPausedRef.current = false;
-  }, [pixelsPerTick, transport]);
+  }, [discontinuity, pixelsPerTick, snapshot]);
 
   return { scrollerRef, rulerRef, zoom, pixelsPerTick, applyZoom, zoomToRange };
 }

@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import type { BootstrapState, ClientCanonicalState, CreativeSession } from '@/model/generated';
 import type { SessionReadModel } from '@/model/session-read-model';
@@ -54,14 +54,26 @@ export function ActiveSessionBoundary({
   return <ActiveSessionContext.Provider value={read}>{children}</ActiveSessionContext.Provider>;
 }
 
+function useActiveSessionReader(): ReadActiveSession {
+  const read = useContext(ActiveSessionContext);
+  if (!read) throw new Error('ActiveSessionBoundary is required');
+  return read;
+}
+
 export function useActiveSession(): ActiveSession;
 export function useActiveSession<T>(selector: (active: ActiveSession) => T): T;
 export function useActiveSession(selector?: (active: ActiveSession) => unknown): unknown {
-  const read = useContext(ActiveSessionContext);
-  if (!read) throw new Error('ActiveSessionBoundary is required');
+  const read = useActiveSessionReader();
   const { store } = useSessionContext();
   return useStore(store, (state) => {
     const active = read(state.mirror);
     return selector ? selector(active) : active;
   });
+}
+
+/** A stable reader of the latest active session, for event handlers. */
+export function useActiveSessionSnapshot(): () => ActiveSession {
+  const read = useActiveSessionReader();
+  const { store } = useSessionContext();
+  return useCallback(() => read(store.getState().mirror), [read, store]);
 }
