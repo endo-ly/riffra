@@ -46,7 +46,10 @@ private:
     std::array<double, 2> tapSamples{};
     /// Read distance the outgoing tap is frozen at, in samples.
     std::array<double, 2> outgoingSamples{};
-    SegmentRamp logBaseMs;
+    /// Base delay in octaves of one millisecond.
+    SegmentRamp log2BaseMs;
+    /// Modulated delay in milliseconds of the latest exponent.
+    LatestResult<> modulatedMs;
     SegmentRamp depthAmount;
     SegmentRamp feedbackAmount;
     SegmentRamp mixAmount;

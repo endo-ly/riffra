@@ -23,7 +23,10 @@ TEST(TimelineReadAheadSourceTest, ReportsReadFailures) {
     source.prepareToPlay(128, 48'000);
     for (int attempt = 0; attempt < 1000 && !source.failed(); ++attempt) juce::Thread::sleep(1);
     EXPECT_TRUE(source.failed());
-    EXPECT_FALSE(source.ready(128));
+    juce::AudioBuffer<float> block(2, 128);
+    juce::FloatVectorOperations::fill(block.getWritePointer(0), 1.0f, 128);
+    source.getNextAudioBlock({&block, 0, 128});
+    EXPECT_FLOAT_EQ(block.getMagnitude(0, 0, 128), 0.0f);
 }
 
 TEST(TimelineReadAheadSourceTest, PrimesTheFirstBlockBeforeTheWorkerStarts) {
@@ -43,7 +46,6 @@ TEST(TimelineReadAheadSourceTest, PrimesTheFirstBlockBeforeTheWorkerStarts) {
     ASSERT_TRUE(source.primeInitial(1024));
 
     // Assert
-    EXPECT_TRUE(source.ready(1024));
     EXPECT_FALSE(source.failed());
     juce::AudioBuffer<float> block(2, 1024);
     source.getNextAudioBlock({&block, 0, 1024});
@@ -61,10 +63,8 @@ TEST(TimelineReadAheadSourceTest, StreamsHighRateAudioWithoutDroppingBlocks) {
     juce::TimeSliceThread worker("test read ahead");
     ASSERT_TRUE(worker.startThread());
     TimelineReadAheadSource source(std::move(reader), worker, 32'768);
+    ASSERT_TRUE(source.primeInitial(32'000));
     source.prepareToPlay(384, 384'000);
-    for (int attempt = 0; attempt < 1000 && !source.ready(32'000); ++attempt)
-        juce::Thread::sleep(1);
-    ASSERT_TRUE(source.ready(32'000));
     juce::AudioBuffer<float> block(2, 384);
     for (int index = 0; index < 200; ++index) {
         source.getNextAudioBlock({&block, 0, 384});
@@ -82,14 +82,8 @@ TEST(TimelineReadAheadSourceTest, PreservesTheAvailablePartOfARead) {
     auto reader = std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(path));
     ASSERT_NE(reader, nullptr);
     juce::TimeSliceThread worker("test read ahead");
-    ASSERT_TRUE(worker.startThread());
     TimelineReadAheadSource source(std::move(reader), worker, 4096);
-    source.prepareToPlay(128, 48'000);
-    for (int attempt = 0; attempt < 1000 && !source.ready(4096); ++attempt) {
-        juce::Thread::sleep(1);
-    }
-    ASSERT_TRUE(source.ready(4096));
-    ASSERT_TRUE(worker.stopThread(1000));
+    ASSERT_TRUE(source.primeInitial(4096));
     source.setNextReadPosition(4090);
     juce::AudioBuffer<float> block(2, 16);
     source.getNextAudioBlock({&block, 0, 16});
@@ -109,20 +103,18 @@ TEST(TimelineReadAheadSourceTest, TreatsTheEndOfAShortFileAsSilence) {
     ASSERT_TRUE(worker.startThread());
     TimelineReadAheadSource source(std::move(reader), worker, 32'768);
     source.prepareToPlay(512, 48'000);
-    for (int attempt = 0; attempt < 1000 && !source.ready(512); ++attempt) {
-        juce::Thread::sleep(1);
-    }
-    ASSERT_TRUE(source.ready(512));
-    ASSERT_TRUE(worker.stopThread(1000));
     juce::AudioBuffer<float> block(2, 512);
-    source.getNextAudioBlock({&block, 0, 512});
+    block.clear();
+    for (int attempt = 0; attempt < 1000 && block.getMagnitude(0, 0, 512) == 0.0f; ++attempt) {
+        source.setNextReadPosition(0);
+        juce::Thread::sleep(1);
+        source.getNextAudioBlock({&block, 0, 512});
+    }
     EXPECT_GT(block.findMinMax(0, 0, 128).getStart(), 0.2f);
     EXPECT_FLOAT_EQ(block.getMagnitude(0, 128, 384), 0.0f);
-    EXPECT_TRUE(source.ready(512));
     source.getNextAudioBlock({&block, 0, 512});
     EXPECT_FLOAT_EQ(block.getMagnitude(0, 0, 512), 0.0f);
     source.setNextReadPosition(64);
-    EXPECT_TRUE(source.ready(512));
     source.getNextAudioBlock({&block, 0, 512});
     EXPECT_GT(block.findMinMax(0, 0, 64).getStart(), 0.2f);
     EXPECT_FLOAT_EQ(block.getMagnitude(0, 64, 448), 0.0f);

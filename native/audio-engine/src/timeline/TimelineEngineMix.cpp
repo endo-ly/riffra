@@ -217,6 +217,7 @@ void TimelineEngine::mixRange(Track& track, const std::int64_t rangeStart,
     const auto rangeEnd = rangeStart + sampleCount;
     for (auto& clipPtr : track.clips) {
         auto& clip = *clipPtr;
+        if (rangeEnd <= clip.startSample) break;
         if (clip.muted) continue;
         const auto clipEnd = clip.startSample + clip.durationSamples;
         const auto overlapStart = std::max(rangeStart, clip.startSample);
@@ -578,6 +579,7 @@ void TimelineEngine::mixTrackOutput(Track& track, const std::int64_t rangeStart,
         playing && ((!gainPreview.has_value() && !runtime.volumeAutomation.empty()) ||
                     (!panPreview.has_value() && !runtime.panAutomation.empty()));
     const auto delayed = postEffectDelay > 0 && postEffectDelaySize > 0;
+    jassert(!delayed || postEffectDelay <= postEffectDelaySize);
     if (!automatedGains && !delayed && transportGainStep == 0.0f) {
         mixTrackBlock(runtime, mixCursor.next(), sampleCount,
                       juce::jlimit(0.0f, 1.0f, transportGainStart));
@@ -614,13 +616,14 @@ void TimelineEngine::mixTrackOutput(Track& track, const std::int64_t rangeStart,
         auto postEffectLeft = postEffectInLeft != nullptr ? postEffectInLeft[processed] : 0.0f;
         auto postEffectRight = postEffectInRight != nullptr ? postEffectInRight[processed] : 0.0f;
         if (delayed) {
-            const auto write = runtime.postEffectDelayWritePosition;
+            auto& write = runtime.postEffectDelayWritePosition;
             delayLeft[write] = postEffectLeft;
             delayRight[write] = postEffectRight;
-            const auto read = (write - postEffectDelay + postEffectDelaySize) % postEffectDelaySize;
+            auto read = write - postEffectDelay;
+            if (read < 0) read += postEffectDelaySize;
             postEffectLeft = delayLeft[read];
             postEffectRight = delayRight[read];
-            runtime.postEffectDelayWritePosition = (write + 1) % postEffectDelaySize;
+            if (++write >= postEffectDelaySize) write = 0;
         }
         left += postEffectLeft;
         right += postEffectRight;

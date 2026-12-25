@@ -56,6 +56,8 @@ private:
     ParameterSmoother driveDb;
     ParameterSmoother mix;
     SegmentRamp driveRamp;
+    /// Full-scale gain of the latest drive.
+    LatestResult<> driveNormalizer;
     SegmentRamp mixAmount;
     Crossfade shapeBlend;
     OutputTrim output;

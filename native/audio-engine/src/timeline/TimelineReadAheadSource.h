@@ -64,14 +64,6 @@ public:
     bool isLooping() const override { return false; }
     bool failed() const noexcept { return readFailed.load(std::memory_order_acquire); }
 
-    bool ready(int samples) noexcept {
-        const juce::SpinLock::ScopedLockType guard(bufferLock);
-        const auto position = getNextReadPosition();
-        if (position >= reader->lengthInSamples) return true;
-        const auto available = std::min<juce::int64>(samples, reader->lengthInSamples - position);
-        return position >= bufferStart && position + available <= bufferEnd;
-    }
-
     void getNextAudioBlock(const juce::AudioSourceChannelInfo& info) override {
         const auto position = getNextReadPosition();
         const auto available = static_cast<int>(std::min<juce::int64>(
@@ -114,74 +106,55 @@ private:
     int useTimeSlice() override {
         const auto position = getNextReadPosition();
         if (position >= reader->lengthInSamples) return 100;
-        {
-            const juce::SpinLock::ScopedLockType guard(bufferLock);
-            if (position < bufferStart || position >= bufferEnd) {
-                bufferStart = (position / kChunkSamples) * kChunkSamples;
-                bufferEnd = bufferStart;
-            } else {
-                bufferStart = position;
-            }
-            if (bufferEnd >= reader->lengthInSamples) return 100;
-            if (!hasSpareChunk()) {
-                const auto delay =
-                    static_cast<int>(500.0 * (bufferEnd - position) / reader->sampleRate);
-                return std::clamp(delay, 1, 100);
-            }
+        if (position < bufferStart || position >= bufferEnd) {
+            bufferStart = (position / kChunkSamples) * kChunkSamples;
+            bufferEnd = bufferStart;
+        } else {
+            bufferStart = position;
+        }
+        if (bufferEnd >= reader->lengthInSamples) return 100;
+        if (!hasSpareChunk()) {
+            const auto delay =
+                static_cast<int>(500.0 * (bufferEnd - position) / reader->sampleRate);
+            return std::clamp(delay, 1, 100);
         }
         if (!readNextChunk()) return 100;
-        {
-            const juce::SpinLock::ScopedLockType guard(bufferLock);
-            if (!hasSpareChunk()) return 1;
-        }
-        return 0;
+        return hasSpareChunk() ? 0 : 1;
     }
 
-    /// Whether another chunk fits into the buffered range. Requires the lock.
+    /// Whether another chunk fits into the buffered range.
     [[nodiscard]] bool hasSpareChunk() const noexcept {
         return capacity - (bufferEnd - bufferStart) >= staging.getNumSamples();
     }
 
     /// Reads the chunk after the buffered range into the ring.
-    ///
-    /// The caller owns the source exclusively or holds no lock while the worker
-    /// is idle; publishing the chunk takes the lock.
     bool readNextChunk() {
-        juce::int64 readStart;
-        int requested;
-        {
-            const juce::SpinLock::ScopedLockType guard(bufferLock);
-            readStart = bufferEnd;
-            requested = static_cast<int>(std::min<juce::int64>(
-                std::min<juce::int64>(reader->lengthInSamples - readStart, staging.getNumSamples()),
-                capacity - (bufferEnd - bufferStart)));
-        }
-        if (requested <= 0) return true;
-        staging.clear();
+        const auto readStart = bufferEnd;
         const auto count = static_cast<int>(std::min<juce::int64>(
-            std::max<juce::int64>(0, reader->lengthInSamples - readStart), requested));
-        if (count > 0 && !reader->read(&staging, 0, count, readStart, true, true)) {
+            std::min<juce::int64>(reader->lengthInSamples - readStart, staging.getNumSamples()),
+            capacity - (bufferEnd - bufferStart)));
+        if (count <= 0) return true;
+        // Some decoders succeed without filling the frames past the end of their stream.
+        staging.clear();
+        if (!reader->read(&staging, 0, count, readStart, true, true)) {
             readFailed.store(true, std::memory_order_release);
             return false;
         }
-        {
-            const juce::SpinLock::ScopedLockType guard(bufferLock);
-            const auto current = getNextReadPosition();
-            if (current < bufferStart || current > readStart + requested) return true;
-            const auto chunk = readStart / kChunkSamples;
-            const auto slot = static_cast<int>(chunk % (capacity / kChunkSamples));
-            tags[slot].store(-1, std::memory_order_release);
-            // Keep the invalidation visible before the sample rewrites.
-            std::atomic_thread_fence(std::memory_order_release);
-            for (int i = 0; i < count; ++i) {
-                const auto left = std::bit_cast<std::uint32_t>(staging.getSample(0, i));
-                const auto right = std::bit_cast<std::uint32_t>(staging.getSample(1, i));
-                samples[slot * kChunkSamples + i].store(
-                    (static_cast<std::uint64_t>(right) << 32) | left, std::memory_order_relaxed);
-            }
-            tags[slot].store(chunk, std::memory_order_release);
-            bufferEnd = readStart + count;
+        const auto current = getNextReadPosition();
+        if (current < bufferStart || current > readStart + count) return true;
+        const auto chunk = readStart / kChunkSamples;
+        const auto slot = static_cast<int>(chunk % (capacity / kChunkSamples));
+        tags[slot].store(-1, std::memory_order_release);
+        // Keep the invalidation visible before the sample rewrites.
+        std::atomic_thread_fence(std::memory_order_release);
+        for (int i = 0; i < count; ++i) {
+            const auto left = std::bit_cast<std::uint32_t>(staging.getSample(0, i));
+            const auto right = std::bit_cast<std::uint32_t>(staging.getSample(1, i));
+            samples[slot * kChunkSamples + i].store(
+                (static_cast<std::uint64_t>(right) << 32) | left, std::memory_order_relaxed);
         }
+        tags[slot].store(chunk, std::memory_order_release);
+        bufferEnd = readStart + count;
         return true;
     }
 
@@ -191,9 +164,10 @@ private:
     std::unique_ptr<std::atomic<std::uint64_t>[]> samples;
     std::unique_ptr<std::atomic<juce::int64>[]> tags;
     juce::AudioBuffer<float> staging;
-    juce::SpinLock bufferLock;
     std::atomic<juce::int64> nextPosition{0};
     std::atomic<bool> readFailed{false};
+    /// Buffered range. Belongs to `primeInitial` until the source joins the worker, then to the
+    /// worker alone.
     juce::int64 bufferStart = 0, bufferEnd = 0;
 };
 

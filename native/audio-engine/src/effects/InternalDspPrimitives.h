@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <utility>
 #include <vector>
@@ -71,6 +72,33 @@ inline constexpr double kLfoDiscontinuityCycles = 0.01;
     return std::abs(value) < kDenormalThreshold ? 0.0 : value;
 }
 
+/// Latest result of a costly function of one value.
+///
+/// Consecutive samples and in-phase channels often ask for the same input, so
+/// the function runs only when the input differs from the previous one. Whatever
+/// else the function reads must stay fixed until `invalidate`.
+template <typename Result = double>
+class LatestResult final {
+public:
+    template <typename Function>
+    [[nodiscard]] const Result& of(const double value, Function&& function) noexcept {
+        if (value != input) {
+            result = function(value);
+            input = value;
+        }
+        return result;
+    }
+
+    void invalidate() noexcept { input = kNoInput; }
+
+private:
+    /// NaN compares unequal to every input.
+    static constexpr double kNoInput = std::numeric_limits<double>::quiet_NaN();
+
+    double input = kNoInput;
+    Result result{};
+};
+
 /// Exponential smoother of one physical parameter value.
 ///
 /// The smoother advances by whole control segments, so its position depends
@@ -96,7 +124,7 @@ public:
     [[nodiscard]] double value() const noexcept { return fromDomain(current); }
 
     void advance(const int samples) noexcept {
-        if (samples <= 0) return;
+        if (samples <= 0 || current == target) return;
         current = target + (current - target) * std::exp(exponent * static_cast<double>(samples));
         if (std::abs(current - target) <= kSettleEpsilon * std::max(1.0, std::abs(target)))
             current = target;
@@ -340,6 +368,7 @@ public:
 
     /// Starts a linear coefficient move to `coefficients` across `samples`.
     void moveTo(const SvfCoefficients& coefficients, const int samples) noexcept {
+        if (remaining == 0 && active == coefficients) return;
         target = coefficients;
         from = active;
         remaining = std::max(0, samples);

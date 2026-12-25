@@ -83,7 +83,7 @@ void FlangerProcessor::beginSegment(const EffectTransport& transport, const int 
     stereoPhaseDegrees.advance(samples);
     mix.advance(samples);
     output.beginSegment(samples);
-    logBaseMs.moveTo(std::log(delayMs.value()), samples);
+    log2BaseMs.moveTo(std::log2(delayMs.value()), samples);
     depthAmount.moveTo(kModulationOctaves * depth.value() * 0.01, samples);
     feedbackAmount.moveTo(feedback.value() * 0.01, samples);
     mixAmount.moveTo(mix.value() * 0.01, samples);
@@ -117,7 +117,7 @@ void FlangerProcessor::process(const InternalEffectBlock& block) noexcept {
         for (auto sample = 0; sample < segment; ++sample) {
             const auto index = offset + sample;
             const auto amount = tapFade.advance(1);
-            const auto baseMs = std::exp(logBaseMs.next());
+            const auto baseOctaves = log2BaseMs.next();
             const auto sweep = depthAmount.next();
             const auto feedbackGain = feedbackAmount.next();
             const auto wetAmount = mixAmount.next();
@@ -130,9 +130,12 @@ void FlangerProcessor::process(const InternalEffectBlock& block) noexcept {
             auto returned = std::array<double, 2>{};
             for (auto channel = 0; channel < 2; ++channel) {
                 const auto position = static_cast<std::size_t>(channel);
-                const auto distance = std::clamp(baseMs * std::exp2(sweep * lfo.value(channel)),
-                                                 kMinimumDelayMs, kMaximumDelayMs) *
-                                      0.001 * sampleRate;
+                const auto distance =
+                    std::clamp(
+                        modulatedMs.of(baseOctaves + sweep * lfo.value(channel),
+                                       [](const double octaves) { return std::exp2(octaves); }),
+                        kMinimumDelayMs, kMaximumDelayMs) *
+                    0.001 * sampleRate;
                 tapSamples[position] = distance;
                 const auto live = static_cast<double>(line.read(channel, tapDistance(distance)));
                 auto tap = live;
@@ -169,7 +172,7 @@ void FlangerProcessor::advanceSilence(const int numSamples) noexcept {
     stereoPhaseDegrees.advance(numSamples);
     mix.advance(numSamples);
     output.advanceSilence(numSamples);
-    logBaseMs.snapTo(std::log(delayMs.value()));
+    log2BaseMs.snapTo(std::log2(delayMs.value()));
     depthAmount.snapTo(kModulationOctaves * depth.value() * 0.01);
     feedbackAmount.snapTo(feedback.value() * 0.01);
     mixAmount.snapTo(mix.value() * 0.01);
@@ -188,7 +191,7 @@ void FlangerProcessor::reset() noexcept {
     stereoPhaseDegrees.snapToTarget();
     mix.snapToTarget();
     output.snapToTarget();
-    logBaseMs.snapTo(std::log(delayMs.value()));
+    log2BaseMs.snapTo(std::log2(delayMs.value()));
     depthAmount.snapTo(kModulationOctaves * depth.value() * 0.01);
     feedbackAmount.snapTo(feedback.value() * 0.01);
     mixAmount.snapTo(mix.value() * 0.01);

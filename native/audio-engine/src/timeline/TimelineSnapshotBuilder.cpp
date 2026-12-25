@@ -523,6 +523,9 @@ bool prepareTrackClips(const TrackSpec& spec, const PreparedTimeline& prepared,
                                             clip->processingStage == ProcessingStage::PostEffects;
         track.clips.push_back(std::move(clip));
     }
+    std::stable_sort(
+        track.clips.begin(), track.clips.end(),
+        [](const auto& left, const auto& right) { return left->startSample < right->startSample; });
     return true;
 }
 

@@ -162,7 +162,10 @@ void FilterProcessor::process(const InternalEffectBlock& block) noexcept {
         for (std::size_t frame = 0; frame < upsampled.getNumSamples(); ++frame) {
             const auto drive = driveRamp.next();
             const auto driven = drive >= kDriveIdentity;
-            const auto normalizer = driven ? std::tanh(drive) : 1.0;
+            const auto normalizer =
+                driven ? driveNormalizer.of(drive,
+                                            [](const double amount) { return std::tanh(amount); })
+                       : 1.0;
             stages[0].advance();
             stages[1].advance();
             const auto processChannel = [&](double value, const int channel) {

@@ -153,7 +153,7 @@ void AmbientReverbProcessor::processTankSample(const double inputLeft, const dou
 
     const auto offsetScale = 127.0 * overallScale;
     const auto offsetL = (std::sin(vibM) + 1.0) * offsetScale;
-    const auto offsetR = (std::sin(vibM + std::numbers::pi / 2.0) + 1.0) * offsetScale;
+    const auto offsetR = (std::cos(vibM) + 1.0) * offsetScale;
     const auto workingL = static_cast<int>(countVib + offsetL);
     const auto workingR = static_cast<int>(countVib + offsetR);
     const auto fracL = offsetL - std::floor(offsetL);

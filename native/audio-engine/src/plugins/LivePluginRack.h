@@ -215,7 +215,6 @@ private:
 
     std::shared_ptr<juce::AudioProcessor> plugin;
     std::unique_ptr<ParameterQueue> parameterQueue;
-    juce::AudioBuffer<float> auxInputBuffer;
     juce::AudioBuffer<float> auxProcessBuffer;
     std::vector<float*> processPointers;
     std::vector<int> auxInputOffsets;
