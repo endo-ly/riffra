@@ -1,22 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import {
-  createStudioConsoleTheme,
-  type ColorMode,
-  type VisualSnapshot,
-} from '@riffra/visual-renderer';
-import { secondsToTicks } from '@/model/timebase';
-import {
-  selectShowcaseClean,
-  selectStoppedPlayheadTick,
-  useActiveSession,
-  useMirror,
-  useSessionActions,
-  useView,
-  type ShowcaseFrame,
-} from '@/session';
+import { lazy, Suspense } from 'react';
+import { selectShowcaseClean, useSessionActions, useView } from '@/session';
+import { errorText } from '@/shared/errors';
+import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import { CleanDisplayExit } from './CleanDisplayExit';
 import { useVisualSnapshot } from './hooks/useVisualSnapshot';
 import styles from './ShowcaseWorkspace.module.css';
+
+/** The renderer and its fonts load the first time Showcase has something to draw. */
+const ShowcaseStage = lazy(() =>
+  import('./ShowcaseStage').then(
+    (module) => ({ default: module.ShowcaseStage }),
+    (error: unknown) => ({ default: () => <ShowcaseUnavailable error={error} /> }),
+  ),
+);
 
 /** Fills the work area with the visualizer for the active Project. */
 export function ShowcaseWorkspace() {
@@ -28,11 +24,15 @@ export function ShowcaseWorkspace() {
   return (
     <section className={styles.showcase} aria-label="Showcase" data-showcase-workspace>
       {snapshot ? (
-        <ShowcaseStage snapshot={snapshot} colorMode={colorMode} onColorModeChange={setColorMode} />
+        <Suspense fallback={<ShowcasePreparing />}>
+          <ShowcaseStage
+            snapshot={snapshot}
+            colorMode={colorMode}
+            onColorModeChange={setColorMode}
+          />
+        </Suspense>
       ) : loading ? (
-        <div className={styles.status} role="status" aria-live="polite">
-          <span>Preparing Showcase…</span>
-        </div>
+        <ShowcasePreparing />
       ) : (
         <div className={styles.empty}>
           <h2>Nothing to visualize yet</h2>
@@ -44,116 +44,19 @@ export function ShowcaseWorkspace() {
   );
 }
 
-/** CSS size of the video frames; the theme is laid out at this size and scaled to fit. */
-const FRAME_SIZES = {
-  '16:9': { width: 1920, height: 1080 },
-  '9:16': { width: 1080, height: 1920 },
-} as const;
-
-interface Size {
-  width: number;
-  height: number;
-}
-
-/**
- * Places the frame in the viewport: the whole work area for `free`, otherwise the
- * fixed video size scaled to the largest fit and centered.
- */
-function frameStyle(frame: ShowcaseFrame, viewport: Size | null): CSSProperties | undefined {
-  if (frame === 'free') return undefined;
-  const size = FRAME_SIZES[frame];
-  if (!viewport) return { ...size, visibility: 'hidden' };
-  const scale = Math.min(viewport.width / size.width, viewport.height / size.height);
-  const x = (viewport.width - size.width * scale) / 2;
-  const y = (viewport.height - size.height * scale) / 2;
-  return { ...size, transform: `translate(${x}px, ${y}px) scale(${scale})` };
-}
-
-/** Mounts the theme and keeps it on the playback position. */
-function ShowcaseStage({
-  snapshot,
-  colorMode,
-  onColorModeChange,
-}: {
-  snapshot: VisualSnapshot;
-  colorMode: ColorMode;
-  onColorModeChange: (mode: ColorMode) => void;
-}) {
-  const [theme] = useState(createStudioConsoleTheme);
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [viewport, setViewport] = useState<Size | null>(null);
-  const showcaseFrame = useView((view) => view.workspace.showcaseFrame);
-  const clean = useView(selectShowcaseClean);
-  const initialSnapshot = useRef(snapshot);
-  const playing = useMirror((mirror) => mirror.transportStatus?.state === 'playing');
-  const displayTick = useMirror(selectStoppedPlayheadTick);
-  const { currentSeconds, seek } = useSessionActions().transport;
-  const timebase = useActiveSession((active) => active.session.arrangement.timebase);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    void theme.mount(container, initialSnapshot.current);
-    return () => theme.unmount();
-  }, [theme]);
-
-  useEffect(() => {
-    const element = viewportRef.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setViewport({ width: entry.contentRect.width, height: entry.contentRect.height });
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    theme.updateSnapshot?.(snapshot);
-  }, [theme, snapshot]);
-
-  const draw = useCallback(() => {
-    theme.render(snapshot, currentSeconds(timebase), {
-      colorMode,
-      layout: showcaseFrame,
-      onSeek: (timeSec) => void seek(secondsToTicks(timeSec, timebase)),
-      // Video frames and clean display show the legend alone, so no select can hold focus there.
-      onColorModeChange: showcaseFrame === 'free' && !clean ? onColorModeChange : undefined,
-    });
-  }, [
-    theme,
-    snapshot,
-    colorMode,
-    showcaseFrame,
-    clean,
-    currentSeconds,
-    seek,
-    timebase,
-    onColorModeChange,
-  ]);
-
-  useEffect(() => {
-    if (!playing) return;
-    draw();
-    let frame = requestAnimationFrame(function loop() {
-      draw();
-      frame = requestAnimationFrame(loop);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [playing, draw]);
-
-  useEffect(() => {
-    if (playing) return;
-    draw();
-  }, [playing, displayTick, draw]);
-
+function ShowcasePreparing() {
   return (
-    <div ref={viewportRef} className={styles.viewport}>
-      <div
-        ref={containerRef}
-        className={styles.frame}
-        style={frameStyle(showcaseFrame, viewport)}
-      />
+    <div className={styles.status} role="status" aria-live="polite">
+      <span>Preparing Showcase…</span>
+    </div>
+  );
+}
+
+function ShowcaseUnavailable({ error }: { error: unknown }) {
+  return (
+    <div className={styles.empty}>
+      <h2>Could not load the Showcase view</h2>
+      <InlineMessage tone="danger">{errorText(error)}</InlineMessage>
     </div>
   );
 }
