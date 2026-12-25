@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import type { TrackId, MidiNote } from '@/model/generated';
+import type { TrackId } from '@/model/generated';
 import type { MidiGhostNote } from '@/features/midi-editor/model/ghost-notes';
 import {
   clipGridTicks,
@@ -119,6 +119,7 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
     pixelsPerTick,
     rowHeight,
     visibleTicks,
+    visibleRange,
     stepHorizontalZoom,
     stepVerticalZoom,
     laneViewportRef,
@@ -143,38 +144,43 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
     },
     [arrangement.timebase, clipStartTick, snap, snapTicks],
   );
+  const gridStartTick = Math.max(0, Math.floor(visibleRange.start / pixelsPerTick));
+  const gridEndTick = Math.min(visibleTicks, Math.ceil(visibleRange.end / pixelsPerTick));
   const barLineTicks = useMemo(
     () =>
       musicalGridTicks(
-        clipStartTick,
-        clipStartTick + visibleTicks,
+        clipStartTick + gridStartTick,
+        clipStartTick + gridEndTick,
         'bar',
         arrangement.timebase,
       ).map((tick) => tick - clipStartTick),
-    [arrangement.timebase, clipStartTick, visibleTicks],
+    [arrangement.timebase, clipStartTick, gridEndTick, gridStartTick],
   );
   const showBeats = showsBeatGrid(beatTicks * pixelsPerTick);
   const beatLineTicks = useMemo(
     () =>
       showBeats
         ? musicalGridTicks(
-            clipStartTick,
-            clipStartTick + visibleTicks,
+            clipStartTick + gridStartTick,
+            clipStartTick + gridEndTick,
             'beat',
             arrangement.timebase,
           ).map((tick) => tick - clipStartTick)
         : [],
-    [arrangement.timebase, clipStartTick, showBeats, visibleTicks],
+    [arrangement.timebase, clipStartTick, gridEndTick, gridStartTick, showBeats],
   );
   const subdivisionLineTicks = useMemo(() => {
     if (snapTicks <= 0) return [];
     const pixelsPerSubdivision = snapTicks * pixelsPerTick;
     const stride = Math.max(1, Math.ceil(8 / Math.max(1, pixelsPerSubdivision)));
     const step = snapTicks * stride;
-    return clipGridTicks(clipStartTick, visibleTicks, step).filter(
-      (tick) => (clipStartTick + tick) % beatTicks !== 0 && (clipStartTick + tick) % barTicks !== 0,
-    );
-  }, [barTicks, beatTicks, clipStartTick, pixelsPerTick, snapTicks, visibleTicks]);
+    return clipGridTicks(clipStartTick + gridStartTick, gridEndTick - gridStartTick, step)
+      .map((tick) => tick + gridStartTick)
+      .filter(
+        (tick) =>
+          (clipStartTick + tick) % beatTicks !== 0 && (clipStartTick + tick) % barTicks !== 0,
+      );
+  }, [barTicks, beatTicks, clipStartTick, gridEndTick, gridStartTick, pixelsPerTick, snapTicks]);
   const pitchRows = useMemo(
     () => Array.from({ length: PITCH_HIGH - PITCH_LOW }, (_, index) => PITCH_LOW + index).reverse(),
     [],
@@ -256,16 +262,6 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
     setNoteContextMenu,
   ]);
 
-  const noteBox = useCallback(
-    (note: MidiNote): CSSProperties => ({
-      left: note.startTick * pixelsPerTick,
-      top: pitchRowTop(note.note, rowHeight),
-      width: Math.max(4, note.durationTicks * pixelsPerTick),
-      height: rowHeight - 1,
-      opacity: Math.max(0.45, 0.4 + (note.velocity / 127) * 0.6),
-    }),
-    [pixelsPerTick, rowHeight],
-  );
   // While a drag is shown, the dragged note names where it lands: pitch and
   // start for a move, length for a resize.
   const draggedNote = dragging?.awaitingCanonical
@@ -365,6 +361,7 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
               laneWidth={laneWidth}
               pixelsPerTick={pixelsPerTick}
               rowHeight={rowHeight}
+              visibleRange={visibleRange}
               onHoverPitch={setHoverPitch}
               tool={tool}
               setNoteContextMenu={editing.setNoteContextMenu}
@@ -390,7 +387,6 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
               warnedNoteIds={warnedNoteIds}
               highlightedNoteIds={highlightedNoteIds}
               changeBeforeNotes={changeBeforeNotes}
-              noteBox={noteBox}
               handlePointerDown={handlePointerDown}
               suppressNoteClickRef={suppressNoteClickRef}
               dragReadout={dragReadout}
@@ -410,6 +406,7 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
                 notes={notes}
                 selectedNoteIds={editing.selectedNoteIdSet}
                 visibleTicks={visibleTicks}
+                visibleRange={visibleRange}
                 pixelsPerTick={pixelsPerTick}
                 barLineTicks={barLineTicks}
                 beatLineTicks={beatLineTicks}

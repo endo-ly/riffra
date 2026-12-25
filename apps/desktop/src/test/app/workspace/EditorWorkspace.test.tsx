@@ -3,12 +3,16 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { CreativeSession } from '@/model/generated';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonicalState, defaultSession } from '@/native/preview/fixtures';
 import { asAssetId, asClipId, asTrackId, asDeviceId } from '@/model/ids';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
+import { stubResizeObserver } from '@/test/support/resize-observer';
 import { renderWorkspace } from '@/test/support/workspace';
 
+beforeEach(() => {
+  stubResizeObserver();
+});
 afterEach(cleanup);
 
 describe('EditorWorkspace', () => {

@@ -3,7 +3,7 @@ import { asClipId, asTrackId, asDeviceId } from '@/model/ids';
 
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArrangementMutationResult, CreativeSession } from '@/model/generated';
 import { TRACK_COLOR_PALETTE } from '@/model/track-color';
 import type { MidiClip } from '@/model/generated';
@@ -13,6 +13,7 @@ import { LANE_LABEL_WIDTH } from '@/features/midi-editor/model/pitch-grid';
 import type { NoteLane } from '@/features/midi-editor/NoteLane';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 import { createTestSession, renderWithSession } from '@/test/support/session-provider';
+import { stubResizeObserver } from '@/test/support/resize-observer';
 import { loadHistory } from '@/test/support/load-history';
 import { renderWorkspace } from '@/test/support/workspace';
 
@@ -27,6 +28,10 @@ vi.mock('@/features/midi-editor/NoteLane', async (importOriginal) => {
   };
 });
 
+let reportResize: () => void;
+beforeEach(() => {
+  reportResize = stubResizeObserver();
+});
 afterEach(cleanup);
 
 function midiClip(id: string, startTick: number, lyric?: string): MidiClip {
@@ -202,6 +207,60 @@ describe('MidiEditorPanel', () => {
       }
     },
   );
+
+  it('renders the notes around the viewport and keeps the grabbed note while the view scrolls away', async () => {
+    // Arrange: at 0.18 px/tick the notes sit at 0 px, across the view, and at 9,000 px.
+    const note = (id: string, startTick: number, durationTicks: number) => ({
+      id,
+      note: 60,
+      startTick,
+      durationTicks,
+      velocity: 96,
+      channel: 1,
+    });
+    const { session: testSession } = setup(0, undefined, [
+      {
+        id: asClipId('clip:wide'),
+        durationTicks: 96_000,
+        notes: [note('start', 0, 480), note('sustained', 960, 48_000), note('end', 50_000, 480)],
+      },
+    ]);
+    act(() => testSession.actions.workspace.openMidiEditor(asClipId('clip:wide')));
+    const viewport = document.querySelector<HTMLElement>('[data-midi-pitch-viewport]')!;
+    const shown = (attribute: string) =>
+      [...document.querySelectorAll(`[${attribute}]`)].map((element) =>
+        element.getAttribute(attribute),
+      );
+    const scrollTo = async (left: number) => {
+      viewport.scrollLeft = left;
+      fireEvent.scroll(viewport);
+      await act(async () => {
+        await new Promise(requestAnimationFrame);
+      });
+    };
+
+    // Act
+    Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 800 });
+    act(() => reportResize());
+
+    // Assert
+    expect(shown('data-note-id')).toEqual(['start', 'sustained']);
+    expect(shown('data-velocity-note-id')).toEqual(['start', 'sustained']);
+
+    // Act
+    fireEvent.pointerDown(document.querySelector('[data-note-id="start"]')!, { pointerId: 1 });
+    await scrollTo(8_600);
+
+    // Assert
+    expect(shown('data-note-id')).toEqual(['start', 'sustained', 'end']);
+    expect(shown('data-velocity-note-id')).toEqual(['sustained', 'end']);
+
+    // Act
+    fireEvent.pointerUp(window, { pointerId: 1 });
+
+    // Assert
+    expect(shown('data-note-id')).toEqual(['sustained', 'end']);
+  });
 
   it('scrolls two pitch rows per mouse-wheel notch', () => {
     // Arrange

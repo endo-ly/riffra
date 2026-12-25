@@ -1,15 +1,16 @@
 import type { CSSProperties, Dispatch, SetStateAction, RefObject } from 'react';
 import { memo } from 'react';
 import type { MidiClip, MidiNote } from '@/model/generated';
-import { idsInClientRect } from '@/shared/rect-selection';
 import { isBlackKey, midiNoteName } from '@/model/midi';
 import type { usePointerGesture } from '@/shared/hooks/usePointerGesture';
+import { useStableCallback } from '@/shared/hooks/useStableCallback';
 import {
-  pitchFromClientY,
-  pitchRowTop,
-  PITCH_HIGH,
-  PITCH_LOW,
-} from '@/features/midi-editor/model/pitch-grid';
+  isPitchInLane,
+  noteBox,
+  noteIdsInBounds,
+} from '@/features/midi-editor/model/note-geometry';
+import { pitchFromClientY, pitchRowTop, PITCH_LOW } from '@/features/midi-editor/model/pitch-grid';
+import { isNoteInRange, type VisibleRange } from '@/features/midi-editor/model/visible-range';
 import type { MidiGhostNote } from '@/features/midi-editor/model/ghost-notes';
 import type { MidiClipBeforeNote } from '@/session';
 import type { useNoteDrag } from '@/features/midi-editor/hooks/useNoteDrag';
@@ -28,6 +29,7 @@ interface NoteLaneProps {
   laneWidth: number;
   pixelsPerTick: number;
   rowHeight: number;
+  visibleRange: VisibleRange;
   onHoverPitch: (pitch: number | null) => void;
   tool: 'pointer' | 'draw';
   setNoteContextMenu: Dispatch<SetStateAction<{ x: number; y: number; noteId: string } | null>>;
@@ -38,13 +40,7 @@ interface NoteLaneProps {
   selectedNoteIds: ReadonlySet<string>;
   placeTick: (tick: number, free: boolean) => number;
   newNoteLength: number;
-  addNoteAt: (
-    lane: HTMLElement,
-    x: number,
-    y: number,
-    duration?: number,
-    free?: boolean,
-  ) => unknown;
+  addNoteAt: (lane: HTMLElement, x: number, y: number, duration: number, free: boolean) => unknown;
   startGesture: ReturnType<typeof usePointerGesture>;
   marquee: Rect | null;
   drawPreview: Rect | null;
@@ -59,7 +55,6 @@ interface NoteLaneProps {
   warnedNoteIds: Set<string>;
   highlightedNoteIds: ReadonlySet<string>;
   changeBeforeNotes: MidiClipBeforeNote[];
-  noteBox: (note: MidiNote) => CSSProperties;
   handlePointerDown: ReturnType<typeof useNoteDrag>['handlePointerDown'];
   suppressNoteClickRef: ReturnType<typeof useNoteDrag>['suppressNoteClickRef'];
   dragReadout: { text: string; style: CSSProperties } | null;
@@ -72,6 +67,7 @@ export const NoteLane = memo(function NoteLane({
   laneWidth,
   pixelsPerTick,
   rowHeight,
+  visibleRange,
   onHoverPitch,
   tool,
   setNoteContextMenu,
@@ -97,11 +93,32 @@ export const NoteLane = memo(function NoteLane({
   warnedNoteIds,
   highlightedNoteIds,
   changeBeforeNotes,
-  noteBox,
   handlePointerDown,
   suppressNoteClickRef,
   dragReadout,
 }: NoteLaneProps) {
+  const movedNotes = dragging?.copying ? undefined : dragging?.previewNotes;
+  // A drag may outlive the render it started in, so it selects among the notes shown when it ends.
+  const noteIdsInClientRect = useStableCallback(
+    (lane: HTMLElement, rect: { left: number; top: number; right: number; bottom: number }) => {
+      const origin = lane.getBoundingClientRect();
+      return noteIdsInBounds(
+        notes.map((note) => movedNotes?.[note.id] ?? note),
+        {
+          left: rect.left - origin.left,
+          top: rect.top - origin.top,
+          right: rect.right - origin.left,
+          bottom: rect.bottom - origin.top,
+        },
+        pixelsPerTick,
+        rowHeight,
+      );
+    },
+  );
+  const noteStyle = (note: MidiNote): CSSProperties => ({
+    ...noteBox(note.note, note.startTick, note.durationTicks, pixelsPerTick, rowHeight),
+    opacity: Math.max(0.45, 0.4 + (note.velocity / 127) * 0.6),
+  });
   return (
     <div
       className={styles.lane}
@@ -155,17 +172,12 @@ export const NoteLane = memo(function NoteLane({
           } else if (width < 4 && height < 4) {
             setSelectedNoteIds([]);
           } else {
-            const ids = idsInClientRect(
-              lane,
-              '[data-note-id]',
-              (element) => element.dataset.noteId,
-              {
-                left: Math.min(originX, pointer.clientX),
-                right: Math.max(originX, pointer.clientX),
-                top: Math.min(originY, pointer.clientY),
-                bottom: Math.max(originY, pointer.clientY),
-              },
-            );
+            const ids = noteIdsInClientRect(lane, {
+              left: Math.min(originX, pointer.clientX),
+              right: Math.max(originX, pointer.clientX),
+              top: Math.min(originY, pointer.clientY),
+              bottom: Math.max(originY, pointer.clientY),
+            });
             setSelectedNoteIds((current) => (append ? [...new Set([...current, ...ids])] : ids));
           }
           setMarquee(null);
@@ -213,7 +225,10 @@ export const NoteLane = memo(function NoteLane({
         />
       ))}
       {ghostNotes
-        .filter((ghost) => ghost.pitch >= PITCH_LOW && ghost.pitch < PITCH_HIGH)
+        .filter(
+          (ghost) =>
+            isPitchInLane(ghost.pitch) && isNoteInRange(ghost, visibleRange, pixelsPerTick),
+        )
         .map((ghost) => (
           <div
             key={ghost.id}
@@ -222,29 +237,36 @@ export const NoteLane = memo(function NoteLane({
             className={styles.ghostNote}
             style={
               {
-                left: ghost.startTick * pixelsPerTick,
-                top: pitchRowTop(ghost.pitch, rowHeight),
-                width: Math.max(4, ghost.durationTicks * pixelsPerTick),
-                height: rowHeight - 1,
+                ...noteBox(
+                  ghost.pitch,
+                  ghost.startTick,
+                  ghost.durationTicks,
+                  pixelsPerTick,
+                  rowHeight,
+                ),
                 '--ghost-color': ghost.trackColor,
               } as CSSProperties
             }
           />
         ))}
       {changeBeforeNotes
-        .filter((before) => before.pitch >= PITCH_LOW && before.pitch < PITCH_HIGH)
+        .filter(
+          (before) =>
+            isPitchInLane(before.pitch) && isNoteInRange(before, visibleRange, pixelsPerTick),
+        )
         .map((before) => (
           <div
             key={before.key}
             data-change-before-note
             aria-hidden="true"
             className={styles.changeBeforeNote}
-            style={{
-              left: before.startTick * pixelsPerTick,
-              top: pitchRowTop(before.pitch, rowHeight),
-              width: Math.max(4, before.durationTicks * pixelsPerTick),
-              height: rowHeight - 1,
-            }}
+            style={noteBox(
+              before.pitch,
+              before.startTick,
+              before.durationTicks,
+              pixelsPerTick,
+              rowHeight,
+            )}
           />
         ))}
       {pitchRows.map((pitch) => (
@@ -256,9 +278,15 @@ export const NoteLane = memo(function NoteLane({
         />
       ))}
       {notes
-        .filter((note) => note.note >= PITCH_LOW && note.note < PITCH_HIGH)
+        .filter(
+          (note) =>
+            isPitchInLane(note.note) &&
+            // The grabbed note holds the pointer capture, so it stays wherever it goes.
+            (note.id === dragging?.noteId ||
+              isNoteInRange(movedNotes?.[note.id] ?? note, visibleRange, pixelsPerTick)),
+        )
         .map((note) => {
-          const preview = dragging?.copying ? undefined : dragging?.previewNotes[note.id];
+          const preview = movedNotes?.[note.id];
           const visibleNote = preview ?? note;
           return (
             <span
@@ -272,7 +300,7 @@ export const NoteLane = memo(function NoteLane({
               data-midi-warning={warnedNoteIds.has(note.id) || undefined}
               data-change-highlighted={highlightedNoteIds.has(note.id) || undefined}
               className={`${styles.note} ${preview ? styles.dragging : ''} ${selectedNoteIds.has(note.id) ? styles.selected : ''}`}
-              style={noteBox(visibleNote)}
+              style={noteStyle(visibleNote)}
               onPointerDown={(event) => handlePointerDown(event, note, 'move')}
               onClick={(event) => {
                 event.stopPropagation();
@@ -315,14 +343,16 @@ export const NoteLane = memo(function NoteLane({
           );
         })}
       {dragging?.copying &&
-        Object.values(dragging.previewNotes).map((copy) => (
-          <span
-            key={`copy-${copy.id}`}
-            aria-hidden="true"
-            className={`${styles.note} ${styles.dragging}`}
-            style={noteBox(copy)}
-          />
-        ))}
+        Object.values(dragging.previewNotes)
+          .filter((copy) => isNoteInRange(copy, visibleRange, pixelsPerTick))
+          .map((copy) => (
+            <span
+              key={`copy-${copy.id}`}
+              aria-hidden="true"
+              className={`${styles.note} ${styles.dragging}`}
+              style={noteStyle(copy)}
+            />
+          ))}
       {dragReadout && (
         <span className={styles.dragReadout} style={dragReadout.style}>
           {dragReadout.text}

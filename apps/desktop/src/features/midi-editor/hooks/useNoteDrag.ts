@@ -14,6 +14,7 @@ import {
   calculateNoteDrag,
   type NoteDragMode,
 } from '@/features/midi-editor/model/note-drag';
+import { useStableCallback } from '@/shared/hooks/useStableCallback';
 import type { NoteEdit } from './useNoteEditing';
 
 interface Options {
@@ -89,136 +90,134 @@ export function useNoteDrag({
     }
   }, [clip, dragging]);
 
-  const handlePointerDown = (
-    event: React.PointerEvent<HTMLElement>,
-    note: MidiNote,
-    mode: NoteDragMode,
-  ) => {
-    if (!clip) return;
-    const activeClip = clip;
-    editorRef.current?.focus();
-    event.stopPropagation();
-    setLastNoteLength(note.durationTicks);
-    const originX = event.clientX;
-    const originY = event.clientY;
-    const copying = mode === 'move' && (event.ctrlKey || event.metaKey);
-    const movingNoteIds = selectedNoteIds.has(note.id) ? selectedNoteIds : new Set([note.id]);
-    const originNotes = activeClip.notes.filter((candidate) => movingNoteIds.has(candidate.id));
-    let preview = note;
-    let previewNotes = Object.fromEntries(
-      originNotes.map((candidate) => [candidate.id, candidate]),
-    ) as Record<string, MidiNote>;
-    const gestureId = dragGestureRef.current + 1;
-    dragGestureRef.current = gestureId;
-    setDragging({
-      gestureId,
-      noteId: note.id,
-      mode,
-      copying,
-      previewNotes,
-      awaitingCanonical: false,
-    });
-    const updatePreview = (pointer: PointerEvent) =>
-      calculateNoteDrag(
-        (pointer.clientX - originX) / pixelsPerTick,
-        Math.round((originY - pointer.clientY) / rowHeight),
-        pointer.altKey,
-        note,
-        originNotes,
+  const handlePointerDown = useStableCallback(
+    (event: React.PointerEvent<HTMLElement>, note: MidiNote, mode: NoteDragMode) => {
+      if (!clip) return;
+      const activeClip = clip;
+      editorRef.current?.focus();
+      event.stopPropagation();
+      setLastNoteLength(note.durationTicks);
+      const originX = event.clientX;
+      const originY = event.clientY;
+      const copying = mode === 'move' && (event.ctrlKey || event.metaKey);
+      const movingNoteIds = selectedNoteIds.has(note.id) ? selectedNoteIds : new Set([note.id]);
+      const originNotes = activeClip.notes.filter((candidate) => movingNoteIds.has(candidate.id));
+      let preview = note;
+      let previewNotes = Object.fromEntries(
+        originNotes.map((candidate) => [candidate.id, candidate]),
+      ) as Record<string, MidiNote>;
+      const gestureId = dragGestureRef.current + 1;
+      dragGestureRef.current = gestureId;
+      setDragging({
+        gestureId,
+        noteId: note.id,
         mode,
-        placeTick,
-      );
-    const buildPreviewNotes = (nextNote: MidiNote) =>
-      buildNoteDragPreview(note, originNotes, nextNote);
-    // A press that stays put is a click: it selects without snapping the note anywhere.
-    const travelled = (pointer: PointerEvent) =>
-      Math.abs(pointer.clientX - originX) >= NOTE_DRAG_THRESHOLD ||
-      Math.abs(pointer.clientY - originY) >= NOTE_DRAG_THRESHOLD;
-    let moved = false;
-    let lastPreview: Record<string, MidiNote> | null = null;
-    const move = (pointer: PointerEvent) => {
-      moved ||= travelled(pointer);
-      if (!moved) return;
-      preview = updatePreview(pointer);
-      const nextPreviewNotes = buildPreviewNotes(preview);
-      if (lastPreview && sameDragPreview(lastPreview, nextPreviewNotes)) return;
-      lastPreview = nextPreviewNotes;
-      previewNotes = nextPreviewNotes;
-      setDragging((current) =>
-        current?.gestureId === gestureId
-          ? { ...current, previewNotes, awaitingCanonical: false }
-          : current,
-      );
-    };
-    const clearDragging = () => {
-      setDragging((current) => (current?.gestureId === gestureId ? null : current));
-    };
-    const finish = (pointer: PointerEvent) => {
-      moved ||= travelled(pointer);
-      preview = moved ? updatePreview(pointer) : note;
-      previewNotes = buildPreviewNotes(preview);
-      const edits = originNotes.flatMap((candidate) => {
-        const next = previewNotes[candidate.id];
-        return next ? [{ candidate, next }] : [];
+        copying,
+        previewNotes,
+        awaitingCanonical: false,
       });
-      const changed = edits.some(
-        ({ candidate, next }) =>
-          next.startTick !== candidate.startTick ||
-          next.note !== candidate.note ||
-          next.durationTicks !== candidate.durationTicks,
-      );
-      // A drag that edited notes ends without the click that would reselect them.
-      suppressNoteClickRef.current = changed;
-      if (!changed) {
-        clearDragging();
-        return;
-      }
-      auditionNote(preview.note, preview.velocity, preview.durationTicks);
-      if (mode !== 'move') setLastNoteLength(preview.durationTicks);
-      let operation: NoteEdit;
-      if (copying) {
-        operation = selectAddedNotes(
-          onInsertNotes(
+      const updatePreview = (pointer: PointerEvent) =>
+        calculateNoteDrag(
+          (pointer.clientX - originX) / pixelsPerTick,
+          Math.round((originY - pointer.clientY) / rowHeight),
+          pointer.altKey,
+          note,
+          originNotes,
+          mode,
+          placeTick,
+        );
+      const buildPreviewNotes = (nextNote: MidiNote) =>
+        buildNoteDragPreview(note, originNotes, nextNote);
+      // A press that stays put is a click: it selects without snapping the note anywhere.
+      const travelled = (pointer: PointerEvent) =>
+        Math.abs(pointer.clientX - originX) >= NOTE_DRAG_THRESHOLD ||
+        Math.abs(pointer.clientY - originY) >= NOTE_DRAG_THRESHOLD;
+      let moved = false;
+      let lastPreview: Record<string, MidiNote> | null = null;
+      const move = (pointer: PointerEvent) => {
+        moved ||= travelled(pointer);
+        if (!moved) return;
+        preview = updatePreview(pointer);
+        const nextPreviewNotes = buildPreviewNotes(preview);
+        if (lastPreview && sameDragPreview(lastPreview, nextPreviewNotes)) return;
+        lastPreview = nextPreviewNotes;
+        previewNotes = nextPreviewNotes;
+        setDragging((current) =>
+          current?.gestureId === gestureId
+            ? { ...current, previewNotes, awaitingCanonical: false }
+            : current,
+        );
+      };
+      const clearDragging = () => {
+        setDragging((current) => (current?.gestureId === gestureId ? null : current));
+      };
+      const finish = (pointer: PointerEvent) => {
+        moved ||= travelled(pointer);
+        preview = moved ? updatePreview(pointer) : note;
+        previewNotes = buildPreviewNotes(preview);
+        const edits = originNotes.flatMap((candidate) => {
+          const next = previewNotes[candidate.id];
+          return next ? [{ candidate, next }] : [];
+        });
+        const changed = edits.some(
+          ({ candidate, next }) =>
+            next.startTick !== candidate.startTick ||
+            next.note !== candidate.note ||
+            next.durationTicks !== candidate.durationTicks,
+        );
+        // A drag that edited notes ends without the click that would reselect them.
+        suppressNoteClickRef.current = changed;
+        if (!changed) {
+          clearDragging();
+          return;
+        }
+        auditionNote(preview.note, preview.velocity, preview.durationTicks);
+        if (mode !== 'move') setLastNoteLength(preview.durationTicks);
+        let operation: NoteEdit;
+        if (copying) {
+          operation = selectAddedNotes(
+            onInsertNotes(
+              activeClip.id,
+              edits.map(({ next }) => {
+                return {
+                  ...(next.lyric === undefined ? {} : { lyric: next.lyric }),
+                  pitch: next.note,
+                  startTick: next.startTick,
+                  durationTicks: next.durationTicks,
+                  velocity: next.velocity,
+                  channel: next.channel,
+                };
+              }),
+            ),
+          );
+        } else if (originNotes.length > 1) {
+          operation = onUpdateNotes(
             activeClip.id,
-            edits.map(({ next }) => {
+            edits.map(({ candidate, next }) => {
               return {
-                ...(next.lyric === undefined ? {} : { lyric: next.lyric }),
-                pitch: next.note,
-                startTick: next.startTick,
-                durationTicks: next.durationTicks,
-                velocity: next.velocity,
-                channel: next.channel,
+                noteId: candidate.id,
+                patch:
+                  mode === 'move'
+                    ? { startTick: next.startTick, note: next.note }
+                    : mode === 'resizeStart'
+                      ? { startTick: next.startTick, durationTicks: next.durationTicks }
+                      : { durationTicks: next.durationTicks },
               };
             }),
-          ),
+          );
+        } else {
+          operation = onUpdateNote(activeClip.id, preview);
+        }
+        setDragging((current) =>
+          current?.gestureId === gestureId
+            ? { ...current, previewNotes, awaitingCanonical: true }
+            : current,
         );
-      } else if (originNotes.length > 1) {
-        operation = onUpdateNotes(
-          activeClip.id,
-          edits.map(({ candidate, next }) => {
-            return {
-              noteId: candidate.id,
-              patch:
-                mode === 'move'
-                  ? { startTick: next.startTick, note: next.note }
-                  : mode === 'resizeStart'
-                    ? { startTick: next.startTick, durationTicks: next.durationTicks }
-                    : { durationTicks: next.durationTicks },
-            };
-          }),
-        );
-      } else {
-        operation = onUpdateNote(activeClip.id, preview);
-      }
-      setDragging((current) =>
-        current?.gestureId === gestureId
-          ? { ...current, previewNotes, awaitingCanonical: true }
-          : current,
-      );
-      void operation.then(clearDragging, clearDragging);
-    };
-    startGesture(event, { onMove: move, onEnd: finish, onCancel: clearDragging });
-  };
+        void operation.then(clearDragging, clearDragging);
+      };
+      startGesture(event, { onMove: move, onEnd: finish, onCancel: clearDragging });
+    },
+  );
 
   return { dragging, handlePointerDown, suppressNoteClickRef, resetDrag };
 }

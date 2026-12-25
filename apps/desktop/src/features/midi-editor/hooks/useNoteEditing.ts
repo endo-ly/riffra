@@ -9,6 +9,7 @@ import type {
 } from '@/model/generated';
 import { countOffGridNotes, snapClipTick, type SnapGrid } from '@/model/clip-grid';
 import { snapToBar } from '@/model/timebase';
+import { useStableCallback } from '@/shared/hooks/useStableCallback';
 import { isEditableTypingTarget } from '@/shared/input';
 import { selectSession, useMirror, useSessionApi, useSessionCommand } from '@/session';
 import { notify } from '@/shared/notify';
@@ -216,27 +217,29 @@ export function useNoteEditing(options: NoteEditingOptions) {
     );
   };
 
-  const addNoteAt = (
-    lane: HTMLElement,
-    clientX: number,
-    clientY: number,
-    durationTicks = newNoteLength,
-    free = false,
-  ): NoteEdit | null => {
-    if (!clip) return null;
-    const bounds = lane.getBoundingClientRect();
-    const rawTick = (clientX - bounds.left) / pixelsPerTick;
-    const rawPitch = pitchFromClientY(clientY, bounds.top, rowHeight);
-    if (rawPitch === null) return null;
-    const requestedStartTick = options.placeTick(rawTick, free);
-    const startTick = Math.min(Math.max(0, clip.durationTicks - 1), requestedStartTick);
-    const duration = Math.max(1, Math.round(durationTicks));
-    setLastNoteLength(duration);
-    options.auditionNote(rawPitch, options.velocity, duration);
-    return selectAddedNotes(
-      commit(api.addMidiNote(clip.id, startTick, rawPitch, duration, options.velocity, 1)),
-    );
-  };
+  const addNoteAt = useStableCallback(
+    (
+      lane: HTMLElement,
+      clientX: number,
+      clientY: number,
+      durationTicks: number,
+      free: boolean,
+    ): NoteEdit | null => {
+      if (!clip) return null;
+      const bounds = lane.getBoundingClientRect();
+      const rawTick = (clientX - bounds.left) / pixelsPerTick;
+      const rawPitch = pitchFromClientY(clientY, bounds.top, rowHeight);
+      if (rawPitch === null) return null;
+      const requestedStartTick = options.placeTick(rawTick, free);
+      const startTick = Math.min(Math.max(0, clip.durationTicks - 1), requestedStartTick);
+      const duration = Math.max(1, Math.round(durationTicks));
+      setLastNoteLength(duration);
+      options.auditionNote(rawPitch, options.velocity, duration);
+      return selectAddedNotes(
+        commit(api.addMidiNote(clip.id, startTick, rawPitch, duration, options.velocity, 1)),
+      );
+    },
+  );
 
   const quantize = (targets: MidiNote[]) => {
     if (!clip) return;
