@@ -39,7 +39,7 @@ export function createStudioConsoleTheme(): VisualTheme {
     state: ViewState,
   ): void => {
     const layout = state.layout ?? 'free';
-    instance.root.dataset.layout = layout;
+    if (instance.root.dataset.layout !== layout) instance.root.dataset.layout = layout;
 
     instance.pianoRoll.render(snapshot, timeSec, state);
     instance.keyDisplay.render(snapshot, timeSec);

@@ -1,5 +1,5 @@
 import { resolveTrackColor } from '@/model/track-color';
-import type { AutomationLane, Track } from '@/model/generated';
+import type { AutomationLane, Track, TrackId } from '@/model/generated';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { formatGainDb, formatPan } from '@/model/mix';
 import {
@@ -11,7 +11,7 @@ import {
 } from '@/session';
 import { Icon } from '@/shared/ui/Icon';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
-import { useState, type CSSProperties } from 'react';
+import { memo, useState, type CSSProperties } from 'react';
 import styles from './Mixer.module.css';
 import { MixerEffectSlots } from './MixerEffectSlots';
 import { TrackMixerMeter } from './MixerMeter';
@@ -23,16 +23,18 @@ interface MixerTrackChannelStripProps {
   panAutomation: AutomationLane | undefined;
   selected: boolean;
   missingDeviceIds: readonly string[];
-  onSelect: () => void;
-  onOpenDevices: () => void;
-  onOpenAutomation: () => void;
-  onOpenRouting: () => void;
+  onSelect: (trackId: TrackId) => void;
+  onOpenDevices: (trackId: TrackId) => void;
+  onOpenAutomation: (trackId: TrackId) => void;
+  onOpenRouting: (trackId: TrackId) => void;
   outputName: string;
   sendCount: number;
   onError?: (message: string) => void;
   disabled?: boolean;
 }
-export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
+export const MixerTrackChannelStrip = memo(function MixerTrackChannelStrip(
+  props: MixerTrackChannelStripProps,
+) {
   const api = useSessionApi();
   const sessionCommit = useSessionCommand();
   const { track } = props;
@@ -54,7 +56,7 @@ export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
   );
   const commitSwitch = async (field: 'muted' | 'solo' | 'armed') => {
     if (props.disabled || pendingSwitch !== null) return;
-    props.onSelect();
+    props.onSelect(track.id);
     setPendingSwitch(field);
     try {
       await sessionCommit(api.updateTrack(track.id, { [field]: !trackWork[field] }), {
@@ -69,13 +71,13 @@ export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
       className={`${styles.channel}${props.selected ? ` ${styles.selected}` : ''}`}
       style={{ '--track-color': color } as CSSProperties}
       data-selected={props.selected}
-      onPointerDown={props.onSelect}
+      onPointerDown={() => props.onSelect(track.id)}
       aria-label={`${track.name} mixer channel`}
     >
       <button
         className={styles.channelIdentity}
         type="button"
-        onClick={props.onSelect}
+        onClick={() => props.onSelect(track.id)}
         title={track.name}
       >
         <span className={styles.trackColor} />
@@ -87,7 +89,7 @@ export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
         owner={{ kind: 'track', id: track.id }}
         effects={track.effects}
         missingDeviceIds={props.missingDeviceIds}
-        onOpenDevices={props.onOpenDevices}
+        onOpenDevices={() => props.onOpenDevices(track.id)}
         onError={props.onError}
         track={track}
       />
@@ -96,7 +98,7 @@ export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
         <button
           type="button"
           className={styles.routeButton}
-          onClick={props.onOpenRouting}
+          onClick={() => props.onOpenRouting(track.id)}
           title={`Output: ${props.outputName}, ${props.sendCount} Sends`}
         >
           {props.outputName}
@@ -107,7 +109,7 @@ export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
           className={`${styles.autoButton}${hasAutomation ? ` ${styles.autoActive}` : ''}`}
           aria-label="Automation"
           title="Open volume automation"
-          onClick={props.onOpenAutomation}
+          onClick={() => props.onOpenAutomation(track.id)}
         >
           <Icon name="curve" />
         </button>
@@ -174,4 +176,4 @@ export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
       </div>
     </article>
   );
-}
+});

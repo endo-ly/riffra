@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import type { MixBusPatch } from '@/model/generated';
 import type { MixBus } from '@/model/generated';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
@@ -23,15 +23,15 @@ interface Props {
   automated: boolean;
   selected: boolean;
   missingDeviceIds: readonly string[];
-  onSelect: () => void;
-  onOpenDevices: () => void;
-  onOpenAutomation: () => void;
-  onRemove: () => void;
+  onSelect: (busId: string) => void;
+  onOpenDevices: (busId: string) => void;
+  onOpenAutomation: (busId: string) => void;
+  onRemove: (busId: string) => void;
   onError: (message: string) => void;
   disabled?: boolean;
 }
 
-export function MixerBusChannelStrip(props: Props) {
+export const MixerBusChannelStrip = memo(function MixerBusChannelStrip(props: Props) {
   const api = useSessionApi();
   const sessionCommit = useSessionCommand();
   const { bus } = props;
@@ -46,7 +46,7 @@ export function MixerBusChannelStrip(props: Props) {
     <article
       className={`${styles.channel} ${styles.busChannel} ${props.selected ? styles.selected : ''}`}
       aria-label={`${bus.name} mixer channel`}
-      onPointerDown={props.onSelect}
+      onPointerDown={() => props.onSelect(bus.id)}
     >
       <div className={styles.busIdentityRow}>
         {renaming ? (
@@ -73,7 +73,7 @@ export function MixerBusChannelStrip(props: Props) {
           <button
             type="button"
             className={styles.channelIdentity}
-            onClick={props.onSelect}
+            onClick={() => props.onSelect(bus.id)}
             onDoubleClick={() => setRenaming(true)}
             title={`${bus.name} — double-click to rename`}
           >
@@ -89,7 +89,7 @@ export function MixerBusChannelStrip(props: Props) {
           title="Remove channel"
           onClick={(e) => {
             e.stopPropagation();
-            props.onRemove();
+            props.onRemove(bus.id);
           }}
         >
           <Icon name="close" />
@@ -99,13 +99,13 @@ export function MixerBusChannelStrip(props: Props) {
         owner={{ kind: 'bus', id: bus.id }}
         effects={bus.effects}
         missingDeviceIds={props.missingDeviceIds}
-        onOpenDevices={props.onOpenDevices}
+        onOpenDevices={() => props.onOpenDevices(bus.id)}
         onError={props.onError}
       />
       <button
         type="button"
         className={`${styles.routeButton}${props.automated ? ` ${styles.autoActive}` : ''}`}
-        onClick={props.onOpenAutomation}
+        onClick={() => props.onOpenAutomation(bus.id)}
       >
         <Icon name="curve" /> Automation
       </button>
@@ -158,4 +158,4 @@ export function MixerBusChannelStrip(props: Props) {
       </div>
     </article>
   );
-}
+});

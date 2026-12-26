@@ -253,8 +253,8 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           cmake --build native/audio-engine/build-tsan --target riffra-audio-tests
-          ctest --test-dir native/audio-engine/build-tsan --output-on-failure \
-            -R '^(LivePluginRackConcurrencyTest\..*|BoundedMpmcQueueTest\..*|RealtimeCommandQueueTest\..*|SeqLockFrameTest\..*|TrackProcessingPoolTest\..*|RecordingCaptureRuntimeTest\..*|TimelineRealtimeTest\..*|PreviewEngineTest\..*|TimelineEngineTest\.(KeepsAudioCaptureOpenForTheWholeAudioCallback|StreamsOfflineProcessingForASingleLongRecordingSegment|ProcessesAnInstrumentRuntimeOncePerTransportChunk|ProcessesAnAudioEffectChainOncePerTransportChunk|KeepsCanonicalTrackStateWhenDeviceRuntimeIsReused|SendsEmergencyPanicToTheInstrumentRuntime)|AudioRenderPipelineTest\.(EmergencyMutePanicsAuditionedInstrumentBeforeUnmuting|PreviewControlUpdateKeepsAudioCallbackAvailable|ConsumesPreviewCommandsUnderEverySafetyMute)|AudioProtocolTest\.ControlOutputDiscardsQueuedTelemetry)$'
+          native/audio-engine/build-tsan/riffra-audio-tests \
+            --gtest_filter='LivePluginRackConcurrencyTest.*:BoundedMpmcQueueTest.*:RealtimeCommandQueueTest.*:SeqLockFrameTest.*:TrackProcessingPoolTest.*:RecordingCaptureRuntimeTest.*:TimelineReadAheadSourceTest.*:TimelineRealtimeTest.*:PreviewEngineTest.*:TimelineEngineTest.KeepsAudioCaptureOpenForTheWholeAudioCallback:TimelineEngineTest.StreamsOfflineProcessingForASingleLongRecordingSegment:TimelineEngineTest.ProcessesAnInstrumentRuntimeOncePerTransportChunk:TimelineEngineTest.ProcessesAnAudioEffectChainOncePerTransportChunk:TimelineEngineTest.KeepsCanonicalTrackStateWhenDeviceRuntimeIsReused:TimelineEngineTest.SendsEmergencyPanicToTheInstrumentRuntime:AudioRenderPipelineTest.EmergencyMutePanicsAuditionedInstrumentBeforeUnmuting:AudioRenderPipelineTest.PreviewControlUpdateKeepsAudioCallbackAvailable:AudioRenderPipelineTest.ConsumesPreviewCommandsUnderEverySafetyMute:AudioProtocolTest.ControlOutputDiscardsQueuedTelemetry'
 
       - name: Show sccache stats
         if: always()

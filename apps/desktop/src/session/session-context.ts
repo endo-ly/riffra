@@ -5,6 +5,7 @@ import { AudioMetersStore } from './audio-meters';
 import { createSessionActions, type SessionActions } from './commands/actions';
 import { canonicalApplier, createSessionCommit, type SessionCommit } from './commands/commit';
 import type { HostMirrorState } from './mirror/types';
+import { PlaybackFrames } from './playback-frames';
 import { QueryCache } from './query/cache';
 import { createSessionStore, type SessionStore } from './store';
 import type { ViewState } from './view/types';
@@ -14,6 +15,7 @@ export interface Session {
   readonly api: NativeApi;
   readonly store: SessionStore;
   readonly meters: AudioMetersStore;
+  readonly playbackFrames: PlaybackFrames;
   readonly queries: QueryCache;
   readonly commit: SessionCommit;
   readonly actions: SessionActions;
@@ -27,6 +29,7 @@ export function createSession(api: NativeApi): Session {
     api,
     store,
     meters: new AudioMetersStore(),
+    playbackFrames: new PlaybackFrames(),
     queries,
     commit,
     actions: createSessionActions(api, store, queries, commit),

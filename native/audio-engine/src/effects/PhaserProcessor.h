@@ -52,6 +52,8 @@ private:
     std::array<double, 2> logFrequency{};
     std::array<double, 2> rampStart{};
     std::array<int, 2> rampRemaining{};
+    /// All pass coefficient of the latest logarithmic frequency.
+    LatestResult<> allpassCoefficient;
     Crossfade stageFade;
     SegmentRamp logCenter;
     SegmentRamp sweepAmount;

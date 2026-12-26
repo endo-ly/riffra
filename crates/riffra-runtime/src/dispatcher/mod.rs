@@ -558,7 +558,7 @@ impl<'a> HostDispatcher<'a> {
     ) -> Result<ControlOutput, DispatchError> {
         Ok(ControlOutput::ArrangementMutation(
             ArrangementMutationResult {
-                canonical: crate::client_state::canonical_state(&application.canonical_state()),
+                canonical: crate::client_state::canonical_state(application.canonical_state()),
                 projection: ArrangementProjectionOutcome::NotRequired,
                 created_entity_ids,
             },

@@ -3,6 +3,8 @@ import type { Ref } from 'react';
 import type { ClipId, MidiNote } from '@/model/generated';
 import { midiNoteName } from '@/model/midi';
 import { usePointerGesture } from '@/shared/hooks/usePointerGesture';
+import { noteSpan } from '@/features/midi-editor/model/note-geometry';
+import { isNoteInRange, type VisibleRange } from '@/features/midi-editor/model/visible-range';
 import styles from './MidiEditorPanel.module.css';
 
 const VELOCITY_DRAG_THRESHOLD = 3;
@@ -13,6 +15,7 @@ interface MidiVelocityLaneProps {
   notes: MidiNote[];
   selectedNoteIds: ReadonlySet<string>;
   visibleTicks: number;
+  visibleRange: VisibleRange;
   pixelsPerTick: number;
   barLineTicks: number[];
   beatLineTicks: number[];
@@ -30,12 +33,14 @@ interface MidiVelocityLaneProps {
 
 export function MidiVelocityLane(props: MidiVelocityLaneProps) {
   const startGesture = usePointerGesture();
-  const [preview, setPreview] = useState<Record<string, number>>({});
+  const [drag, setDrag] = useState<{ noteId: string; velocities: Record<string, number> } | null>(
+    null,
+  );
   const previewGestureRef = useRef(0);
   useEffect(() => {
     startGesture.cancel();
     previewGestureRef.current += 1;
-    setPreview({});
+    setDrag(null);
   }, [props.editScope, startGesture]);
 
   const beginGesture = (event: React.PointerEvent<HTMLButtonElement>, note: MidiNote) => {
@@ -56,8 +61,9 @@ export function MidiVelocityLane(props: MidiVelocityLaneProps) {
     if (!bounds || originValues.size === 0) return;
     const gestureId = previewGestureRef.current + 1;
     previewGestureRef.current = gestureId;
+    setDrag((current) => ({ noteId: note.id, velocities: current?.velocities ?? {} }));
     const clearPreview = () => {
-      if (previewGestureRef.current === gestureId) setPreview({});
+      if (previewGestureRef.current === gestureId) setDrag(null);
     };
     const valuesAt = (clientY: number) => {
       const delta = Math.round(((originY - clientY) / bounds.height) * 127);
@@ -74,7 +80,7 @@ export function MidiVelocityLane(props: MidiVelocityLaneProps) {
       if (lastValues && Object.entries(lastValues).every(([id, value]) => values[id] === value))
         return;
       lastValues = values;
-      setPreview(values);
+      setDrag({ noteId: note.id, velocities: values });
       props.onVelocityChange?.(values[note.id] ?? note.velocity);
     };
     let dragging = false;
@@ -135,24 +141,30 @@ export function MidiVelocityLane(props: MidiVelocityLaneProps) {
         />
       ))}
       <i ref={props.playheadRef} className={styles.editorPlayhead} style={{ display: 'none' }} />
-      {props.notes.map((note) => {
-        const velocity = preview[note.id] ?? note.velocity;
-        return (
-          <button
-            key={note.id}
-            type="button"
-            data-velocity-note-id={note.id}
-            className={`${styles.velocityBar} ${props.selectedNoteIds.has(note.id) ? styles.velocitySelected : ''}`}
-            aria-label={`${midiNoteName(note.note)} velocity ${velocity}`}
-            style={{
-              left: note.startTick * props.pixelsPerTick,
-              width: Math.max(4, note.durationTicks * props.pixelsPerTick),
-              height: `${Math.max(2, (velocity / 127) * (props.height - 8))}px`,
-            }}
-            onPointerDown={(event) => beginGesture(event, note)}
-          />
-        );
-      })}
+      {props.notes
+        .filter(
+          (note) =>
+            // The grabbed bar holds the pointer capture, so it stays while the view scrolls.
+            note.id === drag?.noteId ||
+            isNoteInRange(note, props.visibleRange, props.pixelsPerTick),
+        )
+        .map((note) => {
+          const velocity = drag?.velocities[note.id] ?? note.velocity;
+          return (
+            <button
+              key={note.id}
+              type="button"
+              data-velocity-note-id={note.id}
+              className={`${styles.velocityBar} ${props.selectedNoteIds.has(note.id) ? styles.velocitySelected : ''}`}
+              aria-label={`${midiNoteName(note.note)} velocity ${velocity}`}
+              style={{
+                ...noteSpan(note.startTick, note.durationTicks, props.pixelsPerTick),
+                height: `${Math.max(2, (velocity / 127) * (props.height - 8))}px`,
+              }}
+              onPointerDown={(event) => beginGesture(event, note)}
+            />
+          );
+        })}
     </div>
   );
 }

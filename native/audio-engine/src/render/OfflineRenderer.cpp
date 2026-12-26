@@ -72,7 +72,6 @@ bool normalizeFile(const juce::File& source, const juce::File& destination,
         }
         const auto count =
             static_cast<int>(std::min<std::int64_t>(blockSize, reader->lengthInSamples - position));
-        buffer.clear();
         if (!reader->read(&buffer, 0, count, position, true, true)) {
             error = "Offline Render normalization source could not be read.";
             return false;

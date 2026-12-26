@@ -101,12 +101,17 @@ void TapeSaturatorProcessor::updateCoefficients() noexcept {
     coefficients.encFreq = (1.0 - shapeNorm) / overallScale;
     coefficients.decFreq = shapeNorm / overallScale;
     coefficients.midFreq = ((shapeNorm * 0.618) + 0.382) / overallScale;
+    const auto flutterNorm = flutter.value() * 0.01;
+    const auto flutterCubed = flutterNorm * flutterNorm * flutterNorm;
     coefficients.flutDepth =
-        std::min(std::pow(flutter.value() * 0.01, 6.0) * overallScale * 50.0, kMaximumFlutterDepth);
-    coefficients.flutFreq = (0.02 * std::pow(flutterSpeed.value() * 0.01, 3.0)) / overallScale;
+        std::min(flutterCubed * flutterCubed * overallScale * 50.0, kMaximumFlutterDepth);
+    const auto speedNorm = flutterSpeed.value() * 0.01;
+    coefficients.flutFreq = (0.02 * (speedNorm * speedNorm * speedNorm)) / overallScale;
     coefficients.bias = bias.value() * 0.01;
-    coefficients.underBias = (std::pow(coefficients.bias, 4.0) * 0.25) / overallScale;
-    auto overBias = std::pow(1.0 - coefficients.bias, 3.0) / overallScale;
+    const auto biasSquared = coefficients.bias * coefficients.bias;
+    coefficients.underBias = (biasSquared * biasSquared * 0.25) / overallScale;
+    const auto inverseBias = 1.0 - coefficients.bias;
+    auto overBias = (inverseBias * inverseBias * inverseBias) / overallScale;
     if (coefficients.bias > 0.0) coefficients.underBias = 0.0;
     if (coefficients.bias < 0.0) overBias = 1.0 / overallScale;
     auto scaled = overBias;

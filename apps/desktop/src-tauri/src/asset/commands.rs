@@ -6,6 +6,7 @@ use riffra_core::new_instance_id;
 use std::io::Write;
 use tauri::{AppHandle, Manager};
 
+use crate::host_connection::decode_output;
 use crate::{AppState, NativeCommandError};
 
 /// Writes MIDI bytes to a private staging file, imports it as an Asset, and
@@ -37,7 +38,7 @@ pub async fn import_midi_bytes(
             .into(),
         );
         let _ = std::fs::remove_file(&staging);
-        match result? {
+        match decode_output(result?)? {
             ControlOutput::AssetId(asset_id) => Ok(asset_id),
             _ => Err(NativeCommandError::command_failed(
                 "Host returned a non-Asset result for asset.import-midi",

@@ -92,9 +92,13 @@ public:
             if (linearBalance)
                 return {value * (pan > 0.0f ? 1.0f - pan : 1.0f),
                         value * (pan <= 0.0f ? 1.0f + pan : 1.0f)};
-            const auto angle = (pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
-            return {value * std::min(1.0f, std::cos(angle) * scale),
-                    value * std::min(1.0f, std::sin(angle) * scale)};
+            if (pan != directPan) {
+                const auto angle = (pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+                cosine = std::cos(angle);
+                sine = std::sin(angle);
+                directPan = pan;
+            }
+            return {value * std::min(1.0f, cosine * scale), value * std::min(1.0f, sine * scale)};
         }
         if (sample >= segmentEnd) prepareSegment();
         const Gains result{gain * std::min(1.0f, cosine * scale),
@@ -138,6 +142,8 @@ private:
     float scale;
     bool gainAutomated, panAutomated;
     float gain = 1.0f, gainRatio = 1.0f;
+    /// Pan `cosine` and `sine` belong to when the lanes are read sample by sample.
+    float directPan = std::numeric_limits<float>::quiet_NaN();
     float cosine = 1.0f, sine = 0.0f, deltaCosine = 1.0f, deltaSine = 0.0f;
 };
 

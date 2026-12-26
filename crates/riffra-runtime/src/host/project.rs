@@ -406,10 +406,11 @@ fn activate_project(
         .map_err(|error| command_error(error.to_string()))?;
     writer.replace(next);
     let snapshot = state.project.read();
-    let canonical = snapshot.canonical.clone();
+    let sequence = snapshot.canonical.sequence;
+    let score_sync = super::state::initial_score_sync(&snapshot.canonical);
     let activation = ProjectActivationResult {
         project_state: prepared.project_state,
-        canonical: crate::client_state::canonical_state(&canonical),
+        canonical: crate::client_state::canonical_state(snapshot.canonical.clone()),
         recovered,
     };
     state.finalize_commit(
@@ -423,9 +424,8 @@ fn activate_project(
     state
         .events
         .emit(crate::HostEvent::ProjectActivated(activation.clone()));
-    state.set_score_sync(super::state::initial_score_sync(&canonical));
+    state.set_score_sync(score_sync);
     state.notify_score_watch();
-    let sequence = canonical.sequence;
     Ok((ControlOutput::ProjectActivation(activation), sequence))
 }
 

@@ -13,7 +13,7 @@ mod table;
 
 pub use agent_response::compact_agent_response;
 pub use decode::{CommandDecodeError, attach_input_value, decode_params, json_pointer_segment};
-pub use output::ControlOutput;
+pub use output::{ControlOutput, ControlOutputType};
 pub use table::{
     CanonicalAccess, CanonicalCommand, CommandExecutor, CommandPolicy, CommandScope,
     ControlCommand, ProjectCommand, RuntimeCommand, batchable_command_names, command_names,

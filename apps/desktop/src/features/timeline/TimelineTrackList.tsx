@@ -1,21 +1,21 @@
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { AudioAnalysis, AutomationTarget, ClipId, MidiClip, TrackId } from '@/model/generated';
+import type { TrackClips } from '@/model/session-read-model';
 import {
   useActiveSession,
+  useActiveSessionSnapshot,
   useMirror,
   useSessionActions,
   useSessionApi,
+  useSessionSnapshot,
   useView,
   type ChangeHighlight,
 } from '@/session';
 import { AutomationLaneEditor } from './AutomationLaneEditor';
 import { TimelineTrack } from './TimelineTrack';
-import {
-  buildTrackTimelines,
-  type TrackSize,
-  type TrackTimeline,
-} from '@/features/timeline/model/timeline-layout';
+import { clipIdsByTrack, type TrackSize } from '@/features/timeline/model/timeline-layout';
+import { useStableByTrack } from '@/features/timeline/hooks/useStableByTrack';
 import { isBrowserItemDrag } from '@/shared/browser-drag';
 import type { useTimelineDrop } from '@/features/timeline/hooks/useTimelineDrop';
 import type { useTimelineEditor } from '@/features/timeline/hooks/useTimelineEditor';
@@ -32,31 +32,34 @@ interface TimelineTrackListProps {
   analyses: Record<string, AudioAnalysis | null>;
   pixelsPerTick: number;
   timelineWidth: number;
-  unavailableClipIds: ClipId[];
   previewScope: string;
   previewAutomation(target: AutomationTarget, value: number | null, token: number): Promise<void>;
   trackSizes: Partial<Record<TrackId, TrackSize>>;
   changeHighlight?: ChangeHighlight | null;
   onSetTrackSize(trackId: TrackId, size: TrackSize): void;
+  onOpenDevices(trackId: TrackId): void;
 }
-const EMPTY_TIMELINE: TrackTimeline = { items: [], lanes: new Map(), laneCount: 1 };
+const NO_CLIPS: TrackClips = { audio: [], midi: [] };
+const NO_CLIP_IDS: ClipId[] = [];
+const NO_CLIP_ID_SET: ReadonlySet<ClipId> = new Set();
+const NO_ANALYSES: Record<string, AudioAnalysis | null> = {};
 
 /** Track rows, automation lanes, and the two drop regions of the arrangement. */
 export function TimelineTrackList(props: TimelineTrackListProps) {
   const { editor, trackOperations, drop } = props;
   const api = useSessionApi();
+  const snapshot = useSessionSnapshot();
+  const activeSession = useActiveSessionSnapshot();
   const { canonical, session, readModel } = useActiveSession();
   const { arrangement } = session;
   const { work } = canonical;
   const selection = useView((view) => view.workspace.selection);
   const focusedTrackId = useView((view) => view.workspace.focusedTrackId);
   const automation = useView((view) => view.workspace.automation);
-  const lowerView = useView((view) => view.workspace.lower.view);
   const {
     setSelection,
     openMidiEditor,
     keepMidiClipVisible,
-    openDevices,
     openAutomation,
     closeTrackAutomation,
     closeMixerAutomation,
@@ -68,29 +71,76 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
   const [newTrackDragOver, setNewTrackDragOver] = useState(false);
   const { sessionId } = session;
   const { timebase } = arrangement;
-  const { clipsByTrack, midiClipsById } = readModel;
-  const trackTimelines = useMemo(
-    () => buildTrackTimelines(clipsByTrack, timebase),
-    [clipsByTrack, timebase],
+  const { clipsByTrack } = readModel;
+  const { pixelsPerTick, timelineWidth, analyses } = props;
+  const unavailableClipIds = useMirror(
+    (mirror) => mirror.runtimeProjection.activeDiagnostics?.unavailableClipIds ?? NO_CLIP_IDS,
   );
-  const { pixelsPerTick, timelineWidth, analyses, unavailableClipIds } = props;
-  const selectedClipIds = selection.kind === 'clips' ? selection.clipIds : [];
+  const selectedClipIds = selection.kind === 'clips' ? selection.clipIds : NO_CLIP_IDS;
+  const selectedByTrack = useStableByTrack(
+    useMemo(() => clipIdsByTrack(selectedClipIds, clipsByTrack), [clipsByTrack, selectedClipIds]),
+  );
+  const unavailableByTrack = useStableByTrack(
+    useMemo(
+      () => clipIdsByTrack(unavailableClipIds, clipsByTrack),
+      [clipsByTrack, unavailableClipIds],
+    ),
+  );
+  const analysesByTrack = useStableByTrack(
+    useMemo(
+      () =>
+        new Map(
+          [...clipsByTrack].map(([trackId, { audio }]) => [
+            trackId,
+            Object.fromEntries(audio.map(({ assetId }) => [assetId, analyses[assetId] ?? null])),
+          ]),
+        ),
+      [analyses, clipsByTrack],
+    ),
+  );
   const soloActive = arrangement.tracks.some((track) => work.tracks[track.id]?.solo);
   const { clearSelectedRange } = props;
-  const { selectClip } = editor;
+  const { commit, selectClip } = editor;
+  const { createEmptyMidiClip } = trackOperations;
   const handleSelectClip = useCallback(
     (clipId: ClipId, append = false) => {
       clearSelectedRange();
       selectClip(clipId, append);
-      if (midiClipsById.has(clipId) && !append && lowerView === 'midiEditor') {
+      if (
+        !append &&
+        activeSession().readModel.midiClipsById.has(clipId) &&
+        snapshot().view.workspace.lower.view === 'midiEditor'
+      ) {
         keepMidiClipVisible(clipId);
       }
     },
-    [clearSelectedRange, keepMidiClipVisible, lowerView, midiClipsById, selectClip],
+    [activeSession, clearSelectedRange, keepMidiClipVisible, selectClip, snapshot],
   );
   const handleOpenMidiEditor = useCallback(
     (clip: MidiClip) => openMidiEditor(clip.id),
     [openMidiEditor],
+  );
+  const selectTrack = useCallback(
+    (trackId: TrackId) => {
+      clearSelectedRange();
+      setSelection({ kind: 'track', trackId });
+    },
+    [clearSelectedRange, setSelection],
+  );
+  const createClipOnLane = useCallback(
+    (event: React.MouseEvent, trackId: TrackId, tick: number) => {
+      event.preventDefault();
+      void createEmptyMidiClip(trackId, tick);
+    },
+    [createEmptyMidiClip],
+  );
+  const renameTrack = useCallback(
+    (trackId: TrackId, name: string) => void commit(api.updateTrack(trackId, { name })),
+    [api, commit],
+  );
+  const duplicateTrack = useCallback(
+    (trackId: TrackId) => void commit(api.duplicateTrack(trackId)),
+    [api, commit],
   );
 
   const acceptsDrop = (event: React.DragEvent<HTMLDivElement>) =>
@@ -109,7 +159,7 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
       onTarget={openAutomation}
       onClose={onClose}
       onCommit={(target_, interpolation, points) =>
-        editor.commit(api.setAutomation(target_, interpolation, points))
+        commit(api.setAutomation(target_, interpolation, points))
       }
     />
   );
@@ -154,17 +204,14 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
                 track={track}
                 soloActive={soloActive}
                 trackIndex={trackIndex}
-                timeline={trackTimelines.get(track.id) ?? EMPTY_TIMELINE}
+                clips={clipsByTrack.get(track.id) ?? NO_CLIPS}
                 timebase={timebase}
-                analyses={analyses}
-                selectedClipIds={selectedClipIds}
-                unavailableClipIds={unavailableClipIds}
+                analyses={analysesByTrack.get(track.id) ?? NO_ANALYSES}
+                selectedClipIds={selectedByTrack.get(track.id) ?? NO_CLIP_ID_SET}
+                unavailableClipIds={unavailableByTrack.get(track.id) ?? NO_CLIP_ID_SET}
                 selected={selection.kind === 'track' && selection.trackId === track.id}
                 focused={focusedTrackId === track.id}
-                onSelectTrack={() => {
-                  props.clearSelectedRange();
-                  setSelection({ kind: 'track', trackId: track.id });
-                }}
+                onSelectTrack={selectTrack}
                 timelineWidth={timelineWidth}
                 pixelsPerTick={pixelsPerTick}
                 trackSize={props.trackSizes[track.id] ?? 'normal'}
@@ -173,19 +220,10 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
                     ? props.changeHighlight.range
                     : undefined
                 }
-                onCommit={editor.commit}
-                onDrop={(event, trackId, trackKind) => {
-                  drop.handleDrop(event, trackId, trackKind);
-                }}
+                onCommit={commit}
+                onDrop={drop.handleDrop}
                 onContextMenu={props.menus.openTrackAreaContextMenu}
-                onDoubleClickLane={
-                  track.kind === 'instrument'
-                    ? (event, trackId, tick) => {
-                        event.preventDefault();
-                        void trackOperations.createEmptyMidiClip(trackId, tick);
-                      }
-                    : undefined
-                }
+                onDoubleClickLane={track.kind === 'instrument' ? createClipOnLane : undefined}
                 onMove={editor.beginMove}
                 onMoveMidi={editor.beginMidiMove}
                 onTrimMidi={editor.beginMidiTrim}
@@ -195,23 +233,12 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
                 onOpenMidiEditor={handleOpenMidiEditor}
                 onAudioClipContextMenu={props.menus.openAudioClipContextMenu}
                 onMidiClipContextMenu={props.menus.openMidiClipContextMenu}
-                onRename={(name) => void editor.commit(api.updateTrack(track.id, { name }))}
-                onDuplicate={() => void editor.commit(api.duplicateTrack(track.id))}
-                onDelete={() =>
-                  trackOperations.deleteTrack(
-                    track.id,
-                    track.name,
-                    trackOperations.clipCounts.get(track.id) ?? 0,
-                  )
-                }
-                onOpenDevices={() => {
-                  setSelection({ kind: 'track', trackId: track.id });
-                  openDevices();
-                }}
-                onReorder={(sourceTrackId, insertAfter) =>
-                  trackOperations.reorderTrack(sourceTrackId, trackIndex, insertAfter)
-                }
-                onSetTrackSize={(size) => props.onSetTrackSize(track.id, size)}
+                onRename={renameTrack}
+                onDuplicate={duplicateTrack}
+                onDelete={trackOperations.deleteTrack}
+                onOpenDevices={props.onOpenDevices}
+                onReorder={trackOperations.reorderTrack}
+                onSetTrackSize={props.onSetTrackSize}
               />
               {automationTarget &&
                 automationLane(automationTarget, () => closeTrackAutomation(track.id))}

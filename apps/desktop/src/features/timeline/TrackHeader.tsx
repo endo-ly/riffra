@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { MonitoringState } from '@/model/generated';
-import { selectTrackWork, useChannelMixValue, useMirror, useSessionApi } from '@/session';
+import type { MonitoringState, TrackWork } from '@/model/generated';
+import { useChannelMixValue, useSessionApi } from '@/session';
 import { asTrackId } from '@/model/ids';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
@@ -20,9 +20,14 @@ interface PendingTrackValues {
   monitoring?: MonitoringState;
 }
 
-export function TrackHeader(props: TimelineTrackProps) {
+interface TrackHeaderProps extends TimelineTrackProps {
+  trackWork: TrackWork;
+  inaudible: boolean;
+}
+
+export function TrackHeader(props: TrackHeaderProps) {
   const api = useSessionApi();
-  const trackWork = useMirror((mirror) => selectTrackWork(mirror, props.track.id));
+  const { trackWork } = props;
   const gain = useChannelMixValue(props.track, 'gainDb', { sessionId: props.sessionId });
   const pan = useChannelMixValue(props.track, 'pan', { sessionId: props.sessionId });
   const startGesture = usePointerGesture();
@@ -71,8 +76,6 @@ export function TrackHeader(props: TimelineTrackProps) {
   const onResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    const setTrackSize = props.onSetTrackSize;
-    if (!setTrackSize) return;
     const sizes: TrackSize[] = ['compact', 'normal', 'large'];
     const startIndex = sizes.indexOf(props.trackSize);
     const startY = event.clientY;
@@ -87,7 +90,7 @@ export function TrackHeader(props: TimelineTrackProps) {
         const size = sizes[targetIndex];
         if (size && targetIndex !== lastIndex) {
           lastIndex = targetIndex;
-          setTrackSize(size);
+          props.onSetTrackSize(props.track.id, size);
         }
       },
       onEnd: () => undefined,
@@ -102,9 +105,9 @@ export function TrackHeader(props: TimelineTrackProps) {
   const fxCount = props.track.effects.length;
 
   const trackMenuItems: ContextMenuItem[] = [
-    { label: 'Duplicate', onClick: props.onDuplicate },
+    { label: 'Duplicate', onClick: () => props.onDuplicate(props.track.id) },
     { separator: true },
-    { label: 'Delete', danger: true, onClick: props.onDelete },
+    { label: 'Delete', danger: true, onClick: () => props.onDelete(props.track.id) },
   ];
 
   return (
@@ -113,11 +116,11 @@ export function TrackHeader(props: TimelineTrackProps) {
         className={styles.trackHeader}
         data-selected={props.selected || undefined}
         data-focused={props.focused || undefined}
-        data-inaudible={trackWork.muted || (props.soloActive && !trackWork.solo) || undefined}
+        data-inaudible={props.inaudible || undefined}
         data-drop={dropHint ?? undefined}
         onClick={(event) => {
           if (!(event.target as HTMLElement).closest('button, input')) {
-            props.onSelectTrack();
+            props.onSelectTrack(props.track.id);
           }
         }}
         onDragOver={(event) => {
@@ -140,6 +143,7 @@ export function TrackHeader(props: TimelineTrackProps) {
           const bounds = event.currentTarget.getBoundingClientRect();
           props.onReorder(
             asTrackId(sourceTrackId),
+            props.trackIndex,
             event.clientY >= bounds.top + bounds.height / 2,
           );
         }}
@@ -167,13 +171,13 @@ export function TrackHeader(props: TimelineTrackProps) {
                 onClick={(e) => e.stopPropagation()}
                 onBlur={(event) => {
                   const name = event.currentTarget.value.trim();
-                  if (name && name !== props.track.name) props.onRename(name);
+                  if (name && name !== props.track.name) props.onRename(props.track.id, name);
                   setRenaming(false);
                 }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {
                     const name = event.currentTarget.value.trim();
-                    if (name && name !== props.track.name) props.onRename(name);
+                    if (name && name !== props.track.name) props.onRename(props.track.id, name);
                     setRenaming(false);
                   }
                   if (event.key === 'Escape') setRenaming(false);
@@ -252,7 +256,7 @@ export function TrackHeader(props: TimelineTrackProps) {
             className={styles.fxButton}
             aria-label={`Open ${props.track.name} effects`}
             title={fxCount > 0 ? `Open Devices (${fxCount} effects)` : 'Open Devices'}
-            onClick={props.onOpenDevices}
+            onClick={() => props.onOpenDevices(props.track.id)}
           >
             FX
           </button>

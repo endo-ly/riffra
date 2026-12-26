@@ -78,7 +78,8 @@ void BitcrusherProcessor::process(const InternalEffectBlock& block) noexcept {
         for (auto sample = 0; sample < segment; ++sample) {
             const auto index = offset + sample;
             const auto rez = std::max(rezRamp.next(), kMinimumRez);
-            const auto bitFactor = std::pow(2.0, bitRamp.next());
+            const auto bitFactor = quantizerSteps.of(
+                bitRamp.next(), [](const double depth) { return std::pow(2.0, depth); });
             const auto wet = mixAmount.next();
             const auto trim = output.next();
             const auto quantizedLeft = quantize(block.inputSample(0, index), bitFactor);

@@ -28,8 +28,11 @@ constexpr double kTwoPi = 2.0 * std::numbers::pi;
 constexpr double kInitialSweep = std::numbers::pi / 2.0;
 /// Base delay of each ensemble tap, in milliseconds; depth only sweeps above it.
 constexpr std::array<double, 4> kTapBaseMs{7.0, 9.0, 11.5, 14.0};
-/// Phase offset of the right channel's sweep, a quarter turn.
-constexpr double kRightPhase = std::numbers::pi / 2.0;
+/// Cosine and sine of each tap's phase offset; the taps sit one radian apart.
+constexpr std::array<double, 4> kTapCosine{1.0, 0.54030230586813972, -0.41614683654714239,
+                                           -0.98999249660044546};
+constexpr std::array<double, 4> kTapSine{0.0, 0.84147098480789651, 0.90929742682568170,
+                                         0.14112000805986722};
 /// Gain that keeps four decorrelated taps, each weighted about 2 by readTap, at unity RMS.
 constexpr double kTapNormalization = 0.25;
 /// Corner below which the wet path is removed so the low end stays with the dry signal.
@@ -99,6 +102,8 @@ void ChorusProcessor::process(const InternalEffectBlock& block) noexcept {
     if (block.numSamples <= 0 || block.output == nullptr) return;
     const auto channelCount = std::min(2, block.outputChannelCount);
     if (channelCount <= 0) return;
+    auto tapBase = kTapBaseMs;
+    for (auto& base : tapBase) base = base * 0.001 * sampleRate;
     auto offset = 0;
     auto phase = block.controlPhase;
     while (offset < block.numSamples) {
@@ -155,13 +160,14 @@ void ChorusProcessor::process(const InternalEffectBlock& block) noexcept {
             auto wetLeft = 0.0;
             auto wetRight = 0.0;
             const auto swing = 0.5 * range;
-            for (auto tap = 0; tap < 4; ++tap) {
-                const auto base = kTapBaseMs[static_cast<std::size_t>(tap)] * 0.001 * sampleRate;
-                const auto tapPhase = sweep + static_cast<double>(tap);
-                wetLeft +=
-                    readTap(delayLines[0], gcount, base + swing * (1.0 + std::sin(tapPhase)));
-                wetRight += readTap(delayLines[1], gcount,
-                                    base + swing * (1.0 + std::sin(tapPhase + kRightPhase)));
+            const auto sweepSine = std::sin(sweep);
+            const auto sweepCosine = std::cos(sweep);
+            for (std::size_t tap = 0; tap < tapBase.size(); ++tap) {
+                // The right channel sweeps a quarter turn ahead, so it follows the cosine.
+                const auto left = sweepSine * kTapCosine[tap] + sweepCosine * kTapSine[tap];
+                const auto right = sweepCosine * kTapCosine[tap] - sweepSine * kTapSine[tap];
+                wetLeft += readTap(delayLines[0], gcount, tapBase[tap] + swing * (1.0 + left));
+                wetRight += readTap(delayLines[1], gcount, tapBase[tap] + swing * (1.0 + right));
             }
             wetLeft = wetHighPass.process(wetLeft * kTapNormalization, 0);
             wetRight = wetHighPass.process(wetRight * kTapNormalization, 1);

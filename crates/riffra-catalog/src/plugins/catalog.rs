@@ -29,7 +29,7 @@ pub fn save(data_root: &Path, report: &ScanReport) -> io::Result<()> {
     let path = data_root.join("plugins/catalog.json");
     write_atomically(
         &path,
-        &serde_json::to_vec_pretty(report)
+        &serde_json::to_vec(report)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
     )?;
     remember_catalog(&path, Some(Arc::new(report.clone())));
@@ -136,6 +136,24 @@ pub fn load(data_root: &Path) -> io::Result<Vec<PluginEntry>> {
     Ok(cached_report(data_root)?
         .as_deref()
         .map_or_else(Vec::new, |report| report.plugins.clone()))
+}
+
+/// Returns the paths of the catalog plugins marked as singing from their own score.
+///
+/// # Errors
+///
+/// Returns an error when the catalog cannot be read or decoded.
+pub fn own_score_paths(data_root: &Path) -> io::Result<Vec<String>> {
+    Ok(cached_report(data_root)?
+        .as_deref()
+        .map_or_else(Vec::new, |report| {
+            report
+                .plugins
+                .iter()
+                .filter(|entry| entry.plays_own_score)
+                .map(|entry| entry.path.clone())
+                .collect()
+        }))
 }
 
 fn read_report(data_root: &Path) -> io::Result<Option<ScanReport>> {
@@ -290,7 +308,7 @@ pub fn save_fingerprints(
 ) -> io::Result<()> {
     write_atomically(
         &fingerprints_path(data_root),
-        &serde_json::to_vec_pretty(&StoredFingerprints {
+        &serde_json::to_vec(&StoredFingerprints {
             version: FINGERPRINTS_VERSION,
             fingerprints: fingerprints.clone(),
         })

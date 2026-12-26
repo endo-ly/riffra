@@ -812,7 +812,7 @@ mod tests {
             if frame.event != "score-sync-status-changed" {
                 continue;
             }
-            let status: ScoreSyncStatus = serde_json::from_value(frame.payload).unwrap();
+            let status: ScoreSyncStatus = serde_json::from_value(frame.payload.clone()).unwrap();
             if status.state == ScoreSyncState::Reading {
                 break Instant::now();
             }

@@ -95,6 +95,8 @@ class ReverbWrapper final {
 public:
     void prepare(const double sampleRate) {
         rate = std::max(1.0, sampleRate);
+        highPassCoefficients.invalidate();
+        lowPassCoefficients.invalidate();
         preDelayMs.prepare(rate, ParameterSmoother::Domain::linear, kPreDelaySmoothingSeconds);
         hpHz.prepare(rate, ParameterSmoother::Domain::logarithmic);
         lpHz.prepare(rate, ParameterSmoother::Domain::logarithmic);
@@ -181,9 +183,9 @@ public:
         preDelayRamp.snapTo(preDelaySamples());
         mixAmount.snapTo(mix.value() * 0.01);
         highPass.reset();
-        highPass.snapTo(makeHighPass(hpHz.value(), rate, kButterworthQ));
+        highPass.snapTo(currentHighPass());
         lowPass.reset();
-        lowPass.snapTo(makeLowPass(lpHz.value(), rate, kButterworthQ));
+        lowPass.snapTo(currentLowPass());
         preDelayLine.clear();
         lastWetPeak = 0.0;
     }
@@ -215,8 +217,19 @@ private:
         output.beginSegment(samples);
         preDelayRamp.moveTo(preDelaySamples(), samples);
         mixAmount.moveTo(mix.value() * 0.01, samples);
-        highPass.moveTo(makeHighPass(hpHz.value(), rate, kButterworthQ), samples);
-        lowPass.moveTo(makeLowPass(lpHz.value(), rate, kButterworthQ), samples);
+        highPass.moveTo(currentHighPass(), samples);
+        lowPass.moveTo(currentLowPass(), samples);
+    }
+
+    [[nodiscard]] const SvfCoefficients& currentHighPass() noexcept {
+        return highPassCoefficients.of(hpHz.value(), [this](const double hz) {
+            return makeHighPass(hz, rate, kButterworthQ);
+        });
+    }
+
+    [[nodiscard]] const SvfCoefficients& currentLowPass() noexcept {
+        return lowPassCoefficients.of(
+            lpHz.value(), [this](const double hz) { return makeLowPass(hz, rate, kButterworthQ); });
     }
 
     /// Pre-delayed sample `delay` frames before the frame just written. The
@@ -241,6 +254,8 @@ private:
     ParameterSmoother mix;
     SegmentRamp preDelayRamp;
     SegmentRamp mixAmount;
+    LatestResult<SvfCoefficients> highPassCoefficients;
+    LatestResult<SvfCoefficients> lowPassCoefficients;
     SvfStage highPass;
     SvfStage lowPass;
     FractionalDelayLine preDelayLine;

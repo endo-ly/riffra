@@ -176,27 +176,10 @@ fn handle_client(
 
 fn handle_command_client(state: Weak<HostState>, stream: &mut Box<dyn transport::ReadWrite>) {
     loop {
-        let payload = match transport::read_frame_payload(&mut **stream) {
-            Ok(payload) => payload,
-            Err(error) => {
-                if matches!(
-                    error,
-                    transport::TransportError::InvalidUtf8
-                        | transport::TransportError::InvalidJson(_)
-                ) {
-                    let response = riffra_control::ControlResponse::failure(
-                        String::new(),
-                        None,
-                        ProtocolError::new(ErrorCode::InvalidRequest, error.to_string()),
-                    );
-                    if transport::write_frame(&mut **stream, &response).is_ok() {
-                        continue;
-                    }
-                }
-                return;
-            }
+        let Ok(payload) = transport::read_frame_payload(&mut **stream) else {
+            return;
         };
-        let response = match serde_json::from_str::<ControlRequest>(&payload) {
+        let response = match serde_json::from_slice::<ControlRequest>(&payload) {
             Ok(request) => match state.upgrade() {
                 Some(state) => state.dispatch_request(request),
                 None => riffra_control::ControlResponse::failure(
@@ -218,8 +201,8 @@ fn handle_command_client(state: Weak<HostState>, stream: &mut Box<dyn transport:
 }
 
 /// Returns the request ID of a frame that could not be decoded as a request.
-fn request_id_of(payload: &str) -> String {
-    serde_json::from_str::<Value>(payload)
+fn request_id_of(payload: &[u8]) -> String {
+    serde_json::from_slice::<Value>(payload)
         .ok()
         .and_then(|frame| {
             frame
@@ -270,7 +253,7 @@ fn handle_event_client(
     stream: &mut Box<dyn transport::ReadWrite>,
 ) {
     while let Ok(frame) = subscription.recv() {
-        let Err(error) = transport::write_frame(&mut **stream, &frame) else {
+        let Err(error) = transport::write_frame(&mut **stream, &*frame) else {
             continue;
         };
         if !matches!(error, transport::TransportError::FrameTooLarge { .. }) {

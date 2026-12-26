@@ -1,5 +1,5 @@
 import { secondsToTicks, ticksToSeconds } from '@/model/timebase';
-import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type {
   AutomationInterpolation,
   AutomationLane,
@@ -14,6 +14,57 @@ import { useAutomationValueDisplay } from '@/shared/hooks/useAutomationValueDisp
 import styles from './AutomationLane.module.css';
 
 const HEIGHT = 128;
+
+function laneY(value: number, min: number, max: number) {
+  return max === min ? 0 : ((max - value) / (max - min)) * HEIGHT;
+}
+
+interface CurveOptions {
+  points: readonly AutomationPoint[];
+  interpolation: AutomationInterpolation;
+  pixelsPerTick: number;
+  timelineWidth: number;
+  timebase: ProjectTimebase;
+  baseValue: number | undefined;
+  min: number;
+  max: number;
+}
+
+/** Vertices of the automation curve in the `points` format of an SVG polyline. */
+function curveVertices(options: CurveOptions): string {
+  const { points, interpolation, pixelsPerTick, timebase, min, max } = options;
+  const [firstPoint] = points;
+  const lastPoint = points.at(-1);
+  if (!firstPoint || !lastPoint) return '';
+  const vertex = (tick: number, value: number) =>
+    `${tick * pixelsPerTick},${laneY(value, min, max)}`;
+  return [
+    `0,${laneY(firstPoint.value, min, max)}`,
+    ...points.flatMap((point, index) => {
+      const current = vertex(point.tick, point.value);
+      const nextPoint = points[index + 1];
+      const previousPoint = points[index - 1];
+      if (typeof interpolation === 'object' && index > 0) {
+        const start = ticksToSeconds(point.tick, timebase);
+        const end = Math.min(
+          start + interpolation.linearAmplitude.durationSeconds,
+          nextPoint ? ticksToSeconds(nextPoint.tick, timebase) : Infinity,
+        );
+        return Array.from({ length: 9 }, (_, step) => {
+          const tick = secondsToTicks(start + ((end - start) * step) / 8, timebase);
+          return vertex(
+            tick,
+            automationValueAt(points, interpolation, tick, options.baseValue ?? 0, timebase),
+          );
+        });
+      }
+      return interpolation === 'step' && previousPoint
+        ? [vertex(point.tick, previousPoint.value), current]
+        : [current];
+    }),
+    `${options.timelineWidth},${laneY(lastPoint.value, min, max)}`,
+  ].join(' ');
+}
 
 interface AutomationLaneViewProps {
   timebase: ProjectTimebase;
@@ -84,7 +135,7 @@ export function AutomationLaneView(props: AutomationLaneViewProps) {
       : automationValueAt(points, interpolation, props.playheadTick, baseValue, props.timebase);
   const effectiveText = useAutomationValueDisplay(effectiveValue, formatValue);
 
-  const yForValue = (value: number) => (max === min ? 0 : ((max - value) / (max - min)) * HEIGHT);
+  const yForValue = (value: number) => laneY(value, min, max);
   const valueFromY = (clientY: number, top: number) => {
     if (max === min) return min;
     const amount = Math.min(1, Math.max(0, 1 - (clientY - top) / HEIGHT));
@@ -175,8 +226,21 @@ export function AutomationLaneView(props: AutomationLaneViewProps) {
     );
   };
 
-  const [firstPoint] = points;
-  const lastPoint = points.at(-1);
+  const { pixelsPerTick, timelineWidth, timebase } = props;
+  const vertices = useMemo(
+    () =>
+      curveVertices({
+        points,
+        interpolation,
+        pixelsPerTick,
+        timelineWidth,
+        timebase,
+        baseValue,
+        min,
+        max,
+      }),
+    [points, interpolation, pixelsPerTick, timelineWidth, timebase, baseValue, min, max],
+  );
   return (
     <div className={styles.automationRow}>
       <aside className={styles.automationHeader}>
@@ -249,46 +313,7 @@ export function AutomationLaneView(props: AutomationLaneViewProps) {
           />
         )}
         <svg width={props.timelineWidth} height={HEIGHT} aria-hidden="true">
-          <polyline
-            points={
-              firstPoint && lastPoint
-                ? [
-                    `0,${yForValue(firstPoint.value)}`,
-                    ...points.flatMap((point, index) => {
-                      const x = point.tick * props.pixelsPerTick;
-                      const current = `${x},${yForValue(point.value)}`;
-                      const nextPoint = points[index + 1];
-                      const previousPoint = points[index - 1];
-                      if (typeof interpolation === 'object' && index > 0) {
-                        const start = ticksToSeconds(point.tick, props.timebase);
-                        const end = Math.min(
-                          start + interpolation.linearAmplitude.durationSeconds,
-                          nextPoint ? ticksToSeconds(nextPoint.tick, props.timebase) : Infinity,
-                        );
-                        return Array.from({ length: 9 }, (_, step) => {
-                          const tick = secondsToTicks(
-                            start + ((end - start) * step) / 8,
-                            props.timebase,
-                          );
-                          const value = automationValueAt(
-                            points,
-                            interpolation,
-                            tick,
-                            baseValue ?? 0,
-                            props.timebase,
-                          );
-                          return `${tick * props.pixelsPerTick},${yForValue(value)}`;
-                        });
-                      }
-                      return interpolation === 'step' && previousPoint
-                        ? [`${x},${yForValue(previousPoint.value)}`, current]
-                        : [current];
-                    }),
-                    `${props.timelineWidth},${yForValue(lastPoint.value)}`,
-                  ].join(' ')
-                : ''
-            }
-          />
+          <polyline points={vertices} />
         </svg>
         {points.map((point) => (
           <button

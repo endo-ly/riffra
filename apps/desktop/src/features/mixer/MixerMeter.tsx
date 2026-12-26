@@ -40,9 +40,15 @@ function MeterColumns({
           <div className={styles.meterColumn} key={channel}>
             <div className={`${styles.meterTrack} ${meterTone(peak)}`}>
               {mode === 'peak-rms' ? (
-                <i className={styles.meterRms} style={{ height: `${levelPercent(rms)}%` }} />
+                <i
+                  className={styles.meterRms}
+                  style={{ transform: `scaleY(${levelPercent(rms) / 100})` }}
+                />
               ) : null}
-              <b className={styles.meterPeak} style={{ bottom: `${levelPercent(peak)}%` }} />
+              <b
+                className={styles.meterPeak}
+                style={{ transform: `translateY(${-levelPercent(peak)}%)` }}
+              />
             </div>
             <span>{channel === 'left' ? 'L' : 'R'}</span>
             <small>{meter === null ? '—' : formatMeterLevel(peak, -60)}</small>

@@ -35,6 +35,8 @@ private:
     ParameterSmoother mix;
     SegmentRamp rezRamp;
     SegmentRamp bitRamp;
+    /// Quantizer steps of the latest bit depth.
+    LatestResult<> quantizerSteps;
     SegmentRamp mixAmount;
     OutputTrim output;
     double cycle = 1.0;

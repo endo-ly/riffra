@@ -43,6 +43,7 @@ constexpr double kTailSeconds = 0.3;
 
 void PhaserProcessor::prepare(const double value, const int) {
     sampleRate = std::max(1.0, value);
+    allpassCoefficient.invalidate();
     tail = static_cast<int>(std::ceil(kTailSeconds * sampleRate));
     rampLength = std::max(1, static_cast<int>(std::lround(kSnapRampSeconds * sampleRate)));
     logMinimumHz = std::log(kMinimumSweepHz);
@@ -146,7 +147,10 @@ void PhaserProcessor::process(const InternalEffectBlock& block) noexcept {
                     --rampRemaining[channel];
                 }
                 logFrequency[channel] = logOutput;
-                const auto coefficient = onePoleAllpassCoefficient(std::exp(logOutput), sampleRate);
+                const auto coefficient =
+                    allpassCoefficient.of(logOutput, [this](const double logHz) {
+                        return onePoleAllpassCoefficient(std::exp(logHz), sampleRate);
+                    });
                 for (auto& stage : allpasses[static_cast<std::size_t>(channel)])
                     stage.setCoefficient(coefficient);
                 auto value = input[static_cast<std::size_t>(channel)] +

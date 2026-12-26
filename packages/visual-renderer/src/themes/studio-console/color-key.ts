@@ -67,8 +67,9 @@ export class ColorKeyView {
 
   render(snapshot: VisualSnapshot, state: ViewState): void {
     this.currentOnColorModeChange = state.onColorModeChange;
-    this.modeSelect.hidden = !state.onColorModeChange;
-    this.modeSelect.value = state.colorMode;
+    const hidden = !state.onColorModeChange;
+    if (this.modeSelect.hidden !== hidden) this.modeSelect.hidden = hidden;
+    if (this.modeSelect.value !== state.colorMode) this.modeSelect.value = state.colorMode;
     this.syncLegend(snapshot, state.colorMode);
   }
 

@@ -220,8 +220,6 @@ void LivePluginRack::adoptProcessorLayout(const ProcessorLayout& layout,
     auxInputOffsets = layout.auxInputOffsets;
     processChannelCount = juce::jmax(layout.processChannels, 2);
     processPointers.assign(static_cast<std::size_t>(processChannelCount), nullptr);
-    auxInputBuffer.setSize(static_cast<int>(layout.auxInputOffsets.size()), blockSize, false, true,
-                           false);
     auxProcessBuffer.setSize(processChannelCount, blockSize, false, true, false);
     pluginAuxInputChannels.store(static_cast<int>(layout.auxInputOffsets.size()),
                                  std::memory_order_release);
@@ -341,48 +339,30 @@ void LivePluginRack::process(const float* const* inputChannelData, const int num
         processPointers[channel] = outputChannelData[channel];
     const auto auxChannels = static_cast<int>(auxInputOffsets.size());
     if (auxChannels > 0) {
-        jassert(numSamples <= auxInputBuffer.getNumSamples());
+        jassert(numSamples <= auxProcessBuffer.getNumSamples());
         const auto* firstSource = numAuxInputChannels > 0 && auxInputChannelData != nullptr
                                       ? auxInputChannelData[0]
                                       : nullptr;
         const auto* secondSource = numAuxInputChannels > 1 && auxInputChannelData != nullptr
                                        ? auxInputChannelData[1]
                                        : nullptr;
-        if (auxChannels == 1) {
-            auto* target = auxInputBuffer.getWritePointer(0);
-            if (firstSource == nullptr && secondSource == nullptr) {
-                juce::FloatVectorOperations::clear(target, numSamples);
-            } else if (firstSource == nullptr) {
-                juce::FloatVectorOperations::copy(target, secondSource, numSamples);
-            } else if (secondSource == nullptr) {
-                juce::FloatVectorOperations::copy(target, firstSource, numSamples);
-            } else {
-                juce::FloatVectorOperations::add(target, firstSource, secondSource, numSamples);
-                juce::FloatVectorOperations::multiply(target, 0.5f, numSamples);
-            }
-        } else {
-            auto* firstTarget = auxInputBuffer.getWritePointer(0);
-            auto* secondTarget = auxInputBuffer.getWritePointer(1);
-            if (firstSource == nullptr && secondSource == nullptr) {
-                juce::FloatVectorOperations::clear(firstTarget, numSamples);
-                juce::FloatVectorOperations::clear(secondTarget, numSamples);
-            } else if (firstSource == nullptr) {
-                juce::FloatVectorOperations::copy(firstTarget, secondSource, numSamples);
-                juce::FloatVectorOperations::copy(secondTarget, secondSource, numSamples);
-            } else if (secondSource == nullptr) {
-                juce::FloatVectorOperations::copy(firstTarget, firstSource, numSamples);
-                juce::FloatVectorOperations::copy(secondTarget, firstSource, numSamples);
-            } else {
-                juce::FloatVectorOperations::copy(firstTarget, firstSource, numSamples);
-                juce::FloatVectorOperations::copy(secondTarget, secondSource, numSamples);
-            }
-        }
+        if (firstSource == nullptr) firstSource = secondSource;
+        if (secondSource == nullptr) secondSource = firstSource;
+        // The plugin may write to its input channels, so it never sees the sources themselves.
         for (int channel = 0; channel < auxChannels; ++channel) {
             const auto offset = auxInputOffsets[channel];
-            auto* scratch = auxProcessBuffer.getWritePointer(offset);
-            juce::FloatVectorOperations::copy(scratch, auxInputBuffer.getReadPointer(channel),
-                                              numSamples);
-            processPointers[offset] = scratch;
+            auto* target = auxProcessBuffer.getWritePointer(offset);
+            processPointers[offset] = target;
+            if (firstSource == nullptr)
+                juce::FloatVectorOperations::clear(target, numSamples);
+            else
+                juce::FloatVectorOperations::copy(target, channel == 0 ? firstSource : secondSource,
+                                                  numSamples);
+        }
+        if (auxChannels == 1 && firstSource != secondSource) {
+            auto* target = processPointers[auxInputOffsets[0]];
+            juce::FloatVectorOperations::add(target, secondSource, numSamples);
+            juce::FloatVectorOperations::multiply(target, 0.5f, numSamples);
         }
     }
 

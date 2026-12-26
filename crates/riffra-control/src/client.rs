@@ -285,7 +285,7 @@ impl LocalHostClient {
     ) -> Result<Box<dyn ReadWrite>, LocalHostClientError> {
         let mut stream = transport::connect(self.descriptor.endpoint())?;
         transport::write_frame(&mut *stream, &HelloRequest::command())?;
-        let hello: HelloResponse = transport::read_frame_within(&*stream, handshake_timeout)?;
+        let hello: HelloResponse = transport::read_frame_within(&mut *stream, handshake_timeout)?;
         verify_hello(&self.descriptor, hello)?;
         Ok(stream)
     }
@@ -298,7 +298,7 @@ fn exchange(
 ) -> Result<ControlResponse, CommandExchangeError> {
     let stream = connection.stream_mut();
     transport::write_frame(&mut **stream, request)?;
-    let response: ControlResponse = transport::read_frame_within(&**stream, timeout)?;
+    let response: ControlResponse = transport::read_frame_within(&mut **stream, timeout)?;
     if response.request_id != request.request_id {
         return Err(CommandExchangeError::ResponseMismatch {
             expected: request.request_id.clone(),
@@ -342,7 +342,7 @@ impl LocalHostEventStream {
     fn connect(descriptor: EndpointDescriptor) -> Result<Self, LocalHostClientError> {
         let mut stream = transport::connect(descriptor.endpoint())?;
         transport::write_frame(&mut *stream, &HelloRequest::events())?;
-        let hello: HelloResponse = transport::read_frame_within(&*stream, HANDSHAKE_TIMEOUT)?;
+        let hello: HelloResponse = transport::read_frame_within(&mut *stream, HANDSHAKE_TIMEOUT)?;
         verify_hello(&descriptor, hello)?;
         Ok(Self { descriptor, stream })
     }

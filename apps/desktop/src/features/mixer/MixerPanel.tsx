@@ -1,10 +1,4 @@
-import type {
-  ArrangementMutationResult,
-  EffectOwner,
-  MixBus,
-  MixBusKind,
-  TrackId,
-} from '@/model/generated';
+import type { EffectOwner, MixBus, MixBusKind, TrackId } from '@/model/generated';
 import {
   useActiveSession,
   useMissingDeviceIds,
@@ -16,7 +10,7 @@ import {
 import { ownerSelection, selectionOwner } from '@/model/editor-selection';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { indexMixer } from './model/mixer-index';
 import styles from './Mixer.module.css';
 import { MixerBusChannelStrip } from './MixerBusChannelStrip';
@@ -42,16 +36,37 @@ export function MixerPanel({ onOpenMixdown }: { onOpenMixdown: () => void }) {
   const missingDeviceIds = useMissingDeviceIds();
   const selectedTrackId = workspaceSelection.kind === 'track' ? workspaceSelection.trackId : null;
   const selectedOwner = selectionOwner(workspaceSelection);
-  const selectOwner = (owner: EffectOwner) => setSelection(ownerSelection(owner));
-  const openOwnerDevices = (owner: EffectOwner) => {
-    selectOwner(owner);
-    openDevices();
-  };
-  const selectTrack = (trackId: TrackId) => setSelection({ kind: 'track', trackId });
-  const openTrackDevices = (trackId: TrackId) => {
-    selectTrack(trackId);
-    openDevices();
-  };
+  const openOwnerDevices = useCallback(
+    (owner: EffectOwner) => {
+      setSelection(ownerSelection(owner));
+      openDevices();
+    },
+    [openDevices, setSelection],
+  );
+  const selectTrack = useCallback(
+    (trackId: TrackId) => setSelection({ kind: 'track', trackId }),
+    [setSelection],
+  );
+  const openTrackDevices = useCallback(
+    (trackId: TrackId) => openOwnerDevices({ kind: 'track', id: trackId }),
+    [openOwnerDevices],
+  );
+  const openTrackAutomation = useCallback(
+    (trackId: TrackId) => openAutomation({ kind: 'trackMix', trackId, parameter: 'volume' }),
+    [openAutomation],
+  );
+  const selectBus = useCallback(
+    (busId: string) => setSelection({ kind: 'bus', busId }),
+    [setSelection],
+  );
+  const openBusDevices = useCallback(
+    (busId: string) => openOwnerDevices({ kind: 'bus', id: busId }),
+    [openOwnerDevices],
+  );
+  const openBusAutomation = useCallback(
+    (busId: string) => openAutomation({ kind: 'busMix', busId, parameter: 'gain' }),
+    [openAutomation],
+  );
   const { arrangement } = session;
   const { tracksById } = readModel;
   const { trackLanes, busNames, sendCounts, automatedBusIds, busesByKind } = useMemo(
@@ -61,10 +76,13 @@ export function MixerPanel({ onOpenMixdown }: { onOpenMixdown: () => void }) {
   const [routingTrackId, setRoutingTrackId] = useState<TrackId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const commit = (operation: Promise<ArrangementMutationResult>) => {
-    setError(null);
-    void sessionCommit(operation, { onError: setError });
-  };
+  const removeBus = useCallback(
+    (busId: string) => {
+      setError(null);
+      void sessionCommit(api.removeMixBus(busId), { onError: setError });
+    },
+    [api, sessionCommit],
+  );
   const addBus = async (kind: MixBusKind) => {
     if (busy) return;
     setBusy(true);
@@ -93,12 +111,10 @@ export function MixerPanel({ onOpenMixdown }: { onOpenMixdown: () => void }) {
                 panAutomation={trackLanes.get(track.id)?.pan}
                 selected={selectedTrackId === track.id}
                 missingDeviceIds={missingDeviceIds}
-                onSelect={() => selectTrack(track.id)}
-                onOpenDevices={() => openTrackDevices(track.id)}
-                onOpenAutomation={() =>
-                  openAutomation({ kind: 'trackMix', trackId: track.id, parameter: 'volume' })
-                }
-                onOpenRouting={() => setRoutingTrackId(track.id)}
+                onSelect={selectTrack}
+                onOpenDevices={openTrackDevices}
+                onOpenAutomation={openTrackAutomation}
+                onOpenRouting={setRoutingTrackId}
                 outputName={(track.outputBusId && busNames.get(track.outputBusId)) ?? 'Master'}
                 sendCount={sendCounts.get(track.id) ?? 0}
                 onError={setError}
@@ -112,12 +128,10 @@ export function MixerPanel({ onOpenMixdown }: { onOpenMixdown: () => void }) {
                   bus={bus}
                   selected={selectedOwner?.kind === 'bus' && selectedOwner.id === bus.id}
                   missingDeviceIds={missingDeviceIds}
-                  onSelect={() => selectOwner({ kind: 'bus', id: bus.id })}
-                  onOpenDevices={() => openOwnerDevices({ kind: 'bus', id: bus.id })}
-                  onOpenAutomation={() =>
-                    openAutomation({ kind: 'busMix', busId: bus.id, parameter: 'gain' })
-                  }
-                  onRemove={() => commit(api.removeMixBus(bus.id))}
+                  onSelect={selectBus}
+                  onOpenDevices={openBusDevices}
+                  onOpenAutomation={openBusAutomation}
+                  onRemove={removeBus}
                   automated={automatedBusIds.has(bus.id)}
                   onError={setError}
                 />

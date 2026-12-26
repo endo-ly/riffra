@@ -367,17 +367,20 @@
   right: 1px;
   bottom: 1px;
   left: 1px;
+  height: 100%;
   display: block;
   background: var(--meter-color, var(--color-accent));
+  transform-origin: bottom;
 }
 
 .meterPeak {
+  /* Spans the track height so a percentage translation follows the scale. */
   position: absolute;
+  inset-block: 0;
   left: -2px;
   width: 11px;
-  height: 2px;
   display: block;
-  background: var(--color-text-primary);
+  border-bottom: 2px solid var(--color-text-primary);
 }
 
 .meterGroup[data-unavailable='true'] .meterTrack {

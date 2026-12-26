@@ -67,6 +67,7 @@ struct PreparedTimeline final {
 
     struct Track final {
         juce::String id;
+        /// Ordered by start sample.
         std::vector<std::unique_ptr<Clip>> clips;
         std::unique_ptr<TrackRuntime> runtime;
         juce::String instrumentDeviceId;

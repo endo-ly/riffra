@@ -154,7 +154,7 @@ void CharacterCompressorProcessor::process(const InternalEffectBlock& block) noe
                                 settings.release, settings.fastest)
                      : updateMu(muSpeedB, muCoefficientB, inputSense, settings.threshold,
                                 settings.release, settings.fastest);
-            auto coefficient = positiveMu ? std::pow(updated, 2.0) : std::sqrt(updated);
+            auto coefficient = positiveMu ? updated * updated : std::sqrt(updated);
             coefficient = coefficient * holdBlend + updated * (1.0 - holdBlend);
             // Squaring past the ratio limit would make a louder input come out
             // quieter, so the limit bounds the whole character law.

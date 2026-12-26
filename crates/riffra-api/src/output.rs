@@ -40,13 +40,29 @@ use riffra_core::application::{
     SessionInspection,
 };
 use riffra_core::{AssetId, AudioClip, AutomationLane, HarmonyChord, MidiClip};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IntoDeserializer};
+use serde_json::{Map, Value};
 use ts_rs::TS;
 
-/// The result of one Control Command.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(tag = "type", content = "value", rename_all = "camelCase")]
-pub enum ControlOutput {
+macro_rules! control_outputs {
+    ($( $variant:ident($value:ty), )*) => {
+        /// The result of one Control Command.
+        #[derive(Clone, Debug, Deserialize, Serialize, TS)]
+        #[serde(tag = "type", content = "value", rename_all = "camelCase")]
+        pub enum ControlOutput {
+            $( $variant($value), )*
+        }
+
+        /// The `type` of a [`ControlOutput`] on the wire.
+        #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+        #[serde(rename_all = "camelCase")]
+        pub enum ControlOutputType {
+            $( $variant, )*
+        }
+    };
+}
+
+control_outputs! {
     Session(SessionView),
     Timebase(riffra_core::ProjectTimebase),
     Mixdown(MixdownView),
@@ -133,6 +149,16 @@ pub enum ControlOutput {
     Ok(()),
 }
 
+impl ControlOutputType {
+    /// Reads the type of `result` without decoding its value.
+    ///
+    /// # Errors
+    /// Returns the decoding error of a type no [`ControlOutput`] has.
+    pub fn of(result: &CommandResult) -> Result<Self, serde_json::Error> {
+        Self::deserialize(result.result_type.as_str().into_deserializer())
+    }
+}
+
 impl From<ControlOutput> for CommandResult {
     fn from(output: ControlOutput) -> Self {
         let mut tagged = serde_json::to_value(output).expect("control outputs serialize");
@@ -151,6 +177,9 @@ impl TryFrom<CommandResult> for ControlOutput {
     type Error = serde_json::Error;
 
     fn try_from(result: CommandResult) -> Result<Self, Self::Error> {
-        serde_json::from_value(serde_json::to_value(result)?)
+        serde_json::from_value(Value::Object(Map::from_iter([
+            ("type".to_owned(), Value::String(result.result_type)),
+            ("value".to_owned(), result.value),
+        ])))
     }
 }

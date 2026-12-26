@@ -1,8 +1,24 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from 'react';
+import { flushSync } from 'react-dom';
 import type { MidiClip } from '@/model/generated';
 import { LANE_LABEL_WIDTH, PITCH_HIGH } from '@/features/midi-editor/model/pitch-grid';
+import { toViewportStep, visibleLaneRange } from '@/features/midi-editor/model/visible-range';
+import { usePlaybackFrame } from '@/session';
 import { scrollWheelVertically } from '@/shared/input';
-import { applyProgrammaticScroll } from '@/shared/dom/scroll';
+import {
+  applyProgrammaticScroll,
+  FOLLOW_LINE_RATIO,
+  readFollowScroll,
+  writeFollowScroll,
+} from '@/shared/dom/scroll';
 
 const ZOOM_STEP = 1.25;
 // The minimum fits a few minutes of clip on one screen.
@@ -26,6 +42,12 @@ export function useMidiEditorViewport(
 ) {
   const [pixelsPerTick, setPixelsPerTick] = useState(0.18);
   const [rowHeight, setRowHeight] = useState(12);
+  const [scrollStep, setScrollStep] = useState(0);
+  const [widthStep, setWidthStep] = useState<number | null>(null);
+  const visibleRange = useMemo(
+    () => visibleLaneRange(scrollStep, widthStep),
+    [scrollStep, widthStep],
+  );
   const laneViewportRef = useRef<HTMLDivElement>(null);
   const rulerContentRef = useRef<HTMLDivElement>(null);
   const velocityContentRef = useRef<HTMLDivElement>(null);
@@ -43,6 +65,27 @@ export function useMidiEditorViewport(
     : 60;
   const visibleTicks = Math.max(clip?.durationTicks ?? 1920, 1920);
   const clipStartTick = clip?.startTick ?? 0;
+
+  // The ruler and velocity lane sit outside the scrolling viewport, so their
+  // content follows the lane scroll through transform updates.
+  const lastScrollLeftRef = useRef(0);
+  const syncScrollContent = useCallback((scrollLeft: number) => {
+    setScrollStep(toViewportStep(scrollLeft));
+    if (scrollLeft === lastScrollLeftRef.current) return;
+    lastScrollLeftRef.current = scrollLeft;
+    if (rulerContentRef.current) {
+      rulerContentRef.current.style.transform = `translate3d(${-scrollLeft}px, 0, 0)`;
+    }
+    if (velocityContentRef.current) {
+      velocityContentRef.current.style.transform = `translate3d(${-scrollLeft}px, 0, 0)`;
+    }
+  }, []);
+  // A frame that scrolls also renders the notes it reveals, before it paints.
+  const syncScrollFrame = useCallback(
+    (scrollLeft: number) => flushSync(() => syncScrollContent(scrollLeft)),
+    [syncScrollContent],
+  );
+
   const applyHorizontalZoom = useCallback(
     (next: number, clientX?: number) => {
       const bounded = boundPixelsPerTick(next);
@@ -65,9 +108,10 @@ export function useMidiEditorViewport(
           LANE_LABEL_WIDTH + tick * bounded - cursor,
           programmaticScrollRef,
         );
+        syncScrollFrame(viewport.scrollLeft);
       });
     },
-    [pixelsPerTick],
+    [pixelsPerTick, syncScrollFrame],
   );
 
   const applyVerticalZoom = useCallback(
@@ -104,20 +148,6 @@ export function useMidiEditorViewport(
   );
 
   const playheadTickInClip = playheadTick === null ? null : playheadTick - clipStartTick;
-  const lastScrollLeftRef = useRef(0);
-
-  // The ruler and velocity lane sit outside the scrolling viewport, so their
-  // content follows the lane scroll through transform updates.
-  const syncScrollContent = useCallback((scrollLeft: number) => {
-    if (scrollLeft === lastScrollLeftRef.current) return;
-    lastScrollLeftRef.current = scrollLeft;
-    if (rulerContentRef.current) {
-      rulerContentRef.current.style.transform = `translate3d(${-scrollLeft}px, 0, 0)`;
-    }
-    if (velocityContentRef.current) {
-      velocityContentRef.current.style.transform = `translate3d(${-scrollLeft}px, 0, 0)`;
-    }
-  }, []);
 
   const updatePlayhead = useCallback(() => {
     const tick = playheadTickRef.current - clipStartTick;
@@ -137,26 +167,34 @@ export function useMidiEditorViewport(
   useEffect(() => {
     const viewport = laneViewportRef.current;
     if (!viewport) return;
-    let frame = 0;
     const onScroll = () => {
       if (programmaticScrollRef.current) {
         programmaticScrollRef.current = false;
       } else {
         followPausedRef.current = true;
       }
-      if (frame) cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        syncScrollContent(viewport.scrollLeft);
-      });
+      syncScrollFrame(viewport.scrollLeft);
     };
     viewport.addEventListener('scroll', onScroll, { passive: true });
-    syncScrollContent(viewport.scrollLeft);
-    return () => {
-      viewport.removeEventListener('scroll', onScroll);
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, [hasClip, syncScrollContent]);
+    return () => viewport.removeEventListener('scroll', onScroll);
+  }, [hasClip, syncScrollFrame]);
+
+  // Narrower content can leave the browser at another scroll position.
+  useLayoutEffect(() => {
+    const viewport = laneViewportRef.current;
+    if (viewport) syncScrollContent(viewport.scrollLeft);
+  }, [hasClip, pixelsPerTick, syncScrollContent, visibleTicks]);
+
+  useLayoutEffect(() => {
+    const viewport = laneViewportRef.current;
+    if (!viewport) return;
+    const observer = new ResizeObserver(() => {
+      const width = viewport.clientWidth;
+      if (width > 0) flushSync(() => setWidthStep(toViewportStep(width)));
+    });
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [hasClip]);
 
   // Ctrl+wheel zooms time around the cursor, Alt+wheel zooms pitch, and a plain
   // vertical wheel scrolls a couple of pitch rows per notch. The listener is not
@@ -184,47 +222,20 @@ export function useMidiEditorViewport(
   // line the view scrolls continuously to keep it there. A manual scroll pauses
   // the follow while the playhead stays in view; when it leaves the viewport the
   // follow resumes automatically.
-  useEffect(() => {
-    if (!playing || !hasClip) return;
+  usePlaybackFrame(() => {
     const viewport = laneViewportRef.current;
     if (!viewport) return;
-    let frame = requestAnimationFrame(function follow() {
-      // Read the scroll position before the frame writes anything to the DOM.
-      const left = viewport.scrollLeft;
-      const width = viewport.clientWidth;
+    const tick = playheadTickRef.current - clipStartTick;
+    previousPlayheadTickRef.current = tick;
+    const headX = LANE_LABEL_WIDTH + tick * pixelsPerTick;
+    const followScroll = readFollowScroll(viewport, headX, followPausedRef);
+    const target = tick >= 0 && tick <= visibleTicks ? followScroll : null;
+    return () => {
+      if (target !== null) writeFollowScroll(viewport, target, programmaticScrollRef);
       updatePlayhead();
-      const tick = playheadTickRef.current - clipStartTick;
-      previousPlayheadTickRef.current = tick;
-      const headX = LANE_LABEL_WIDTH + tick * pixelsPerTick;
-      const followOffset = width * 0.32;
-      if (followPausedRef.current) {
-        if (headX < left || headX > left + width) {
-          followPausedRef.current = false;
-        }
-      }
-      const inClip = tick >= 0 && tick <= visibleTicks;
-      let scrollLeft = left;
-      if (inClip && !followPausedRef.current && (headX < left || headX >= left + followOffset)) {
-        scrollLeft = Math.max(0, headX - followOffset);
-        if (Math.round(scrollLeft) !== Math.round(left)) {
-          applyProgrammaticScroll(viewport, 'scrollLeft', scrollLeft, programmaticScrollRef);
-          scrollLeft = viewport.scrollLeft;
-        }
-      }
-      syncScrollContent(scrollLeft);
-      frame = requestAnimationFrame(follow);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [
-    clipStartTick,
-    hasClip,
-    pixelsPerTick,
-    playheadTickRef,
-    playing,
-    syncScrollContent,
-    updatePlayhead,
-    visibleTicks,
-  ]);
+      if (target !== null) syncScrollFrame(target);
+    };
+  });
 
   // Outside playback the position advances only through seeks, so re-sync the
   // playhead elements whenever a React render publishes a new position.
@@ -235,7 +246,7 @@ export function useMidiEditorViewport(
   // On a seek, bring the playhead back into view the same way the arrange
   // timeline does. The ref keeps tracking during playback so the residual
   // position update right after a stop is not mistaken for a seek.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (playheadTickInClip === null) return;
     const previous = previousPlayheadTickRef.current;
     previousPlayheadTickRef.current = playheadTickInClip;
@@ -250,15 +261,16 @@ export function useMidiEditorViewport(
       applyProgrammaticScroll(
         viewport,
         'scrollLeft',
-        headX - viewport.clientWidth * 0.32,
+        headX - viewport.clientWidth * FOLLOW_LINE_RATIO,
         programmaticScrollRef,
       );
+      syncScrollContent(viewport.scrollLeft);
     }
-  }, [clipStartTick, pixelsPerTick, playheadTickInClip, playing, visibleTicks]);
+  }, [clipStartTick, pixelsPerTick, playheadTickInClip, playing, syncScrollContent, visibleTicks]);
 
   // Frame a newly opened clip: fit its length, up to a few bars, to the
   // measured lane width and center the pitch view on its notes.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!hasClip || clipId === undefined) {
       framedClipIdRef.current = undefined;
       return;
@@ -272,6 +284,7 @@ export function useMidiEditorViewport(
       const fitTicks = Math.min(visibleTicks, barTicks * FIT_MAX_BARS);
       setPixelsPerTick(boundPixelsPerTick(usableWidth / fitTicks));
       applyProgrammaticScroll(viewport, 'scrollLeft', 0, programmaticScrollRef);
+      syncScrollContent(viewport.scrollLeft);
     }
     applyProgrammaticScroll(
       viewport,
@@ -279,12 +292,13 @@ export function useMidiEditorViewport(
       (PITCH_HIGH - 1 - clipNoteCenter) * rowHeight - viewport.clientHeight / 2,
       programmaticScrollRef,
     );
-  }, [barTicks, clipId, clipNoteCenter, hasClip, rowHeight, visibleTicks]);
+  }, [barTicks, clipId, clipNoteCenter, hasClip, rowHeight, syncScrollContent, visibleTicks]);
 
   return {
     pixelsPerTick,
     rowHeight,
     visibleTicks,
+    visibleRange,
     stepHorizontalZoom,
     stepVerticalZoom,
     laneViewportRef,

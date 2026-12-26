@@ -36,18 +36,20 @@ struct CommandEnvelope<'a> {
     command: &'a SidecarCommand,
 }
 
-/// Encodes one command line for the sidecar's standard input.
+/// Encodes one newline-terminated command line for the sidecar's standard input.
 ///
 /// # Errors
 /// Returns the serializer error when a command value cannot form JSON.
 pub(crate) fn encode_command(
     request_id: u64,
     command: &SidecarCommand,
-) -> Result<String, serde_json::Error> {
-    serde_json::to_string(&CommandEnvelope {
+) -> Result<Vec<u8>, serde_json::Error> {
+    let mut line = serde_json::to_vec(&CommandEnvelope {
         request_id,
         command,
-    })
+    })?;
+    line.push(b'\n');
+    Ok(line)
 }
 
 /// A sidecar line that did not match the message contract.

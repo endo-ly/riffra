@@ -146,7 +146,7 @@ impl AudioSupervisor {
                 });
                 child.and_then(|child| {
                     child
-                        .write(format!("{line}\n").as_bytes())
+                        .write(&line)
                         .map_err(|error| NativeAudioError::transport_lost(format!(
                             "Native audio transport lost: command could not reach the isolated audio process: {error}"
                         )))

@@ -14,6 +14,9 @@ use crate::LocalControlEndpoint;
 /// corrupt length prefixes rather than real projects.
 pub const MAX_FRAME_SIZE: usize = 256 * 1024 * 1024;
 
+/// Bytes of the little-endian payload length that precedes every frame.
+const LENGTH_PREFIX_SIZE: usize = size_of::<u32>();
+
 /// A stream that can carry framed control messages.
 pub trait ReadWrite: Read + Write + Send + Sync {
     /// Clones the underlying OS stream so a separate owner can close it.
@@ -73,6 +76,7 @@ impl ReadWrite for std::fs::File {
         use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
         let deadline = Instant::now() + timeout;
+        let mut interval = Duration::from_millis(1);
         loop {
             let mut available = 0_u32;
             // SAFETY: the handle is valid for the lifetime of `self`; a null
@@ -97,7 +101,8 @@ impl ReadWrite for std::fs::File {
             if remaining.is_zero() {
                 return Ok(false);
             }
-            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+            std::thread::sleep(remaining.min(interval));
+            interval = (interval * 2).min(Duration::from_millis(10));
         }
     }
 }
@@ -109,8 +114,6 @@ pub enum TransportError {
     Io(#[from] io::Error),
     #[error("control frame exceeds the {limit}-byte limit: {size} bytes")]
     FrameTooLarge { size: usize, limit: usize },
-    #[error("control frame is not valid UTF-8")]
-    InvalidUtf8,
     #[error("control frame is not valid JSON: {0}")]
     InvalidJson(#[from] serde_json::Error),
     #[error("control transport is unavailable on this platform")]
@@ -118,31 +121,37 @@ pub enum TransportError {
 }
 
 /// Writes one length-prefixed JSON frame.
+///
+/// # Errors
+/// Returns the encoding, size limit, or I/O error of the frame. Nothing is
+/// written unless the whole frame was encoded within the size limit.
 pub fn write_frame<W, T>(writer: &mut W, value: &T) -> Result<(), TransportError>
 where
     W: Write + ?Sized,
     T: Serialize,
 {
-    let payload = serde_json::to_vec(value)?;
-    check_frame_size(payload.len())?;
-    writer.write_all(&(payload.len() as u32).to_le_bytes())?;
-    writer.write_all(&payload)?;
+    let mut frame = vec![0; LENGTH_PREFIX_SIZE];
+    serde_json::to_writer(&mut frame, value)?;
+    let size = frame.len() - LENGTH_PREFIX_SIZE;
+    check_frame_size(size)?;
+    frame[..LENGTH_PREFIX_SIZE].copy_from_slice(&(size as u32).to_le_bytes());
+    writer.write_all(&frame)?;
     writer.flush()?;
     Ok(())
 }
 
-/// Reads one length-prefixed frame as its JSON text.
-pub fn read_frame_payload<R>(reader: &mut R) -> Result<String, TransportError>
+/// Reads the undecoded payload of one length-prefixed frame.
+pub fn read_frame_payload<R>(reader: &mut R) -> Result<Vec<u8>, TransportError>
 where
     R: Read + ?Sized,
 {
-    let mut length_bytes = [0; 4];
+    let mut length_bytes = [0; LENGTH_PREFIX_SIZE];
     reader.read_exact(&mut length_bytes)?;
     let size = u32::from_le_bytes(length_bytes) as usize;
     check_frame_size(size)?;
     let mut payload = vec![0; size];
     reader.read_exact(&mut payload)?;
-    String::from_utf8(payload).map_err(|_| TransportError::InvalidUtf8)
+    Ok(payload)
 }
 
 /// Reads one length-prefixed JSON frame.
@@ -151,7 +160,7 @@ where
     R: Read + ?Sized,
     T: DeserializeOwned,
 {
-    Ok(serde_json::from_str(&read_frame_payload(reader)?)?)
+    Ok(serde_json::from_slice(&read_frame_payload(reader)?)?)
 }
 
 fn check_frame_size(size: usize) -> Result<(), TransportError> {
@@ -173,28 +182,19 @@ fn check_frame_size(size: usize) -> Result<(), TransportError> {
 /// # Errors
 /// Returns the framing error of the stream, or a timed-out I/O error when the
 /// frame did not arrive within `timeout`.
-pub fn read_frame_within<R, T>(stream: &R, timeout: Duration) -> Result<T, TransportError>
+pub fn read_frame_within<R, T>(stream: &mut R, timeout: Duration) -> Result<T, TransportError>
 where
     R: ReadWrite + ?Sized,
     T: DeserializeOwned,
 {
     let deadline = Instant::now() + timeout;
-    let mut reader = stream.try_clone_stream()?;
-    read_frame_payload_before(&mut *reader, deadline)
-        .and_then(|payload| Ok(serde_json::from_str::<T>(&payload)?))
-}
-
-fn read_frame_payload_before<R>(reader: &mut R, deadline: Instant) -> Result<String, TransportError>
-where
-    R: ReadWrite + ?Sized,
-{
-    let mut length_bytes = [0; 4];
-    read_exact_before(reader, &mut length_bytes, deadline)?;
+    let mut length_bytes = [0; LENGTH_PREFIX_SIZE];
+    read_exact_before(stream, &mut length_bytes, deadline)?;
     let size = u32::from_le_bytes(length_bytes) as usize;
     check_frame_size(size)?;
     let mut payload = vec![0; size];
-    read_exact_before(reader, &mut payload, deadline)?;
-    String::from_utf8(payload).map_err(|_| TransportError::InvalidUtf8)
+    read_exact_before(stream, &mut payload, deadline)?;
+    Ok(serde_json::from_slice(&payload)?)
 }
 
 fn read_exact_before<R>(
@@ -415,15 +415,6 @@ mod tests {
     }
 
     #[test]
-    fn invalid_utf8_frame_is_rejected() {
-        let mut reader = Cursor::new([1, 0, 0, 0, 0xff]);
-
-        let error = read_frame::<_, serde_json::Value>(&mut reader).unwrap_err();
-
-        assert!(matches!(error, TransportError::InvalidUtf8));
-    }
-
-    #[test]
     fn invalid_json_frame_is_rejected() {
         let mut reader = Cursor::new([1, 0, 0, 0, b'{']);
 
@@ -490,11 +481,12 @@ mod tests {
 
     #[test]
     fn a_silent_peer_times_out_within_a_finite_deadline() {
-        let stream = GateStream::new();
+        let mut stream = GateStream::new();
         let started = Instant::now();
 
-        let error = read_frame_within::<_, serde_json::Value>(&stream, Duration::from_millis(200))
-            .expect_err("must time out");
+        let error =
+            read_frame_within::<_, serde_json::Value>(&mut stream, Duration::from_millis(200))
+                .expect_err("must time out");
 
         assert!(
             matches!(&error, TransportError::Io(error) if error.kind() == io::ErrorKind::TimedOut)
@@ -566,11 +558,12 @@ mod tests {
 
     #[test]
     fn a_stalled_partial_frame_times_out_within_a_finite_deadline() {
-        let stream = PartialFrameStream::new(vec![1, 0]);
+        let mut stream = PartialFrameStream::new(vec![1, 0]);
         let started = Instant::now();
 
-        let error = read_frame_within::<_, serde_json::Value>(&stream, Duration::from_millis(200))
-            .expect_err("must time out");
+        let error =
+            read_frame_within::<_, serde_json::Value>(&mut stream, Duration::from_millis(200))
+                .expect_err("must time out");
 
         assert!(
             matches!(&error, TransportError::Io(error) if error.kind() == io::ErrorKind::TimedOut)

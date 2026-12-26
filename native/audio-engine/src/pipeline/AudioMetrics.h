@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 
 #include "concurrency/SeqLockFrame.h"
@@ -71,21 +72,29 @@ private:
     [[nodiscard]] bool projectEpochIsCurrent(std::uint64_t projectEpoch) const noexcept;
     static void holdPeak(std::atomic<float>& peak, float value) noexcept;
 
-    mutable std::atomic<float> inputPeakValue{0.0f};
+    static constexpr std::size_t kCacheLine = 64;
+
+    // Written by the audio thread every block and read by telemetry.
+    alignas(kCacheLine) mutable std::atomic<float> inputPeakValue{0.0f};
     mutable std::atomic<float> outputPeakValue{0.0f};
     mutable std::atomic<float> outputPeakLeftValue{0.0f};
     mutable std::atomic<float> outputPeakRightValue{0.0f};
-    std::atomic<std::uint64_t> requestedProjectEpochValue{0};
-    std::atomic<std::uint64_t> activeProjectEpochValue{0};
     std::atomic<std::uint64_t> invalidSamples{0};
     std::atomic<std::uint64_t> callbackCountValue{0};
+    std::atomic<std::uint64_t> callbackOverrunsValue{0};
+    std::atomic<std::uint64_t> clippedSamplesValue{0};
+
+    // Read by both sides and rarely written: epochs change with the graph, the window once a
+    // second.
+    alignas(kCacheLine) std::atomic<std::uint64_t> requestedProjectEpochValue{0};
+    std::atomic<std::uint64_t> activeProjectEpochValue{0};
     SeqLockFrame<CallbackWindow> closedWindow;
-    CallbackWindow currentWindow{};
+
+    // Audio thread only.
+    alignas(kCacheLine) CallbackWindow currentWindow{};
     std::uint64_t windowTotalDurationUs = 0;
     std::uint64_t audioSample = 0;
     std::uint64_t nextWindowEndAudioSample = 0;
-    std::atomic<std::uint64_t> callbackOverrunsValue{0};
-    std::atomic<std::uint64_t> clippedSamplesValue{0};
 };
 
 }  // namespace riffra

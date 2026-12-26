@@ -3,11 +3,15 @@ import { asTrackId, asDeviceId, asClipId } from '@/model/ids';
 
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonicalState, defaultSession } from '@/native/preview/fixtures';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
+import { stubResizeObserver } from '@/test/support/resize-observer';
 import { renderWorkspace } from '@/test/support/workspace';
 
+beforeEach(() => {
+  stubResizeObserver();
+});
 afterEach(cleanup);
 
 describe('LiveInput', () => {

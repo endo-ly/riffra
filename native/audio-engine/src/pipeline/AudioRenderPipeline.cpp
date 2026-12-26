@@ -244,18 +244,12 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
                   numSamples, activeSampleRate.load(std::memory_order_acquire));
 
     if (currentGainLinear != target) {
-        const auto startGain = currentGainLinear;
-        for (int channel = 0; channel < numOutputChannels; ++channel) {
-            auto* const samples = outputChannelData[channel];
-            if (samples == nullptr) continue;
-            auto gain = startGain;
-            for (int sample = 0; sample < numSamples; ++sample) {
-                gain = std::min(target, gain + fadeStep);
-                samples[sample] *= gain;
-            }
-        }
-        for (int sample = 0; sample < numSamples; ++sample)
+        for (int sample = 0; sample < numSamples; ++sample) {
             currentGainLinear = std::min(target, currentGainLinear + fadeStep);
+            for (int channel = 0; channel < numOutputChannels; ++channel)
+                if (outputChannelData[channel] != nullptr)
+                    outputChannelData[channel][sample] *= currentGainLinear;
+        }
     }
 
     float blockOutputPeak = 0.0f;

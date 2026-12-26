@@ -1,32 +1,51 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
+import type { TrackId, TrackKind } from '@/model/generated';
 import { AudioClipView } from './AudioClipView';
 import { MidiClipView } from './MidiClipView';
-import {
-  trackLaneHeight,
-  type TimelineAudioItem,
-  type TimelineMidiItem,
-} from '@/features/timeline/model/timeline-layout';
-import { selectTrackWork, useMirror } from '@/session';
+import { trackLaneHeight, type TrackTimeline } from '@/features/timeline/model/timeline-layout';
 import { isBrowserItemDrag } from '@/shared/browser-drag';
 import type { TimelineTrackProps } from './TimelineTrack';
 import styles from './TrackLane.module.css';
 
-export function TrackLane(props: TimelineTrackProps) {
+interface TrackLaneProps extends Pick<
+  TimelineTrackProps,
+  | 'timebase'
+  | 'analyses'
+  | 'selectedClipIds'
+  | 'unavailableClipIds'
+  | 'selected'
+  | 'timelineWidth'
+  | 'pixelsPerTick'
+  | 'trackSize'
+  | 'changeHighlightRange'
+  | 'onDrop'
+  | 'onContextMenu'
+  | 'onDoubleClickLane'
+  | 'onSelect'
+  | 'onMove'
+  | 'onTrim'
+  | 'onFade'
+  | 'onAudioClipContextMenu'
+  | 'onMoveMidi'
+  | 'onTrimMidi'
+  | 'onOpenMidiEditor'
+  | 'onMidiClipContextMenu'
+> {
+  trackId: TrackId;
+  trackKind: TrackKind;
+  timeline: TrackTimeline;
+  inaudible: boolean;
+}
+
+export const TrackLane = memo(function TrackLane(props: TrackLaneProps) {
   const [dragOver, setDragOver] = useState(false);
-  const trackWork = useMirror((mirror) => selectTrackWork(mirror, props.track.id));
-  const audioItems = props.timeline.items.filter(
-    (item): item is TimelineAudioItem => item.kind === 'audio',
-  );
-  const midiItems = props.timeline.items.filter(
-    (item): item is TimelineMidiItem => item.kind === 'midi',
-  );
   const laneHeight = trackLaneHeight(props.trackSize);
   return (
     <div
       className={`${styles.lane} ${dragOver ? styles.laneDragOver : ''}`}
       data-selected={props.selected || undefined}
-      data-inaudible={trackWork.muted || (props.soloActive && !trackWork.solo) || undefined}
-      data-midi-empty-lane={props.track.kind === 'instrument' ? true : undefined}
+      data-inaudible={props.inaudible || undefined}
+      data-midi-empty-lane={props.trackKind === 'instrument' ? true : undefined}
       style={{ width: props.timelineWidth }}
       onDragOver={(event) => {
         if (!isBrowserItemDrag(event)) return;
@@ -40,22 +59,22 @@ export function TrackLane(props: TimelineTrackProps) {
       onDrop={(event) => {
         event.stopPropagation();
         setDragOver(false);
-        props.onDrop(event, props.track.id, props.track.kind);
+        props.onDrop(event, props.trackId, props.trackKind);
       }}
       onContextMenu={(event) => {
         if ((event.target as HTMLElement).closest('[data-clip-id]')) return;
         const bounds = event.currentTarget.getBoundingClientRect();
         const tick = Math.max(0, (event.clientX - bounds.left) / props.pixelsPerTick);
-        props.onContextMenu?.(event, props.track.id, tick);
+        props.onContextMenu?.(event, props.trackId, tick);
       }}
       onDoubleClick={(event) => {
         if ((event.target as HTMLElement).closest('[data-clip-id]')) return;
         const bounds = event.currentTarget.getBoundingClientRect();
         const tick = Math.max(0, (event.clientX - bounds.left) / props.pixelsPerTick);
-        props.onDoubleClickLane?.(event, props.track.id, tick);
+        props.onDoubleClickLane?.(event, props.trackId, tick);
       }}
     >
-      {audioItems.map(({ clip, key }) => (
+      {props.timeline.audioItems.map(({ clip, key }) => (
         <AudioClipView
           key={key}
           clip={clip}
@@ -64,8 +83,8 @@ export function TrackLane(props: TimelineTrackProps) {
           pixelsPerTick={props.pixelsPerTick}
           lane={props.timeline.lanes.get(key) ?? 0}
           laneHeight={laneHeight}
-          selected={props.selectedClipIds.includes(clip.id)}
-          missing={props.unavailableClipIds.includes(clip.id)}
+          selected={props.selectedClipIds.has(clip.id)}
+          missing={props.unavailableClipIds.has(clip.id)}
           onSelect={props.onSelect}
           onMove={props.onMove}
           onTrim={props.onTrim}
@@ -73,14 +92,14 @@ export function TrackLane(props: TimelineTrackProps) {
           onContextMenu={props.onAudioClipContextMenu}
         />
       ))}
-      {midiItems.map(({ clip, key }) => (
+      {props.timeline.midiItems.map(({ clip, key }) => (
         <MidiClipView
           key={key}
           clip={clip}
           pixelsPerTick={props.pixelsPerTick}
           lane={props.timeline.lanes.get(key) ?? 0}
           laneHeight={laneHeight}
-          selected={props.selectedClipIds.includes(clip.id)}
+          selected={props.selectedClipIds.has(clip.id)}
           onSelect={props.onSelect}
           onMove={props.onMoveMidi}
           onTrim={props.onTrimMidi}
@@ -105,4 +124,4 @@ export function TrackLane(props: TimelineTrackProps) {
       )}
     </div>
   );
-}
+});

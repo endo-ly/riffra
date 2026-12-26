@@ -77,10 +77,7 @@ pub(crate) async fn dispatch_control(
     let mut command = ControlCommand::decode(&command, params)?;
     attach_editor_window_anchor(&mut command, &app);
     run_blocking(app, move |state| {
-        let output = state.host_connection()?.dispatch(command)?;
-        let mut result = serde_json::to_value(output)
-            .map_err(|error| NativeCommandError::command_failed(error.to_string()))?;
-        Ok(result["value"].take())
+        Ok(state.host_connection()?.dispatch(command)?.value)
     })
     .await
 }

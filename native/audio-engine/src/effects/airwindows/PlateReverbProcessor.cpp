@@ -49,7 +49,8 @@ constexpr double kReferenceRateHz = 44100.0;
 /// Gain recovery term of the input and output stages.
 [[nodiscard]] double gainRecovery(const double value) noexcept {
     const auto magnitude = std::abs(value * 4.0);
-    return std::sin(magnitude > 1.0 ? 4.0 : magnitude) * std::pow(value, 4.0);
+    const auto squared = value * value;
+    return std::sin(magnitude > 1.0 ? 4.0 : magnitude) * (squared * squared);
 }
 
 }  // namespace

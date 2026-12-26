@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import type { AutomationTarget, TrackId } from '@/model/generated';
 import {
   useActiveSession,
@@ -6,6 +13,7 @@ import {
   useMirror,
   useSessionActions,
   useSessionApi,
+  useSessionSnapshot,
   useView,
 } from '@/session';
 import { TimelineRuler } from './TimelineRuler';
@@ -40,6 +48,7 @@ interface TimelineViewProps {
 
 export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
   const api = useSessionApi();
+  const snapshot = useSessionSnapshot();
   const { canonical, session } = useActiveSession();
   const { work } = canonical;
   const selection = useView((view) => view.workspace.selection);
@@ -56,8 +65,6 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
     openDevices,
   } = workspace;
   const { playhead } = transport;
-  const transportStatus = useMirror((mirror) => mirror.transportStatus);
-  const activeDiagnostics = useMirror((mirror) => mirror.runtimeProjection.activeDiagnostics);
   const hostGeneration = useMirror((mirror) => mirror.hostScope.hostGeneration);
   const [tool, setTool] = useState<TimelineTool>('select');
   const [snap, setSnap] = useState<SnapGrid>('1/16');
@@ -66,16 +73,16 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
   const { arrangement } = session;
   const { timebase } = arrangement;
   const previewScope = `${hostGeneration}:${session.sessionId}`;
-  const previewAutomation = (
-    target: AutomationTarget,
-    value: number | null,
-    token: number,
-  ): Promise<void> => {
-    if (value !== null && transportStatus?.state !== 'playing') return Promise.resolve();
-    return api.previewAutomationValue(target, value, token).catch(() => undefined);
-  };
+  const previewAutomation = useCallback(
+    (target: AutomationTarget, value: number | null, token: number): Promise<void> => {
+      if (value !== null && snapshot().mirror.transportStatus?.state !== 'playing')
+        return Promise.resolve();
+      return api.previewAutomationValue(target, value, token).catch(() => undefined);
+    },
+    [api, snapshot],
+  );
   const { scrollerRef, rulerRef, zoom, pixelsPerTick, applyZoom, zoomToRange } =
-    useTimelineViewport({ timebase, transport: transportStatus, displayTickRef: playhead });
+    useTimelineViewport({ timebase, displayTickRef: playhead });
   const analyses = useWaveformAnalyses(arrangement.audioClips);
   const timelineTicks = useMemo(
     () => timelineLengthTicks(arrangement, work, timebase),
@@ -86,17 +93,13 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
     () => timelineGridBackground(timebase, pixelsPerTick),
     [timebase, pixelsPerTick],
   );
+  const returnToSelectTool = useCallback(() => setTool('select'), []);
   const editor = useTimelineEditor({
-    session,
-    work,
-    selection,
-    setSelection,
     tool,
     snap,
     pixelsPerTick,
     displayTickRef: playhead,
-    analyses,
-    onSplitToolUsed: () => setTool('select'),
+    onSplitToolUsed: returnToSelectTool,
   });
   const drop = useTimelineDrop({
     commit: editor.commit,
@@ -132,25 +135,30 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
     timeSelection: ruler.timeSelection,
     clearTimeSelection,
   });
-  const menus = useTimelineContextMenus({
-    arrangement,
-    work,
-    editor,
-    ruler,
-    lower: { openMidiEditor: (clip) => openMidiEditor(clip.id) },
-    snap,
-    timebase,
-    displayTickRef: playhead,
-    onOpenDevices: (trackId) => {
+  const openTrackDevices = useCallback(
+    (trackId: TrackId) => {
       setSelection({ kind: 'track', trackId });
       openDevices();
     },
+    [openDevices, setSelection],
+  );
+  const setTrackSize = useCallback(
+    (trackId: TrackId, size: TrackSize) =>
+      setTrackSizes((value) => ({ ...value, [trackId]: size })),
+    [],
+  );
+  const menus = useTimelineContextMenus({
+    work,
+    editor,
+    ruler,
+    openMidiEditor,
+    snap,
+    displayTickRef: playhead,
+    onOpenDevices: openTrackDevices,
     addTrack: trackOperations.addTrack,
     deleteTrack: trackOperations.deleteTrack,
-    trackClipCounts: trackOperations.clipCounts,
     createEmptyMidiClip: trackOperations.createEmptyMidiClip,
   });
-  const unavailableClipIds = activeDiagnostics?.unavailableClipIds ?? [];
   const automationOpen = selectedTrackId !== null && Boolean(trackTargets[selectedTrackId]);
   const changeHighlight = useChangeHighlight();
 
@@ -273,14 +281,12 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
             analyses={analyses}
             pixelsPerTick={pixelsPerTick}
             timelineWidth={timelineWidth}
-            unavailableClipIds={unavailableClipIds}
             previewScope={previewScope}
             previewAutomation={previewAutomation}
             trackSizes={trackSizes}
             changeHighlight={changeHighlight}
-            onSetTrackSize={(trackId, size) =>
-              setTrackSizes((value) => ({ ...value, [trackId]: size }))
-            }
+            onSetTrackSize={setTrackSize}
+            onOpenDevices={openTrackDevices}
           />
         </div>
       </div>
