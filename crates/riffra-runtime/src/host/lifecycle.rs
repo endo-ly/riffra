@@ -195,6 +195,7 @@ impl DawHost {
             owner_weak: owner.clone(),
             score_sync: Mutex::new(super::state::initial_score_sync(&project.read().canonical)),
             score_watch_handle: Mutex::new(None),
+            score_rebuild: Mutex::new(()),
             lease: Mutex::new(None),
             audition_cache_cleanup: Mutex::new(None),
             identity: identity.clone(),

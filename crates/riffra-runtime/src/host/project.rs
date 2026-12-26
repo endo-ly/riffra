@@ -12,6 +12,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const PROJECT_EDITOR_CLOSE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Preparations of one explicit Score rebuild before it reports that newer
+/// commits keep overtaking it.
+const SCORE_REBUILD_ATTEMPTS: u32 = 3;
 
 pub(super) fn dispatch(
     state: &HostState,
@@ -237,8 +240,7 @@ pub(super) fn dispatch_staged(
 ) -> Result<(ControlOutput, u64), ProtocolError> {
     match command {
         ProjectCommand::ProjectRebuildScore(params) => {
-            let mut write = staged_score_write(state, source.clone(), current);
-            let result = rebuild_score_for(state, &mut write, current, &params, false, None)?;
+            let result = rebuild_active_score(state, &current.project_id, &params, source)?;
             Ok((ControlOutput::ScoreRebuild(result.clone()), result.sequence))
         }
         ProjectCommand::ProjectExportScore(params) => {
@@ -564,6 +566,45 @@ impl<'a> ScoreWrite<'_, 'a> {
             Self::Held(writer) => Ok(writer),
             Self::Staged(staged) => staged.reacquire_writer(),
         }
+    }
+}
+
+/// Rebuilds the active Project after any rebuild of the Score watcher finished.
+///
+/// A rebuild is prepared against a published snapshot, so another commit or a
+/// newly saved file can overtake it. It then starts over from the new state,
+/// which reports an unchanged Project when that state already has the Score.
+fn rebuild_active_score(
+    state: &HostState,
+    project_id: &str,
+    params: &riffra_api::params::ProjectRebuildScoreParams,
+    source: &CommitSource,
+) -> Result<ScoreRebuild, ProtocolError> {
+    let _rebuild = state
+        .score_rebuild
+        .lock()
+        .expect("Score rebuild lock was poisoned");
+    let mut attempt = 1;
+    loop {
+        let snapshot = state.project.read();
+        let current = &snapshot.canonical;
+        if current.project_id != project_id {
+            return Err(ProtocolError::project_conflict(
+                project_id,
+                &current.project_id,
+            ));
+        }
+        let mut write = staged_score_write(state, source.clone(), current);
+        let error = match rebuild_score_for(state, &mut write, current, params, false, None) {
+            Ok(rebuild) => return Ok(rebuild),
+            Err(error) => error,
+        };
+        let overtaken = error.code == ErrorCode::Conflict || !canonical_still_is(state, current);
+        if !overtaken || attempt == SCORE_REBUILD_ATTEMPTS {
+            return Err(error);
+        }
+        tracing::debug!(%error.message, attempt, "Score rebuild was overtaken and starts over");
+        attempt += 1;
     }
 }
 
@@ -1042,6 +1083,44 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
             );
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
+    }
+
+    #[test]
+    fn an_explicit_rebuild_succeeds_while_the_watcher_reflects_the_same_save() {
+        use riffra_api::output::ScoreSyncState;
+
+        // Arrange
+        let (host, data_root) = open_safe_host("score-rebuild-race");
+        register_bass_plugin(&data_root);
+        let score = data_root.join("linked.score.yaml");
+        std::fs::write(&score, linked_score_text("1")).unwrap();
+        let project_id = || host.bootstrap().unwrap().project_state.active_project_id;
+        let request = |command: &str, params| {
+            host.dispatch_control(
+                ControlRequest::new("score-race-test", RequestOrigin::Agent, command, params)
+                    .with_expected_project_id(project_id()),
+            )
+        };
+        assert!(request("project.import-score", json!({"path": score})).ok);
+        wait_for_score_state(&host, ScoreSyncState::Synced, None);
+
+        // Act and assert: rebuilds started around the moment the watcher settles
+        for step in 0..12_u64 {
+            let degree = if step % 2 == 0 { "2" } else { "1" };
+            std::fs::write(&score, linked_score_text(degree)).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(80 + step * 6));
+            let response = request("project.rebuild-score", json!({}));
+            assert!(response.ok, "step {step}: {:?}", response.error);
+            let canonical = host.canonical_state().unwrap();
+            assert_eq!(
+                canonical.session.score_source.unwrap().yaml,
+                linked_score_text(degree).into()
+            );
+        }
+
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
     }
 
     #[test]

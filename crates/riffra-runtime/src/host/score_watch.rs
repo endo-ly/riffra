@@ -8,11 +8,11 @@ use riffra_core::{CanonicalState, CommitSource, Origin};
 use riffra_host::open_project::{ProjectWriter, ScoreLinkView};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, TryLockError, Weak};
 use std::time::{Duration, Instant};
 
 const SETTLE_TIME: Duration = Duration::from_millis(100);
-const RECORDING_RETRY: Duration = Duration::from_millis(200);
+const BUSY_RETRY: Duration = Duration::from_millis(200);
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const IDLE_WAIT: Duration = Duration::from_secs(60);
 
@@ -471,7 +471,7 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
                 if let Some(_writer) = lock_if_unchanged(&state, &snapshot, file, &verdict) {
                     state.set_score_sync(target_status);
                 } else {
-                    retry_at = Some(Instant::now() + RECORDING_RETRY);
+                    retry_at = Some(Instant::now() + BUSY_RETRY);
                 }
             }
             continue;
@@ -488,7 +488,7 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
             .is_some_and(|item| item.is(project_id, &link.path, yaml))
         {
             let Some(_writer) = lock_if_unchanged(&state, &snapshot, file, &verdict) else {
-                retry_at = Some(Instant::now() + RECORDING_RETRY);
+                retry_at = Some(Instant::now() + BUSY_RETRY);
                 continue;
             };
             pending = Some(Pending {
@@ -509,11 +509,19 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
             .status()
             .is_ok_and(|status| status.recording.active || status.recording.processing)
         {
-            retry_at = Some(Instant::now() + RECORDING_RETRY);
+            retry_at = Some(Instant::now() + BUSY_RETRY);
             continue;
         }
+        let _rebuild = match state.score_rebuild.try_lock() {
+            Ok(rebuild) => rebuild,
+            Err(TryLockError::WouldBlock) => {
+                retry_at = Some(Instant::now() + BUSY_RETRY);
+                continue;
+            }
+            Err(TryLockError::Poisoned(_)) => panic!("Score rebuild lock was poisoned"),
+        };
         let Some(mut writer) = lock_if_unchanged(&state, &snapshot, file, &verdict) else {
-            retry_at = Some(Instant::now() + RECORDING_RETRY);
+            retry_at = Some(Instant::now() + BUSY_RETRY);
             continue;
         };
         let item = pending.take();

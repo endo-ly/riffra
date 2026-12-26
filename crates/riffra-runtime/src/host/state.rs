@@ -20,6 +20,10 @@ use std::sync::{Arc, Mutex, Weak};
 pub(crate) struct HostState {
     pub(super) score_sync: Mutex<riffra_api::output::ScoreSyncStatus>,
     pub(super) score_watch_handle: Mutex<Option<super::score_watch::ScoreWatchHandle>>,
+    /// Held for one whole Score rebuild, so that the watcher and an explicit
+    /// rebuild never prepare candidates against each other. Taken before the
+    /// Project writer.
+    pub(super) score_rebuild: Mutex<()>,
     pub(super) lease: Mutex<Option<DataRootLease>>,
     pub(super) audition_cache_cleanup: Mutex<Option<render::AuditionCacheCleanup>>,
     pub(super) identity: HostIdentity,
@@ -224,6 +228,7 @@ mod tests {
                     &crate::test_support::app_core("", session.clone(), 0).canonical_state(),
                 )),
                 score_watch_handle: Mutex::new(None),
+                score_rebuild: Mutex::new(()),
                 identity: HostIdentity::new(),
                 data_root: data_root.to_path_buf(),
                 project: riffra_host::open_project::ProjectCell::new(
