@@ -18,61 +18,61 @@ const TOPICS: &[TopicMeta] = &[
     TopicMeta {
         topic: ScoreSpecTopic::Structure,
         slug: "structure",
-        heading: "## 全体構造と基本設定",
+        heading: "## 1. 全体構造と基本設定",
         summary: "meta（テンポ・拍子・調律・マスター・フェードアウト）、form、使えるスケール",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Pitch,
         slug: "pitch",
-        heading: "## 音高とスケール",
+        heading: "## 2. 音高とスケール",
         summary: "度数、変化記号、オクターブ、register、relative_to、tonic の上書き",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Pattern,
         slug: "pattern",
-        heading: "## 時間とパターン",
+        heading: "## 3. 時間とパターン",
         summary: "パターン文字列の文法（長さ・連符・小節線）、フレーズ、奏法記号と強さ、pedal、音色の動き（automation）、ドラム、スウィング、タイミングのずれ",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Chords,
         slug: "chords",
-        heading: "## コード進行",
+        heading: "## 4. コード進行",
         summary: "コードの書き方と、chords での小節の割り方・食い",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Materials,
         slug: "materials",
-        heading: "## フレーズと継承",
+        heading: "## 5. フレーズと継承",
         summary: "フレーズ辞書（phrases）の再利用・差し替え・弱起、セクションの継承（from）、ドラムの上書き",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Sections,
         slug: "sections",
-        heading: "## セクション構成・時間変更・端数小節",
+        heading: "## 6. セクション構成・時間変更・端数小節",
         summary: "parts の全フィールド、drums、audio_clips、time_changes、部分小節、拍子ごとのステップ数",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Instruments,
         slug: "instruments",
-        heading: "## 楽器・音源・キット",
+        heading: "## 7. 楽器・音源・キット",
         summary: "instruments の定義、VST3 音源、キット、effects の並べ方",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Events,
         slug: "events",
-        heading: "## 演奏イベントと奏法制御",
+        heading: "## 8. 演奏イベントと奏法制御",
         summary: "events の全種類（単発の音・フレーズ・無音・強弱・ペダル・演奏制御）、音源ごとに使える制御、奏法の切り替え、CC",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Mix,
         slug: "mix",
-        heading: "## ミックスとオートメーション",
+        heading: "## 9. ミックスとオートメーション",
         summary: "mix（トラック・バス・センド・サイドチェイン・マスター）、音量などのオートメーション、ダッキング",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Diagnostics,
         slug: "diagnostics",
-        heading: "## 解析・診断・フィールド契約",
+        heading: "## 10. 解析・診断・フィールド契約",
         summary: "YAML の制約、エラーと警告、全フィールドの一覧表",
     },
 ];
@@ -254,7 +254,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             headings,
-            ["## ミックスとオートメーション", "## 音高とスケール"]
+            ["## 9. ミックスとオートメーション", "## 2. 音高とスケール"]
         );
     }
 }

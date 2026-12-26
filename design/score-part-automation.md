@@ -281,8 +281,7 @@ riffra score spec --topic pitch,pattern,materials
 
 `docs/score-yaml.md` に、確定した言語仕様だけを書く。この設計書の理由や比較は写さない。読み手は `score spec` で章を 1 つずつ読む AI エージェントなので、章の中だけで書き方が分かるようにする。
 
-- 見出しに番号を付けない。ほかの章や節への参照も書かない。どの章に何があるかは `overview` の一覧が示す。
-- 音色の動きの文法は、時間文法と同じ `pattern` の章に置く。パートのフィールドの表、`events` の説明、フィールドの一覧にも `automation` を載せる。
+音色の動きの文法は、時間文法と同じ `pattern` の章に置く。パートのフィールドの表、`events` の説明、フィールドの一覧にも `automation` を載せる。Sonalloy の `score_spec.md` と同じ内容の箇所は、同じ文にする。
 
 `spec.rs` の章の概要と最小の例、`help.rs` の `score spec` の行も合わせて直す。型の変更後は `npm run gen:types` を実行する。
 
