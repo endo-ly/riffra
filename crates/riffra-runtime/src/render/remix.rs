@@ -18,10 +18,6 @@ use riffra_core::{
 use riffra_host::LibraryDb;
 use std::{collections::BTreeSet, path::Path, sync::atomic::AtomicBool};
 
-/// The engine pans every Clip with an equal-power law, which attenuates a centered Clip by
-/// 3 dB; this restores the stem to unity.
-const CLIP_CENTER_PAN_COMPENSATION_DB: f64 = 3.010_299_956_639_812;
-
 /// A validated remix: the session its render plays and the range it renders.
 pub(crate) struct PreparedRemix {
     session: CreativeSession,
@@ -128,7 +124,7 @@ pub(crate) fn prepare_remix(
         track.pan_law = PanLaw::UnityCenterStereo;
         let clip_id = ClipId::new(format!("remix:{}", stem.track_id))
             .map_err(|error| format!("remix clip id is invalid: {error}"))?;
-        let mut clip = AudioClip::full_source(
+        clips.push(AudioClip::full_source(
             clip_id,
             track.name.clone(),
             stem.track_id.clone(),
@@ -136,9 +132,7 @@ pub(crate) fn prepare_remix(
             TimelineTick(source.start_tick),
             source.sample_rate,
             source.frames,
-        );
-        clip.gain_db = CLIP_CENTER_PAN_COMPENSATION_DB;
-        clips.push(clip);
+        ));
         baked_tracks.insert(stem.track_id.clone());
     }
     arrangement
@@ -172,11 +166,11 @@ pub(crate) fn prepare_remix(
         }
     };
     // The stems hold the tail that followed the musical end, so the tail is the part of their
-    // length beyond it.
-    let musical_seconds =
-        timebase.ticks_to_seconds(source.end_tick) - timebase.ticks_to_seconds(source.start_tick);
-    let tail_seconds =
-        (source.frames as f64 / f64::from(source.sample_rate) - musical_seconds).max(0.0);
+    // length beyond it. The engine rounds each end of the range to a sample on its own.
+    let sample_rate = f64::from(source.sample_rate);
+    let sample_at = |tick| (timebase.ticks_to_seconds(tick) * sample_rate).round();
+    let musical_frames = sample_at(source.end_tick) - sample_at(source.start_tick);
+    let tail_seconds = ((source.frames as f64 - musical_frames) / sample_rate).max(0.0);
     let conditions = SharedRenderConditions {
         start_tick: source.start_tick,
         end_tick: source.end_tick,
@@ -321,6 +315,7 @@ mod tests {
         assert!(arrangement.midi_clips.is_empty());
         assert_eq!(arrangement.audio_clips.len(), 1);
         assert_eq!(arrangement.audio_clips[0].asset_id, stem_asset);
+        assert_eq!(arrangement.audio_clips[0].gain_db, 0.0);
         assert_eq!(remix.conditions.start_tick, 0);
         assert_eq!(remix.conditions.end_tick, pending.result.end_tick);
         assert!(matches!(
