@@ -15,6 +15,11 @@ renderId: string, measurements: AudioMeasurements, warnings: Array<string>, mast
  */
 projectId: string | null, 
 /**
+ * Project revision the WAV plays, to compare with `history.diff`. Absent for a remix, whose
+ * stems may come from an earlier revision. Mute and solo are not part of a revision.
+ */
+sourceRevision: number | null, 
+/**
  * Timestamp used to identify this managed Render directory.
  */
 createdAtMs: number | null, 

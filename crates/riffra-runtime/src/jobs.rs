@@ -971,7 +971,7 @@ mod tests {
             exported_directory: None,
             project_id: "project-1".into(),
             created_at_ms: None,
-            source_sequence: 4,
+            source_revision: 4,
             sample_rate: 48_000,
             start_tick: 0,
             end_tick: 480,

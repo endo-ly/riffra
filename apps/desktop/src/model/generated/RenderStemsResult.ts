@@ -28,9 +28,10 @@ projectId: string,
  */
 createdAtMs: number | null, 
 /**
- * Canonical sequence captured when the job started.
+ * Project revision the stems play, to compare with `history.diff`. Mute and solo are not
+ * part of a revision.
  */
-sourceSequence: number, 
+sourceRevision: number, 
 /**
  * Shared WAV sample rate.
  */

@@ -6,7 +6,12 @@ import type { RenderPacing } from "./RenderPacing";
 /**
  * Aligned post-processing outputs from one canonical arrangement snapshot.
  */
-export type RenderCaptureResult = { renderId: string, projectId: string, createdAtMs: number, sourceSequence: number, sampleRate: number, startTick: number, endTick: number, frames: number, captures: Array<RenderCapture>, gainReductions: Array<RenderGainReduction>, 
+export type RenderCaptureResult = { renderId: string, projectId: string, createdAtMs: number, 
+/**
+ * Project revision the capture plays, to compare with `history.diff`. Mute and solo are not
+ * part of a revision.
+ */
+sourceRevision: number, sampleRate: number, startTick: number, endTick: number, frames: number, captures: Array<RenderCapture>, gainReductions: Array<RenderGainReduction>, 
 /**
  * External directory containing the copied capture files and `render.json`, when requested.
  */

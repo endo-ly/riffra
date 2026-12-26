@@ -460,6 +460,8 @@ riffra --attach render stems --all-tracks --section walk --occurrence 2 --wait
 
 完成WAVをDataRootの外へ出すときは、`render` の各コマンドに `--output` を付ける。Mix は WAV のパス、Stem と Capture はフォルダを指定する。出力先のフォルダがなければ作られる。Stem と Capture の出力先には WAV と `render.json`（Capture ではゲインリダクションの JSON も）がコピーされ、その `render.json` は保存済みRenderの内容で、中のパスはDataRoot内を指す。保存済みRenderの取り出しは `render export --render-id --output`、削除は `render delete --render-id` で行う。
 
+書き出し済みの WAV が今の Project と同じ内容かは、結果と `render.json` の `sourceRevision`（書き出し元の版）で確かめる。Score を反映してから `history diff --from <sourceRevision> --to head` を呼び、`changes` が空なら書き出し直さなくてよい。Score の空白だけの変更は空になり、参照する音源定義の変更は現れる。版が履歴に残っていないときは書き出し直す。Mute・Solo と、プラグインや Riffra の更新による音の違いは現れない。Remix は書き出し元の stems が前の版のことがあるため、`sourceRevision` を持たない。
+
 ミックスの往復（音量を少し変えて測り直す）は、書き出し済みの stems から、その結果の `renderId` を使って `render remix --render-id <render-id> [--track <track>=<dB>,...] [--pan <track>=<値>,...] --wait` で行う。ステムを元のトラックの代わりに置いて、プラグインを読み込まずオフラインで書き出し、通常のRenderとして履歴に残る（測定は `render start` と同じ）。dB は stems に含まれるゲインへの差分で、`--track` と `--pan` を省くとステムそのままで今の Bus・Send・Master を通す。曲の途中から書き出した stems は範囲より前の残響を含まないため、範囲の頭が `render start` と少し違う。プリフェーダーのSend・パンの変更（既にパンされたステムへのバランス）・Sidechainの検出元は近似になる。stems を書き出し直すと基準が変わる。
 
 各パートの比較は `render stems` でTrack別WAVを作る。全WAVで開始Tick、終了Tick、Sample Rate、フレーム数が揃い、個別の正規化は行われない。CLIとMCPの結果には、StemもCaptureもファイル全体の測定だけが入り、セクションごとの測定は結果の `directory` の `render.json` に残る。共有する非線形Effectでは、Stemの合計と全体Mixが一致しない場合がある。Stemの設計上の扱いは[音声エンジンの設計](../../../docs/audio-engine.md)を参照。

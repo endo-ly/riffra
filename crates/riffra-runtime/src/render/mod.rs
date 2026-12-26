@@ -4,7 +4,7 @@ use riffra_api::output::{
 };
 use riffra_api::params::{CaptureTarget, RenderOptions, RenderRange};
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
-use riffra_core::{AssetId, CreativeSession, DeviceId, TrackId, WorkState};
+use riffra_core::{AssetId, CreativeSession, DeviceId, RevisionNumber, TrackId, WorkState};
 use riffra_engine::execution::{CachedInstrumentAudio, ExecutionGraph, project_graph, resolve};
 use riffra_host::LibraryDb;
 use std::{
@@ -126,6 +126,8 @@ pub(crate) struct TimelineRenderContext<'a> {
     pub(crate) session: &'a CreativeSession,
     pub(crate) work: &'a WorkState,
     pub(crate) project_id: Option<&'a str>,
+    /// Revision of the session; absent when the session is not a Project revision.
+    pub(crate) source_revision: Option<RevisionNumber>,
     pub(crate) created_at_ms: u64,
     pub(crate) options: RenderOptions,
     /// Range conditions fixed by the caller instead of resolved from `options.range`.
@@ -151,8 +153,8 @@ pub(crate) struct StemRenderContext<'a> {
     pub(crate) work: &'a WorkState,
     /// Project identity captured with the session snapshot.
     pub(crate) project_id: &'a str,
-    /// Canonical sequence captured with the session snapshot.
-    pub(crate) source_sequence: u64,
+    /// Revision of the session snapshot.
+    pub(crate) source_revision: RevisionNumber,
     /// Timestamp used to identify the output directory.
     pub(crate) created_at_ms: u64,
     /// Validated Track selection.
@@ -182,7 +184,7 @@ pub(crate) struct CaptureRenderContext<'a> {
     pub(crate) session: &'a CreativeSession,
     pub(crate) work: &'a WorkState,
     pub(crate) project_id: &'a str,
-    pub(crate) source_sequence: u64,
+    pub(crate) source_revision: RevisionNumber,
     pub(crate) created_at_ms: u64,
     pub(crate) params: riffra_api::params::RenderCaptureParams,
 }
@@ -331,6 +333,7 @@ fn render_timeline_pending(
         session,
         work,
         project_id,
+        source_revision,
         created_at_ms,
         options,
         conditions,
@@ -471,6 +474,7 @@ fn render_timeline_pending(
         mastering,
         asset_id: rendered_asset_id,
         project_id: project_id.map(str::to_owned),
+        source_revision,
         created_at_ms: Some(created_at_ms),
         path: plan.output_path.to_string_lossy().into_owned(),
         exported_path: None,
@@ -745,7 +749,7 @@ fn render_capture_pending(
         session,
         work,
         project_id,
-        source_sequence,
+        source_revision,
         created_at_ms,
         params,
     } = context;
@@ -957,7 +961,7 @@ fn render_capture_pending(
         render_id: render_id(&directory),
         project_id: project_id.to_owned(),
         created_at_ms,
-        source_sequence,
+        source_revision,
         sample_rate: conditions.sample_rate,
         start_tick: conditions.start_tick,
         end_tick: conditions.end_tick,
@@ -1086,7 +1090,7 @@ fn render_stems_pending(
         session,
         work,
         project_id,
-        source_sequence,
+        source_revision,
         created_at_ms,
         selection,
         range,
@@ -1350,7 +1354,7 @@ fn render_stems_pending(
         exported_directory: None,
         project_id: project_id.to_owned(),
         created_at_ms: Some(created_at_ms),
-        source_sequence,
+        source_revision,
         sample_rate: conditions.sample_rate,
         start_tick: conditions.start_tick,
         end_tick: conditions.end_tick,
@@ -2273,6 +2277,7 @@ pub(super) mod tests {
             session,
             work,
             project_id: None,
+            source_revision: None,
             created_at_ms,
             options,
             conditions: None,
@@ -2358,7 +2363,7 @@ pub(super) mod tests {
                 session: &session,
                 work: &work,
                 project_id: "project",
-                source_sequence: 42,
+                source_revision: 42,
                 created_at_ms: 1,
                 params,
             },
@@ -2385,7 +2390,7 @@ pub(super) mod tests {
         )
         .unwrap();
         assert_eq!(calls, 1);
-        assert_eq!(pending.result.source_sequence, 42);
+        assert_eq!(pending.result.source_revision, 42);
         assert_eq!(pending.result.captures.len(), 2);
         assert_eq!(pending.result.frames, 128);
         let reduction = &pending.result.gain_reductions[0];
@@ -2462,7 +2467,7 @@ pub(super) mod tests {
                 session: &session,
                 work: &work,
                 project_id: "project",
-                source_sequence: 42,
+                source_revision: 42,
                 created_at_ms: 2,
                 params: riffra_api::params::RenderCaptureParams {
                     targets: vec![
@@ -2510,7 +2515,7 @@ pub(super) mod tests {
                 session: &session,
                 work: &work,
                 project_id: "project",
-                source_sequence: 42,
+                source_revision: 42,
                 created_at_ms: 3,
                 params: riffra_api::params::RenderCaptureParams {
                     targets: vec![CaptureTarget::Master],
@@ -2547,7 +2552,7 @@ pub(super) mod tests {
                 session: &session,
                 work: &work,
                 project_id: "project",
-                source_sequence: 42,
+                source_revision: 42,
                 created_at_ms: 4,
                 params: riffra_api::params::RenderCaptureParams {
                     targets: vec![CaptureTarget::EffectOutput {
@@ -2702,7 +2707,7 @@ pub(super) mod tests {
                 session: &session,
                 work: &WorkState::for_song(&session),
                 project_id: "project:missing-effect",
-                source_sequence: 1,
+                source_revision: 1,
                 created_at_ms: 21,
                 selection: select_stem_tracks(&session, true, &[]).unwrap(),
                 range: RenderRange::EntireArrangement,
@@ -2905,7 +2910,7 @@ pub(super) mod tests {
                 session: &session,
                 work: &work,
                 project_id: "project-1",
-                source_sequence: 1,
+                source_revision: 1,
                 created_at_ms: 1,
                 selection,
                 range: RenderRange::EntireArrangement,
@@ -3050,7 +3055,7 @@ pub(super) mod tests {
                 session: &session,
                 work: &work,
                 project_id: "project-1",
-                source_sequence: 7,
+                source_revision: 7,
                 created_at_ms: 10,
                 selection,
                 range: RenderRange::EntireArrangement,
@@ -3115,7 +3120,7 @@ pub(super) mod tests {
         assert_eq!(pending.result.end_tick, 3_840);
         assert_eq!(pending.result.sample_rate, 44_100);
         assert_eq!(pending.result.frames, 128);
-        assert_eq!(pending.result.source_sequence, 7);
+        assert_eq!(pending.result.source_revision, 7);
         assert_eq!(
             pending
                 .result
@@ -3224,7 +3229,7 @@ pub(super) mod tests {
                 session: &session,
                 work: &WorkState::for_song(&session),
                 project_id: "project-1",
-                source_sequence: 3,
+                source_revision: 3,
                 created_at_ms: 11,
                 selection,
                 range: RenderRange::EntireArrangement,
@@ -3308,7 +3313,7 @@ pub(super) mod tests {
                 session: &session,
                 work: &WorkState::for_song(&session),
                 project_id: "project-1",
-                source_sequence: 4,
+                source_revision: 4,
                 created_at_ms: 12,
                 selection,
                 range: RenderRange::EntireArrangement,
@@ -4050,7 +4055,7 @@ pub(super) mod tests {
                 session: &session,
                 work: &WorkState::for_song(&session),
                 project_id: "project-render-export",
-                source_sequence: 3,
+                source_revision: 3,
                 created_at_ms: 3,
                 selection,
                 range: RenderRange::EntireArrangement,
@@ -4104,7 +4109,7 @@ pub(super) mod tests {
                 session: &multi,
                 work: &WorkState::for_song(&multi),
                 project_id: "project-render-export",
-                source_sequence: 5,
+                source_revision: 5,
                 created_at_ms: 5,
                 selection: select_stem_tracks(&multi, true, &[]).unwrap(),
                 range: RenderRange::EntireArrangement,
@@ -4655,7 +4660,7 @@ pub(super) mod tests {
                 session: &session,
                 work: &work,
                 project_id: &project_id,
-                source_sequence: 1,
+                source_revision: 1,
                 created_at_ms: 10,
                 params,
             },

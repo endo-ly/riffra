@@ -1,7 +1,7 @@
 //! Background job results.
 
 use super::ScanReport;
-use riffra_core::{AssetId, DeviceId, TrackId};
+use riffra_core::{AssetId, DeviceId, RevisionNumber, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -186,6 +186,10 @@ pub struct RenderResult {
     /// Project that supplied the canonical state, when rendered from a Project.
     #[serde(default)]
     pub project_id: Option<String>,
+    /// Project revision the WAV plays, to compare with `history.diff`. Absent for a remix, whose
+    /// stems may come from an earlier revision. Mute and solo are not part of a revision.
+    #[serde(default)]
+    pub source_revision: Option<RevisionNumber>,
     /// Timestamp used to identify this managed Render directory.
     #[serde(default)]
     pub created_at_ms: Option<u64>,
@@ -244,8 +248,9 @@ pub struct RenderStemsResult {
     /// Timestamp used to identify this managed Render directory.
     #[serde(default)]
     pub created_at_ms: Option<u64>,
-    /// Canonical sequence captured when the job started.
-    pub source_sequence: u64,
+    /// Project revision the stems play, to compare with `history.diff`. Mute and solo are not
+    /// part of a revision.
+    pub source_revision: RevisionNumber,
     /// Shared WAV sample rate.
     pub sample_rate: u32,
     /// Shared start Tick.
@@ -289,7 +294,9 @@ pub struct RenderCaptureResult {
     pub render_id: String,
     pub project_id: String,
     pub created_at_ms: u64,
-    pub source_sequence: u64,
+    /// Project revision the capture plays, to compare with `history.diff`. Mute and solo are not
+    /// part of a revision.
+    pub source_revision: RevisionNumber,
     pub sample_rate: u32,
     pub start_tick: u64,
     pub end_tick: u64,

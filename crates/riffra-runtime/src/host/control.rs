@@ -1737,6 +1737,7 @@ impl HostState {
         let session = current.session;
         let work = current.work;
         let project_id = current.project_id;
+        let source_revision = current.history.head.number;
         let options = options.unwrap_or_default();
         let data_root = self.data_root.clone();
         let library_db = self.library_db.clone();
@@ -1759,6 +1760,7 @@ impl HostState {
                     session: &session,
                     work: &work,
                     project_id: Some(&project_id),
+                    source_revision: Some(source_revision),
                     created_at_ms: riffra_core::now_ms(),
                     options,
                     conditions: None,
@@ -1946,7 +1948,7 @@ impl HostState {
                     session: &current.session,
                     work: &current.work,
                     project_id: &current.project_id,
-                    source_sequence: current.sequence,
+                    source_revision: current.history.head.number,
                     created_at_ms: riffra_core::now_ms(),
                     params,
                 },
@@ -2007,7 +2009,7 @@ impl HostState {
                     session: &current.session,
                     work: &current.work,
                     project_id: &current.project_id,
-                    source_sequence: current.sequence,
+                    source_revision: current.history.head.number,
                     created_at_ms: riffra_core::now_ms(),
                     selection,
                     range: params.range,

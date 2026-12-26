@@ -85,6 +85,7 @@ it.each(['measured', 'unavailable'] as const)(
       warnings: state === 'measured' ? [] : ['sample peak exceeds 0 dbfs'],
       assetId: asAssetId('asset:output'),
       projectId: null,
+      sourceRevision: null,
       createdAtMs: null,
       path: 'C:/renders/final.wav',
       exportedPath: null,
