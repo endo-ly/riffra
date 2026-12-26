@@ -385,6 +385,7 @@ fn performance(export: &mut Export<'_>) -> Result<Performance, ExportError> {
     let kits = &export.kits;
     let catalog = export.catalog;
     let data_root = export.data_root;
+    let song_end = export.sections.last().map_or(0, |section| section.end_tick);
     let omissions = &mut export.omissions;
     let mut voices = BTreeMap::new();
     let mut hits = BTreeMap::new();
@@ -449,10 +450,10 @@ fn performance(export: &mut Export<'_>) -> Result<Performance, ExportError> {
             TrackRole::Audio => {}
         }
         let points = control_points(session, track);
-        motions.insert(
-            track.track.id.clone(),
-            coalesce(&points, export.ppq, &export.sections),
-        );
+        let mut track_motions = coalesce(&points, export.ppq, &export.sections);
+        track_motions.extend(parameter_motions(session, track, song_end, omissions));
+        track_motions.sort_by_key(|motion| (motion.tick, motion.order));
+        motions.insert(track.track.id.clone(), track_motions);
     }
     Ok(Performance {
         voices,
@@ -505,6 +506,82 @@ fn control_points(session: &CreativeSession, track: &ExportTrack<'_>) -> Vec<(u6
     }
     points.sort_by_key(|(tick, order, point)| (point.kind, *tick, *order));
     points
+}
+
+/// Collects the parameter movements of one Track that the Score can hold.
+fn parameter_motions(
+    session: &CreativeSession,
+    track: &ExportTrack<'_>,
+    song_end: u64,
+    omissions: &mut Vec<ScoreExportOmission>,
+) -> Vec<ControlMotion> {
+    let vst3 = instrument_of(track.track).is_some_and(|instrument| instrument.as_vst3().is_some());
+    let mut parameters: BTreeMap<&str, Vec<ControlMotion>> = BTreeMap::new();
+    for clip in clips_for(session, &track.track.id) {
+        if clip.muted {
+            continue;
+        }
+        for event in &clip.instrument_control_events {
+            let (parameter, from, to, duration) = match &event.kind {
+                InstrumentControlEventKind::ParameterChange {
+                    parameter,
+                    native_value,
+                } => (parameter, *native_value, None, 0),
+                InstrumentControlEventKind::ParameterRamp {
+                    parameter,
+                    from_value,
+                    to_value,
+                    duration_ticks,
+                } => (parameter, *from_value, Some(*to_value), *duration_ticks),
+                InstrumentControlEventKind::KeySwitch { .. }
+                | InstrumentControlEventKind::SustainPedal { .. }
+                | InstrumentControlEventKind::ControlChange { .. }
+                | InstrumentControlEventKind::PitchBend { .. }
+                | InstrumentControlEventKind::ModWheel { .. }
+                | InstrumentControlEventKind::Aftertouch { .. } => continue,
+            };
+            parameters
+                .entry(parameter)
+                .or_default()
+                .push(ControlMotion {
+                    tick: clip.start_tick.0 + event.tick.0,
+                    order: event.source_order,
+                    target: AutomationTarget::Parameter(parameter.clone()),
+                    from,
+                    to,
+                    duration,
+                });
+        }
+    }
+    let mut result = Vec::new();
+    for (parameter, mut motions) in parameters {
+        motions.sort_by_key(|motion| (motion.tick, motion.order));
+        let starts = motions.iter().map(|motion| motion.tick).collect::<Vec<_>>();
+        for (index, motion) in motions.into_iter().enumerate() {
+            let next = starts.get(index + 1).copied();
+            // A value replaced at its own tick is never heard, and the Score cannot hold both.
+            if next == Some(motion.tick) {
+                continue;
+            }
+            let end = motion.tick + motion.duration;
+            let reason = if vst3 {
+                "the Score cannot change a VST3 instrument parameter"
+            } else if end > song_end {
+                "a parameter ramp runs past the end of the song"
+            } else if next.is_some_and(|next| next < end) {
+                "another control replaces this ramp before it ends"
+            } else {
+                result.push(motion);
+                continue;
+            };
+            omit(
+                omissions,
+                format!("track \"{}\" / parameter {parameter}", track.track.name),
+                reason,
+            );
+        }
+    }
+    result
 }
 
 /// Resolves the definition that will be written for one Track.
@@ -1325,10 +1402,6 @@ fn events(
     let session = export.session;
     let tracks = &export.tracks;
     let ppq = export.ppq;
-    let song_end = export
-        .sections
-        .last()
-        .map_or(section.end_tick, |section| section.end_tick);
     let omissions = &mut export.omissions;
     let mut events: Vec<(u64, u32, Value)> = Vec::new();
     for track in tracks {
@@ -1389,10 +1462,9 @@ fn events(
             }
         }
         controls.sort_by_key(|(tick, order, _)| (*tick, *order));
-        let mut motions = performance.motions[&track.track.id]
+        let motions = performance.motions[&track.track.id]
             .iter()
             .filter(|motion| motion.tick >= section.start_tick && motion.tick < section.end_tick)
-            .cloned()
             .collect::<Vec<_>>();
         for (tick, order, control) in controls {
             match control {
@@ -1408,7 +1480,9 @@ fn events(
                 InstrumentControlEventKind::ControlChange { .. }
                 | InstrumentControlEventKind::PitchBend { .. }
                 | InstrumentControlEventKind::ModWheel { .. }
-                | InstrumentControlEventKind::Aftertouch { .. } => {}
+                | InstrumentControlEventKind::Aftertouch { .. }
+                | InstrumentControlEventKind::ParameterChange { .. }
+                | InstrumentControlEventKind::ParameterRamp { .. } => {}
                 InstrumentControlEventKind::SustainPedal { down } => {
                     if pedaled.contains(&track.id) {
                         continue;
@@ -1424,82 +1498,10 @@ fn events(
                         }),
                     ));
                 }
-                InstrumentControlEventKind::ParameterChange { parameter, .. }
-                | InstrumentControlEventKind::ParameterRamp { parameter, .. }
-                    if vst3 =>
-                {
-                    omit(
-                        omissions,
-                        format!("track \"{}\" / parameter {parameter}", track.track.name),
-                        "the Score cannot change a VST3 instrument parameter",
-                    );
-                }
-                InstrumentControlEventKind::ParameterChange {
-                    parameter,
-                    native_value,
-                } => {
-                    motions.push(ControlMotion {
-                        tick,
-                        order,
-                        target: AutomationTarget::Parameter(parameter),
-                        from: native_value,
-                        to: None,
-                        duration: 0,
-                    });
-                }
-                InstrumentControlEventKind::ParameterRamp {
-                    parameter,
-                    from_value,
-                    to_value,
-                    duration_ticks,
-                } => {
-                    if tick + duration_ticks > song_end {
-                        omit(
-                            omissions,
-                            format!("track \"{}\" / control", track.track.name),
-                            "a parameter ramp runs past the end of the song",
-                        );
-                        continue;
-                    }
-                    let replaced = clips_for(session, &track.track.id)
-                        .filter(|clip| !clip.muted)
-                        .flat_map(|clip| {
-                            clip.instrument_control_events
-                                .iter()
-                                .map(|event| (clip.start_tick.0 + event.tick.0, event))
-                        })
-                        .any(|(next, event)| {
-                            (next, event.source_order) > (tick, order)
-                                && next < tick + duration_ticks
-                                && matches!(
-                                    &event.kind,
-                                    InstrumentControlEventKind::ParameterChange { parameter: other, .. }
-                                    | InstrumentControlEventKind::ParameterRamp { parameter: other, .. }
-                                        if *other == parameter
-                                )
-                        });
-                    if replaced {
-                        omit(
-                            omissions,
-                            format!("track \"{}\" / parameter {parameter}", track.track.name),
-                            "another control replaces this ramp before it ends",
-                        );
-                        continue;
-                    }
-                    motions.push(ControlMotion {
-                        tick,
-                        order,
-                        target: AutomationTarget::Parameter(parameter),
-                        from: from_value,
-                        to: Some(to_value),
-                        duration: duration_ticks,
-                    });
-                }
             }
         }
-        motions.sort_by_key(|motion| (motion.tick, motion.order));
         let mut groups: BTreeMap<AutomationTarget, Vec<&ControlMotion>> = BTreeMap::new();
-        for motion in &motions {
+        for &motion in &motions {
             groups
                 .entry(motion.target.clone())
                 .or_default()
@@ -1526,7 +1528,7 @@ fn events(
             events.push((
                 motion.tick,
                 motion.order,
-                control_event(section, ppq, &track.id, &motion),
+                control_event(section, ppq, &track.id, motion),
             ));
         }
         for articulation in articulations

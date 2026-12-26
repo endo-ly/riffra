@@ -2639,6 +2639,13 @@ mix:
                 0,
                 InstrumentControlEventKind::ParameterChange {
                     parameter: "macro.tone".into(),
+                    native_value: 0.9,
+                },
+            ),
+            (
+                0,
+                InstrumentControlEventKind::ParameterChange {
+                    parameter: "macro.tone".into(),
                     native_value: 0.0833,
                 },
             ),
