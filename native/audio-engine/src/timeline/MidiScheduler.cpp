@@ -464,6 +464,7 @@ bool MidiScheduler::compile(const MidiClipSpec& source, const MidiCompileOptions
             event.bool_value = control.down ? 1 : 0;
         } else if (control.type == "parameterRamp") {
             event.event_type = SONALLOY_EVENT_PARAMETER_RAMP;
+            event.start_value = control.value;
             event.value = control.endValue;
             const auto frames =
                 timebase.tickToSample(options.startTick + control.tick + control.durationTicks,
@@ -764,6 +765,9 @@ std::size_t MidiScheduler::scheduleInstrumentEvents(
                         if (elapsed >= duration) {
                             event.event_type = SONALLOY_EVENT_PARAMETER_CHANGE;
                         } else {
+                            const auto progress = static_cast<float>(static_cast<double>(elapsed) /
+                                                                     static_cast<double>(duration));
+                            event.start_value += (event.value - event.start_value) * progress;
                             event.duration_frames -= static_cast<std::uint32_t>(elapsed);
                         }
                     }

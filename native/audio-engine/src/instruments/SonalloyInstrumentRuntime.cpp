@@ -661,6 +661,14 @@ bool SonalloyInstrumentRuntime::prepareParameterEvent(SonalloyEvent& event,
         error = "Instrument parameter value is out of range: " + parameter;
         return false;
     }
+    if (event.event_type == SONALLOY_EVENT_PARAMETER_RAMP) {
+        const auto normalizedStart = sonalloy_compiled_parameter_normalize(
+            compiled.get(), event.parameter_handle, event.start_value, &event.start_value);
+        if (normalizedStart != SONALLOY_OK) {
+            error = "Instrument parameter start value is out of range: " + parameter;
+            return false;
+        }
+    }
     event.parameter_catalog_revision = sonalloy_compiled_parameter_catalog_revision(compiled.get());
     return true;
 }

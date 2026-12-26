@@ -292,6 +292,8 @@ TEST(MidiSchedulerTest, ParameterRampUsesVariablePpqTempoMapAndRestoresSeekState
     ASSERT_TRUE(MidiScheduler::compile(source, options, timebase, 48000.0, compiled, error))
         << error;
     ASSERT_EQ(compiled.events.size(), 1u);
+    EXPECT_FLOAT_EQ(compiled.events[0].instrumentEvent->start_value, 0.25f);
+    EXPECT_FLOAT_EQ(compiled.events[0].instrumentEvent->value, 0.75f);
     EXPECT_EQ(compiled.events[0].instrumentEvent->duration_frames, 72000u);
     std::array<SonalloyEvent, 4> events{};
     std::array<InstrumentEventOrder, 4> ordering{};
@@ -299,6 +301,7 @@ TEST(MidiSchedulerTest, ParameterRampUsesVariablePpqTempoMapAndRestoresSeekState
                                                          ordering.data(), events.size(), true);
     ASSERT_EQ(count, 1u);
     EXPECT_EQ(events[0].event_type, SONALLOY_EVENT_PARAMETER_RAMP);
+    EXPECT_FLOAT_EQ(events[0].start_value, 0.5f);
     EXPECT_FLOAT_EQ(events[0].value, 0.75f);
     EXPECT_EQ(events[0].duration_frames, 36000u);
     count = MidiScheduler::scheduleInstrumentEvents({compiled}, 80000, 256, events.data(),
@@ -345,6 +348,7 @@ TEST(MidiSchedulerTest, RestoresLoopControlsFromPreviousIterationAndContinuesCur
         EXPECT_FLOAT_EQ(change->value, 0.8f);
         if (sample == 88800) {
             EXPECT_EQ(ramp->event_type, SONALLOY_EVENT_PARAMETER_RAMP);
+            EXPECT_FLOAT_EQ(ramp->start_value, 0.5f);
             EXPECT_FLOAT_EQ(ramp->value, 0.8f);
             EXPECT_EQ(ramp->duration_frames, 2400u);
         } else {

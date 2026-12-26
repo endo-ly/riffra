@@ -1,11 +1,10 @@
 //! Expansion of one Track's Clips into the performance its Instrument plays.
 
-use crate::instrument::{Parameter, Parameters, Scale};
+use crate::instrument::{Parameters, Scale};
 use riffra_core::{
     Arrangement, InstrumentControlEventKind, MidiClip, MidiEvent, MidiEventKind, MidiNote,
     ProjectTimebase, TrackId, TrackInstrument,
 };
-use std::collections::HashMap;
 
 const MOD_WHEEL_CONTROLLER: u8 = 1;
 const SUSTAIN_CONTROLLER: u8 = 64;
@@ -58,7 +57,7 @@ pub(crate) enum ControlValue<'a> {
     ControlChange { number: u8, value: u8 },
 }
 
-/// A parameter movement from the value in effect when it starts.
+/// A parameter movement from `from` to `to` over time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Ramp {
     pub(crate) from: f32,
@@ -153,7 +152,6 @@ pub(crate) fn controls<'a>(
     let mut sources = passes.iter().flat_map(sources).collect::<Vec<_>>();
     sources.sort_by_key(|(order, _)| *order);
 
-    let mut latest: HashMap<&str, (u64, Motion)> = HashMap::new();
     let mut controls = Vec::new();
     for (order, source) in sources {
         let (channel, value) = match source {
@@ -184,7 +182,6 @@ pub(crate) fn controls<'a>(
                             continue;
                         };
                         parameters.get(parameter)?;
-                        latest.insert(parameter, (order.tick, Motion::Hold(*native_value)));
                         ControlValue::Parameter {
                             id: parameter,
                             value: *native_value,
@@ -192,26 +189,20 @@ pub(crate) fn controls<'a>(
                     }
                     InstrumentControlEventKind::ParameterRamp {
                         parameter,
+                        from_value,
                         to_value,
                         duration_ticks,
-                        ..
                     } => {
                         let Some(parameters) = parameters else {
                             continue;
                         };
-                        let Parameter { default, scale } = parameters.get(parameter)?;
+                        let scale = parameters.get(parameter)?.scale;
                         let ramp = Ramp {
-                            from: latest.get(parameter.as_str()).map_or(
-                                default,
-                                |(tick, motion)| {
-                                    motion.value_at(*tick, order.tick, &arrangement.timebase)
-                                },
-                            ),
+                            from: *from_value,
                             to: *to_value,
                             end_tick: order.tick + duration_ticks,
                             scale,
                         };
-                        latest.insert(parameter, (order.tick, Motion::Ramp(ramp)));
                         let Some(ramp) = ramp.until(order.tick, end_tick, &arrangement.timebase)
                         else {
                             continue;

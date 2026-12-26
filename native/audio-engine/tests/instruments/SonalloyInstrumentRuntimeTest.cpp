@@ -515,9 +515,12 @@ TEST(SonalloyInstrumentRuntimeTest, ResolvesNativeParameterValuesAndRejectsStale
     EXPECT_EQ(runtime->faultCode(), 0u);
     const auto changeValue = event.value;
     event.event_type = SONALLOY_EVENT_PARAMETER_RAMP;
+    event.start_value = -36.0f;
     event.value = -24.0f;
     event.duration_frames = 1024;
     ASSERT_TRUE(runtime->prepareParameterEvent(event, "layer.sub.gain", error)) << error;
+    EXPECT_GT(event.start_value, 0.0f);
+    EXPECT_LT(event.start_value, event.value);
     EXPECT_LT(event.value, changeValue);
     processBlock(*runtime, output, nullptr, context);
     context.timelineEventCount = 0;
