@@ -42,7 +42,7 @@ Riffra Desktop の Showcase を画面収録に使えるようにし、Showcase �
 flowchart LR
     subgraph Riffra
         EV["project export-visual &lt;dir&gt;"]
-        RS["render start --output-path &lt;dir&gt;/master.wav"]
+        RS["render start --output &lt;dir&gt;/master.wav"]
         RES["riffra-resources/showcase/<br/>visual-renderer.js · OFL-*.txt"]
     end
 
@@ -81,7 +81,7 @@ flowchart LR
 
 - `visual.json`: アクティブな Project の `VisualSnapshot`。書式は `serde_json::to_vec_pretty`。
 - `visual-renderer.js` と `OFL-*.txt`: `riffra-resources/showcase/` の全ファイルをそのままコピーしたもの（§5）。
-- `master.wav` はこの命令では書かない。`render start --output-path <path>/master.wav` で同じフォルダへ書き出せる。
+- `master.wav` はこの命令では書かない。`render start --output <path>/master.wav` で同じフォルダへ書き出せる。
 
 ### 3.2 命令の契約
 
@@ -175,7 +175,7 @@ Host と standalone の Dispatcher の両方に、必須の項目として持た
 
 ```bash
 riffra --attach project export-visual ./my-song-visual
-riffra --attach render start --output-path ./my-song-visual/master.wav --wait
+riffra --attach render start --output ./my-song-visual/master.wav --wait
 ```
 
 ---
@@ -380,7 +380,7 @@ Showcase 中は PC キーボード演奏（`useLivePlay`）を持つ `EditorWork
 `agents/skills/riffra-headless/SKILL.md` の `project export-visual` の項を、次の内容に置き換える。
 
 - `project export-visual <path>`: アクティブな Project の可視化データ（`visual.json`）と、それを描くレンダラー（`visual-renderer.js`）を新しいフォルダへ書き出す。フォルダは存在してはならない。時刻は曲頭からの秒で、テンポ・拍子・拍・区間と調・コード進行・トラック分類・実際に鳴るノート・ドラムレーンを含む。
-- 完成 WAV は `render start --output-path <path>/master.wav` で同じフォルダへ書き出せる。データと音がずれないよう、2 つの間に Project を編集しない。
+- 完成 WAV は `render start --output <path>/master.wav` で同じフォルダへ書き出せる。データと音がずれないよう、2 つの間に Project を編集しない。
 - 動画にするとき:
   - `visual-renderer.js` を ES モジュールとして import し、`createStudioConsoleTheme()` の `mount` が解決するのを待ってから、各フレームで `render(snapshot, t, { colorMode, layout })` を呼ぶ。描画は `t` だけで決まる。
   - Showcase と同じ見た目にするには、`16:9` は 1920 × 1080、`9:16` は 1080 × 1920 の要素に `mount` する。

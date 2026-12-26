@@ -37,7 +37,10 @@ impl ServerHandler for RiffraMcp {
                 "Controls a running Riffra Host. Use session_read.inspect for lightweight \
                  orientation, musical coordinates for arrangement-absolute notes, and \
                  session_edit.apply for atomic multi-command edits. Start Render or analysis \
-                 jobs and follow them with job.wait.",
+                 jobs and follow them with job.wait. Track and Bus ids of a Score Project can be \
+                 given as the instrument or bus name in the Score, such as riff or drums. \
+                 The same Host accepts shell commands as riffra --attach COMMAND, where --wait \
+                 returns a finished Job; riffra --help lists the main commands with their flags.",
             )
     }
 

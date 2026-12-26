@@ -10,7 +10,7 @@ description: >-
 
 # Riffra CLI ヘッドレス操作
 
-`riffra`(`apps/cli`)は GUI を使わずに制作状態を照会・編集・運用するヘッドレス用 CLI である。Desktop アプリと同じ正準状態(`riffra-core`)を共有し、本書は help から読み取れない契約をまとめる。各コマンドの引数・値域・排他規則は `riffra <command> --help` が正本である。
+`riffra`(`apps/cli`)は GUI を使わずに制作状態を照会・編集・運用するヘッドレス用 CLI である。Desktop アプリと同じ正準状態(`riffra-core`)を共有し、本書は help から読み取れない契約をまとめる。主なコマンドとよく使うフラグは `riffra --help` の先頭が、グループ内の全コマンドとフラグは `riffra render --help` のようなグループの help が、各フラグの値域・排他規則は `riffra render start --help` のようなコマンドの help が示す。
 
 実行ファイルは `riffra` と表記する(リポジトリでは `cargo run -p riffra-cli --`、インストール済み環境ではデスクトップ実行ファイルと同じディレクトリの `riffra.exe`(既定 `%LOCALAPPDATA%\Riffra`)に読み替える)。
 
@@ -190,7 +190,7 @@ paramsキーはCLIフラグ名と対応する(`--notes-json` → `notes`、`--fi
 
 Score にリンクしていない Project の中身を読むときは、まず `project export-score` で曲フォルダへ書き出す。そのまま YAML で作業を続けるなら `--link` を付けて、書き出した YAML を正本にする。
 
-Score YAML から Project を作ると、Project はそのファイルへリンクされ、YAML が曲の編集正本になる。YAML を直したら `project rebuild-score` で同じ Project を更新する。Live Host では保存を検知して自動で更新されるが、Project に未反映の変更があるあいだは保留する。
+Score YAML から Project を作ると、Project はそのファイルへリンクされ、YAML が曲の編集正本になる。YAML を直したら `project rebuild-score` で同じ Project を更新する。Live Host では保存を検知して自動で更新されるが、Project に未反映の変更があるあいだは保留する。保存の直後に `project rebuild-score` を呼んでもよく、自動の更新と重なればその完了を待ち、反映済みなら `changed: false` を返す。
 
 - `project import-score <path>`: YAML を新しい Project として読み込み、リンクする。`--bind ID=DEFINITION` で外部楽器の Definition を結び付ける
 - `project rebuild-score [--path PATH] [--bind ID=DEFINITION]`: アクティブな Project をリンク先の YAML で更新する。`--path` を省略するとリンク先を読む。作り直す前に未反映だったときは、応答の `residual` に、作り直す前の版と作り直した版の差分を返す
@@ -199,7 +199,7 @@ Score YAML から Project を作ると、Project はそのファイルへリン�
 - `project score write-audio --clip-id <C> --path audio/take-03.wav`: 音声クリップの素材を曲フォルダへ書き出し、Score に書く相対パスと、`at`（`section`・`occurrence`・`bar`・`step`。曲の外なら省略）、`offsetSeconds`・`durationSeconds`・`gainDb`・`fadeInSeconds`・`fadeOutSeconds` を返す
 - `project export-score <path> [--link]`: アクティブな Project を Score の曲フォルダとして書き出す。`--link` を付けると書き出した YAML を Project の正本にする。リンク済みの Project と、表現できない内容が1件でもある Project はリンクしない。表現できない内容は書き出さずに `omissions` として返す
 - `project export-visual <path> [--with-audio]`: アクティブな Project の可視化データ（`visual.json`）と、それを描くレンダラー（`visual-renderer.js`）を新しいフォルダへ書き出す。フォルダは存在してはならない。時刻は曲頭からの秒で、テンポ・拍子・拍・区間と調・コード進行・トラック分類・実際に鳴るノート・ドラムレーンを含む。`production` には、音源の操作・エフェクトの設定・配線・音量などの動きが入る
-  - `--with-audio`（`--attach` 専用）を付けると、同じフォルダへ `master.wav` も書き出して完了まで待つ。単独で書き出すときは `render start --output-path <path>/master.wav` を使い、2 つの間に Project を編集しない
+  - `--with-audio`（`--attach` 専用）を付けると、同じフォルダへ `master.wav` も書き出して完了まで待つ。単独で書き出すときは `render start --output <path>/master.wav` を使い、2 つの間に Project を編集しない
   - 動画にするとき:
     - `visual-renderer.js` を ES モジュールとして import し、`createStudioConsoleTheme()` の `mount` が解決するのを待ってから、各フレームで `render(snapshot, t, { colorMode, layout })` を呼ぶ。描画は `t` だけで決まる
     - Showcase と同じ見た目にするには、`16:9` は 1920 × 1080、`9:16` は 1080 × 1920 の要素に `mount` する
@@ -451,20 +451,20 @@ Synthesizer V のような、合成を裏で進めるプラグインは、速い
 
 応答は `type: "job"` のジョブIDである。ワンショットは `job wait JOB_ID`、interactiveは `job get` の繰り返しで追跡し、`job cancel` で停止する。待機のタイムアウトは `job wait --timeout-ms` で指定し、無指定なら終了まで待つ。`plugin scan --background` と `analysis measure` も同じ非同期ジョブである。`ok: true` は要求の受付成功を表すので、Job自体の成功は `state: "completed"` で判断する。出力はDataRootの `renders/` 配下へ書き出される。
 
-Scoreから取り込んだProjectでは、`--section <name> --occurrence <n>` でセクションの出現を指定できる。`--occurrence` は同名セクションの1始まりの出現番号で、`--section` と組み合わせる。`--start` / `--end` / `--range loop-range` とは併用せず、`--track-id` / `--track-ids` とは併用できる。`render start`・`render stems`・`render capture` と `project export-events` は同じ指定を受ける。
+Scoreから取り込んだProjectでは、`--section <name> --occurrence <n>` でセクションの出現を指定できる。`--occurrence` は同名セクションの1始まりの出現番号で、`--section` と組み合わせる。`--start` / `--end` / `--range loop-range` とは併用せず、`--track-id` とは併用できる。`render start`・`render stems`・`render capture` と `project export-events` は同じ指定を受ける。
 
 ```powershell
 riffra --attach render start --section walk --occurrence 2 --wait
 riffra --attach render stems --all-tracks --section walk --occurrence 2 --wait
 ```
 
-完成WAVをDataRootの外へ出すときは、Mixが `render start --output-path`、Stem と Capture が `--output-directory` で出力先を指定する。出力先のフォルダがなければ作られる。Stem と Capture の出力先には WAV と `render.json`（Capture ではゲインリダクションの JSON も）がコピーされ、その `render.json` は保存済みRenderの内容で、中のパスはDataRoot内を指す。保存済みRenderの取り出しは `render export --render-id --output-path`、削除は `render delete --render-id` で行う。
+完成WAVをDataRootの外へ出すときは、`render` の各コマンドに `--output` を付ける。Mix は WAV のパス、Stem と Capture はフォルダを指定する。出力先のフォルダがなければ作られる。Stem と Capture の出力先には WAV と `render.json`（Capture ではゲインリダクションの JSON も）がコピーされ、その `render.json` は保存済みRenderの内容で、中のパスはDataRoot内を指す。保存済みRenderの取り出しは `render export --render-id --output`、削除は `render delete --render-id` で行う。
 
-ミックスの往復（音量を少し変えて測り直す）は、書き出し済みの stems から、その結果の `renderId` を使って `render remix --from <render-id> --track <track-id>=<dB> [--pan <track-id>=<値>] --wait` で行う。ステムを元のトラックの代わりに置いて、プラグインを読み込まずオフラインで書き出し、通常のRenderとして履歴に残る（測定は `render start` と同じ）。`--track <id>=0` はステムそのままで、dB は stems に含まれるゲインへの差分である。プリフェーダーのSend・パンの変更（既にパンされたステムへのバランス）・Sidechainの検出元は近似になる。stems を書き出し直すと基準が変わる。
+ミックスの往復（音量を少し変えて測り直す）は、書き出し済みの stems から、その結果の `renderId` を使って `render remix --render-id <render-id> [--track <track>=<dB>,...] [--pan <track>=<値>,...] --wait` で行う。ステムを元のトラックの代わりに置いて、プラグインを読み込まずオフラインで書き出し、通常のRenderとして履歴に残る（測定は `render start` と同じ）。dB は stems に含まれるゲインへの差分で、`--track` と `--pan` を省くとステムそのままで今の Bus・Send・Master を通す。曲の途中から書き出した stems は範囲より前の残響を含まないため、範囲の頭が `render start` と少し違う。プリフェーダーのSend・パンの変更（既にパンされたステムへのバランス）・Sidechainの検出元は近似になる。stems を書き出し直すと基準が変わる。
 
 各パートの比較は `render stems` でTrack別WAVを作る。全WAVで開始Tick、終了Tick、Sample Rate、フレーム数が揃い、個別の正規化は行われない。CLIとMCPの結果には、StemもCaptureもファイル全体の測定だけが入り、セクションごとの測定は結果の `directory` の `render.json` に残る。共有する非線形Effectでは、Stemの合計と全体Mixが一致しない場合がある。Stemの設計上の扱いは[音声エンジンの設計](../../../docs/audio-engine.md)を参照。
 
-現在のミックス経路を変えずに複数の信号を同時に取得するのは `render capture` である。各Trackなどの出力に加えて、エフェクトの前後も取得できる。全WAVの開始位置・長さ・Sample Rateは揃い、個別の正規化は行われない。結果の `renderId` を `analysis levels` へ渡すと各信号のRMSとSample Peakを同じ音楽座標で、`analysis measure` へ渡すと区間のラウドネスと帯域を比べられる。`--wait` はRenderとCaptureの両方のJobで使える。Captureの外部コピーは `--output-directory`、保存済みCaptureの一括取り出しは `render export` で行う。
+現在のミックス経路を変えずに複数の信号を同時に取得するのは `render capture` である。各Trackなどの出力に加えて、エフェクトの前後も取得できる。全WAVの開始位置・長さ・Sample Rateは揃い、個別の正規化は行われない。結果の `renderId` を `analysis levels` へ渡すと各信号のRMSとSample Peakを同じ音楽座標で、`analysis measure` へ渡すと区間のラウドネスと帯域を比べられる。`--wait` はRenderとCaptureの両方のJobで使える。Captureの外部コピーは `--output`、保存済みCaptureの一括取り出しは `render export` で行う。
 
 ```powershell
 # 曲全体のバランスを見る
@@ -545,6 +545,8 @@ Job結果の `mastering.deviation` は測定値 − 目標である。`integrate
 
 ## 6. 共通の注意
 
-構造入力は小さければinline JSON、大きければ `--*-file`、連続操作はinteractive JSONLを使う。複数IDはコンマ区切りとJSON形式のどちらでも渡せるが、recording-slot由来などWindowsパスを含むIDはJSON形式(`--*-ids-json`、またはfile)が安全である。
+Score由来のTrackとBusは、`score:track:riff`・`score:bus:group:drums` の代わりに、Scoreに書いた楽器名・バス名（`riff`・`drums`）で指定できる（同じ楽器の2つ目以降のTrackは `riff:2`）。
+
+構造入力は小さければinline JSON、大きければ `--*-file`、連続操作はinteractive JSONLを使う。複数IDはコンマ区切り・フラグの繰り返し・JSON形式のどれでも渡せ、フラグ名は単数形と複数形（`--track-id` / `--track-ids`）のどちらでもよい。ただし、recording-slot由来などWindowsパスを含むIDはJSON形式(`--*-ids-json`、またはfile)が安全である。`--attach`・`--host`・`--data-root` はコマンドの前後どちらにも置ける。
 
 CLIが標準出力へ書くJSONはUTF-8である。PowerShell 5.1など親Shellがパイプ経由で別のコードページへ変換した後の表示はRiffraのProtocol保証に含まれない。

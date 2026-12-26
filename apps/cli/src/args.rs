@@ -52,21 +52,20 @@ fn finite_f64(value: &str) -> Result<f64, String> {
     version,
     about = "Edit a Riffra project from the command line and control a running Riffra Host",
     long_about = "Edit a Riffra project from the command line and control a running Riffra Host.\n\n\
-Use --data-root for standalone editing or --attach to connect to a running Host.\n\n\
 Relative filesystem paths, including paths in JSON input, use the CLI working directory."
 )]
 pub struct Cli {
-    /// Root directory containing the session, library, and Asset stores; required for standalone access and incompatible with --attach.
-    #[arg(long)]
+    /// Data root to edit directly or to serve; incompatible with --attach.
+    #[arg(long, global = true, display_order = 900)]
     pub data_root: Option<PathBuf>,
-    /// Select one Host instance by its id when more than one Riffra Host is running; only valid together with --attach.
-    #[arg(long)]
+    /// Host instance id from `host list`, when more than one Host is running.
+    #[arg(long, global = true, display_order = 902, value_name = "INSTANCE_ID")]
     pub host: Option<String>,
     /// Read JSON Lines requests from stdin and write one JSON response per request; cannot be combined with a one-shot command.
     #[arg(long)]
     pub interactive: bool,
-    /// Route commands to a running Riffra Host instead of opening the project directory directly.
-    #[arg(long)]
+    /// Run the command on the running Riffra Host, such as the open Desktop app.
+    #[arg(long, global = true, display_order = 901)]
     pub attach: bool,
     #[command(subcommand)]
     pub command: Option<CliCommand>,
@@ -82,7 +81,7 @@ pub enum CliCommand {
     /// Expose a running Riffra Host through the Model Context Protocol over stdio.
     ///
     /// Discovers the Host through the current-user registry and writes logs only to stderr.
-    Mcp(McpArgs),
+    Mcp,
     /// Discover, inspect, and shut down running Riffra Host instances.
     Host {
         #[command(subcommand)]
@@ -185,7 +184,7 @@ pub enum CliCommand {
         #[command(subcommand)]
         command: RecordCommand,
     },
-    /// Analyze WAV files or measure existing Render output.
+    /// Measure levels and loudness of Renders and WAV files.
     Analysis {
         #[command(subcommand)]
         command: AnalysisCommand,
@@ -202,7 +201,7 @@ pub enum CliCommand {
         #[command(subcommand)]
         command: MissingCommand,
     },
-    /// Render the arrangement, a range, or a single Track stem to an audio Asset as a background Job.
+    /// Render the mix, Track stems, and Bus outputs to WAV, and remix rendered stems.
     Render {
         #[command(subcommand)]
         command: RenderCommand,
@@ -222,13 +221,6 @@ pub struct ServeArgs {
     /// Shut down gracefully when the client process with this PID exits.
     #[arg(long, value_name = "PID")]
     pub managed_by_client_pid: Option<u32>,
-}
-
-#[derive(Clone, Debug, Args)]
-pub struct McpArgs {
-    /// Select one Host instance by its id when more than one Riffra Host is running.
-    #[arg(long, value_name = "INSTANCE_ID")]
-    pub host: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -476,7 +468,12 @@ pub enum ExternalAudioInputCommand {
         #[arg(long)]
         track_id: TrackId,
         /// Source Track ID whose processed audio supplies the input.
-        #[arg(long, required = true, value_delimiter = ',')]
+        #[arg(
+            long,
+            visible_alias = "source-track-id",
+            required = true,
+            value_delimiter = ','
+        )]
         source_track_ids: Vec<TrackId>,
     },
     /// Disconnect the instrument input; missing required input is diagnosed.
@@ -1443,7 +1440,7 @@ pub struct MidiNoteIdsArgs {
     #[arg(long)]
     pub clip_id: ClipId,
     /// Comma-separated Note ids; mutually exclusive with --note-ids-json.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, visible_alias = "note-id", value_delimiter = ',')]
     pub note_ids: Vec<String>,
     /// JSON array of Note ids as an alternative to --note-ids; the two cannot be combined.
     #[arg(long)]
@@ -1456,7 +1453,7 @@ pub struct MidiNoteQuantizeArgs {
     #[arg(long)]
     pub clip_id: ClipId,
     /// Comma-separated Note ids; mutually exclusive with --note-ids-json.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, visible_alias = "note-id", value_delimiter = ',')]
     pub note_ids: Vec<String>,
     /// JSON array of Note ids as an alternative to --note-ids; the two cannot be combined.
     #[arg(long)]
@@ -1472,7 +1469,7 @@ pub struct MidiNoteTransformArgs {
     #[arg(long)]
     pub clip_id: ClipId,
     /// Comma-separated Note ids; mutually exclusive with --note-ids-json.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, visible_alias = "note-id", value_delimiter = ',')]
     pub note_ids: Vec<String>,
     /// JSON array of Note ids as an alternative to --note-ids; the two cannot be combined.
     #[arg(long)]
@@ -1493,7 +1490,7 @@ pub struct MidiNoteDuplicateArgs {
     #[arg(long)]
     pub clip_id: ClipId,
     /// Comma-separated Note ids; mutually exclusive with --note-ids-json.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, visible_alias = "note-id", value_delimiter = ',')]
     pub note_ids: Vec<String>,
     /// JSON array of Note ids as an alternative to --note-ids; the two cannot be combined.
     #[arg(long)]
@@ -1525,10 +1522,10 @@ pub enum ClipCommand {
 #[derive(Debug, Args)]
 pub struct ClipRemoveArgs {
     /// Comma-separated Audio Clip ids; mutually exclusive with --audio-clip-ids-json.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, visible_alias = "audio-clip-id", value_delimiter = ',')]
     pub audio_clip_ids: Vec<ClipId>,
     /// Comma-separated MIDI Clip ids; mutually exclusive with --midi-clip-ids-json.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, visible_alias = "midi-clip-id", value_delimiter = ',')]
     pub midi_clip_ids: Vec<ClipId>,
     /// JSON array of Audio Clip ids as an alternative to --audio-clip-ids; the two cannot be combined.
     #[arg(long)]
@@ -1541,10 +1538,10 @@ pub struct ClipRemoveArgs {
 #[derive(Debug, Args)]
 pub struct ClipPasteArgs {
     /// Comma-separated Audio Clip ids to paste; mutually exclusive with --audio-clip-ids-json.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, visible_alias = "audio-clip-id", value_delimiter = ',')]
     pub audio_clip_ids: Vec<ClipId>,
     /// Comma-separated MIDI Clip ids to paste; mutually exclusive with --midi-clip-ids-json.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, visible_alias = "midi-clip-id", value_delimiter = ',')]
     pub midi_clip_ids: Vec<ClipId>,
     /// JSON array of Audio Clip ids as an alternative to --audio-clip-ids; the two cannot be combined.
     #[arg(long)]
@@ -1865,7 +1862,10 @@ pub enum ProjectCommand {
     Import(ProjectImportArgs),
     /// Create and activate an editable project from Score YAML.
     ImportScore(ProjectImportScoreArgs),
-    /// Synchronize the active Project with its linked Score YAML file.
+    /// Update the active Project from its linked Score YAML file.
+    ///
+    /// Waits for an automatic update already in progress. `changed` is false when the Project
+    /// already matches the file.
     RebuildScore(ProjectRebuildScoreArgs),
     /// Write the active Project's Score body back to its linked Score YAML file.
     RestoreScore,
@@ -1926,6 +1926,7 @@ pub enum CliScoreSpecTopic {
     Materials,
     Sections,
     Instruments,
+    Effects,
     Events,
     Mix,
     Diagnostics,
@@ -1942,6 +1943,7 @@ impl From<CliScoreSpecTopic> for riffra_api::params::ScoreSpecTopic {
             CliScoreSpecTopic::Materials => Self::Materials,
             CliScoreSpecTopic::Sections => Self::Sections,
             CliScoreSpecTopic::Instruments => Self::Instruments,
+            CliScoreSpecTopic::Effects => Self::Effects,
             CliScoreSpecTopic::Events => Self::Events,
             CliScoreSpecTopic::Mix => Self::Mix,
             CliScoreSpecTopic::Diagnostics => Self::Diagnostics,
@@ -2261,7 +2263,7 @@ pub struct EffectAddArgs {
         required_unless_present_any = ["plugin_path", "native_type"]
     )]
     pub plugin_id: Option<String>,
-    /// Native effect kind from the built-in catalog (e.g. `eq`, `compressor`, or `delay`).
+    /// Native effect kind, such as `eq`, `compressor`, or `delay`; `score spec --topic effects` lists them.
     #[arg(
         long,
         conflicts_with_all = ["plugin_path", "plugin_id"],
@@ -2304,7 +2306,7 @@ pub struct NativeEffectSetArgs {
     /// Id of the native effect device to update.
     #[arg(long)]
     pub device_id: DeviceId,
-    /// JSON object mapping catalog parameter IDs to physical values (number, bool, or discrete label).
+    /// JSON object of parameter IDs, listed by `score spec --topic effects`, to physical values (number, bool, or discrete label).
     #[arg(long)]
     pub params_json: String,
     /// Optional native effect kind from the built-in catalog (e.g. `eq`, `compressor`, or `delay`) when switching modes.
@@ -2329,7 +2331,7 @@ pub struct EffectReorderArgs {
     #[command(flatten)]
     pub owner: DeviceOwnerArgs,
     /// Comma-separated device ids in the desired order; mutually exclusive with --device-ids-json.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, visible_alias = "device-id", value_delimiter = ',')]
     pub device_ids: Vec<DeviceId>,
     /// JSON array of device ids in the desired order as an alternative to --device-ids; the two cannot be combined.
     #[arg(long)]
@@ -2704,7 +2706,7 @@ pub enum AnalysisCommand {
 
 #[derive(Debug, Args)]
 pub struct AnalysisLevelsArgs {
-    /// Managed Render ID returned by render capture, start or stems.
+    /// `renderId` of a Render, as its job result or `render list` reports it.
     #[arg(long)]
     pub render_id: String,
     /// Grid as a fraction of a whole note, for example 1/16.
@@ -2719,7 +2721,7 @@ pub struct AnalysisLevelsArgs {
     /// Select master, mixdown, track:<id>, track-source:<id>, bus:<id>, effect-input:<id>, or effect-output:<id>; omit to measure every source.
     #[arg(long)]
     pub source: Option<String>,
-    /// Wait for the background Job to finish.
+    /// Wait for the Job to finish; failure or cancellation exits non-zero (requires --attach).
     #[arg(long)]
     pub wait: bool,
 }
@@ -3018,7 +3020,7 @@ pub enum RenderCommand {
         command: MixdownCommand,
     },
 
-    /// Render a range, the whole arrangement, or one Track stem to an audio Asset as a background Job; requires a running Riffra Host accessed with --attach.
+    /// Render the mix, or one Track, to a WAV.
     ///
     /// --range selects `entire-arrangement` (default) or `loop-range`. Supplying --start and --end
     /// together performs a time-selection render of that arrangement-absolute musical range and
@@ -3026,26 +3028,28 @@ pub enum RenderCommand {
     /// renders only that Track as a stem. --normalize applies peak normalization to 0.98 of full
     /// scale. Success returns a Job; use --wait to return its terminal state, or `job wait` to
     /// follow it later. `job wait` without --timeout-ms waits until a terminal state.
-    /// --output-path copies the completed WAV to an absolute path without replacing an existing file.
+    /// --output copies the completed WAV to an absolute path without replacing an existing file.
     /// --render-mode overrides the Project's Mixdown setting for this Job only.
     Start(RenderStartArgs),
-    /// Render several Tracks to aligned WAV stems under one job and directory.
+    /// Render several Tracks to aligned WAV stems.
     ///
-    /// Exactly one of --all-tracks or --track-ids is required. --all-tracks
+    /// Exactly one of --all-tracks or --track-id is required. --all-tracks
     /// skips Tracks without unmuted Clips; explicit IDs must be unique and
     /// refer to Tracks with renderable Clips. Range options match render start.
     Stems(RenderStemsArgs),
     /// Re-render the mix from a stems Render with level changes, without loading the Tracks' plugins.
     ///
-    /// Each stem of --from replaces its Track as audio, and the Track keeps its Group Bus, Sends,
+    /// Each stem of --render-id replaces its Track as audio, and the Track keeps its Group Bus, Sends,
     /// Sidechain routes, and the Buses and Master keep their processing, so the result is
     /// measured like `render start` and appears in the Render history. Gain and pan are applied on
-    /// top of what the stem already contains, so `--track ID=0` reproduces the stem as rendered.
+    /// top of what the stem already contains. Without --track and --pan the stems play as rendered
+    /// through the current Buses, Sends, and Master.
     /// The remix is an approximation of a full render: a Send taken before the fader follows the
     /// changed gain, a changed pan acts as a balance on the already panned stem, and Sidechain
-    /// sources are the post-fader stems. Nothing is saved to the Project.
+    /// sources are the post-fader stems. Stems rendered from the middle of the song lack the reverb
+    /// tails and dynamics state from before their range. Nothing is saved to the Project.
     Remix(RenderRemixArgs),
-    /// Capture selected Track, Bus and Master outputs together without changing routing.
+    /// Render the mix, Tracks, Buses, and effect inputs and outputs to separate WAVs in one pass.
     Capture(RenderCaptureArgs),
     /// Copy a completed Render to a WAV path, or copy all its WAVs and `render.json` to a directory.
     Export(RenderExportArgs),
@@ -3085,7 +3089,7 @@ pub struct RenderStartArgs {
     #[arg(long)]
     pub track_id: Option<TrackId>,
     /// Copy the completed WAV to this path without replacing an existing file; missing parent directories are created.
-    #[arg(long)]
+    #[arg(long = "output", short = 'o')]
     pub output_path: Option<PathBuf>,
 }
 
@@ -3097,9 +3101,9 @@ pub struct RenderStemsArgs {
     /// Render each Track that contains at least one unmuted Clip.
     #[arg(long)]
     pub all_tracks: bool,
-    /// Comma-separated Track IDs to render; cannot be combined with --all-tracks.
-    #[arg(long, value_delimiter = ',')]
-    pub track_ids: Vec<TrackId>,
+    /// Tracks to render, comma-separated or repeated; cannot be combined with --all-tracks.
+    #[arg(long, visible_alias = "track-ids", value_delimiter = ',')]
+    pub track_id: Vec<TrackId>,
     /// Render range: `entire-arrangement` (default) or `loop-range`; supplying --start and --end switches to a time-selection render.
     #[arg(long, default_value = "entire-arrangement", value_parser = ["entire-arrangement", "loop-range"])]
     pub range: String,
@@ -3116,7 +3120,7 @@ pub struct RenderStemsArgs {
     #[arg(long)]
     pub occurrence: Option<u32>,
     /// Copy completed stem WAVs and `render.json` to this directory without replacing files.
-    #[arg(long)]
+    #[arg(long = "output", short = 'o')]
     pub output_directory: Option<PathBuf>,
 }
 
@@ -3127,49 +3131,49 @@ pub struct RenderRemixArgs {
     pub wait: bool,
     /// `renderId` of a stems Render, as its job result or `render list` reports it.
     #[arg(long)]
-    pub from: String,
-    /// Gain change in dB for one Track as `TRACK_ID=DB`; may be repeated.
-    #[arg(long = "track", value_name = "TRACK_ID=DB")]
+    pub render_id: String,
+    /// Gain change in dB for a Track, comma-separated or repeated.
+    #[arg(long = "track", value_name = "TRACK_ID=DB", value_delimiter = ',')]
     pub tracks: Vec<String>,
-    /// Balance from -1 to 1 for one Track as `TRACK_ID=PAN`, applied to its already panned stem; may be repeated.
-    #[arg(long = "pan", value_name = "TRACK_ID=PAN")]
+    /// Balance from -1 to 1 for a Track, applied to its already panned stem, comma-separated or repeated.
+    #[arg(long = "pan", value_name = "TRACK_ID=PAN", value_delimiter = ',')]
     pub pans: Vec<String>,
     /// Copy the completed WAV to this path without replacing an existing file; missing parent directories are created.
-    #[arg(long)]
+    #[arg(long = "output", short = 'o')]
     pub output_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
 pub struct RenderCaptureArgs {
-    /// Wait for the background Job to finish.
+    /// Wait for the Job to finish; failure or cancellation exits non-zero (requires --attach).
     #[arg(long)]
     pub wait: bool,
     /// Capture every Track output, including Tracks that stay silent; cannot be combined with --track-id.
     #[arg(long)]
     pub all_tracks: bool,
-    /// Track output after its effects, fader, and pan; may be repeated.
-    #[arg(long)]
+    /// Track outputs after their effects, fader, and pan, comma-separated or repeated.
+    #[arg(long, visible_alias = "track-ids", value_delimiter = ',')]
     pub track_id: Vec<TrackId>,
-    /// Signal entering a Track's effect chain: its instrument or Clips. Processed recordings join after the effects and are not part of it. May be repeated.
-    #[arg(long, value_name = "TRACK_ID")]
+    /// Signal entering a Track's effect chain: its instrument or Clips. Processed recordings join after the effects and are not part of it. Comma-separated or repeated.
+    #[arg(long, value_name = "TRACK_ID", value_delimiter = ',')]
     pub track_source: Vec<TrackId>,
     /// Capture every Group and Return output; cannot be combined with --bus-id.
     #[arg(long)]
     pub all_buses: bool,
-    /// Group or Return output to capture; may be repeated.
-    #[arg(long)]
+    /// Group or Return outputs to capture, comma-separated or repeated.
+    #[arg(long, visible_alias = "bus-ids", value_delimiter = ',')]
     pub bus_id: Vec<String>,
     /// Include the final Master output.
     #[arg(long)]
     pub master: bool,
-    /// Main input one effect receives, before it processes it; compare with --effect-output to judge what the effect changes. May be repeated.
-    #[arg(long, value_name = "DEVICE_ID")]
+    /// Main input one effect receives, before it processes it; compare with --effect-output to judge what the effect changes. Comma-separated or repeated.
+    #[arg(long, value_name = "DEVICE_ID", value_delimiter = ',')]
     pub effect_input: Vec<DeviceId>,
-    /// Output of one effect, before the fader of the Track, Bus, or Master that owns it; may be repeated.
-    #[arg(long, value_name = "DEVICE_ID")]
+    /// Output of one effect, before the fader of the Track, Bus, or Master that owns it; comma-separated or repeated.
+    #[arg(long, value_name = "DEVICE_ID", value_delimiter = ',')]
     pub effect_output: Vec<DeviceId>,
-    /// Record the gain reduction of one compressor, gate, or limiter as a JSON time series beside the WAVs; may be repeated.
-    #[arg(long, value_name = "DEVICE_ID")]
+    /// Record the gain reduction of one compressor, gate, or limiter as a JSON time series beside the WAVs; comma-separated or repeated.
+    #[arg(long, value_name = "DEVICE_ID", value_delimiter = ',')]
     pub gain_reduction: Vec<DeviceId>,
     /// Record the gain reduction of every active effect that reports it, to find where dynamics work too hard or not at all; cannot be combined with --gain-reduction.
     #[arg(long)]
@@ -3190,7 +3194,7 @@ pub struct RenderCaptureArgs {
     #[arg(long)]
     pub occurrence: Option<u32>,
     /// Copy the completed files and `render.json` to this directory, creating it when missing and never replacing files.
-    #[arg(long)]
+    #[arg(long = "output", short = 'o')]
     pub output_directory: Option<PathBuf>,
 }
 
@@ -3200,13 +3204,13 @@ pub struct RenderExportArgs {
     #[arg(long)]
     pub render_id: String,
     /// Absolute or working-directory-relative WAV path, or a directory for stems or captures; missing directories are created.
-    #[arg(long)]
+    #[arg(long = "output", short = 'o')]
     pub output_path: PathBuf,
 }
 
 #[derive(Debug, Args)]
 pub struct RenderDeleteArgs {
-    /// Render directory name returned by render list.
+    /// `renderId` of a Render, as its job result or `render list` reports it.
     #[arg(long)]
     pub render_id: String,
 }
@@ -3363,7 +3367,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
         CliCommand::Serve(_) => {
             return Err("serve is a process mode and cannot be used as a one-shot command".into());
         }
-        CliCommand::Mcp(_) => {
+        CliCommand::Mcp => {
             return Err("mcp is a process mode and cannot be used as a one-shot command".into());
         }
         CliCommand::Host { command } => match command {
@@ -4698,12 +4702,12 @@ fn render_mode(mode: &str) -> Result<RenderMode, RequestError> {
 }
 
 fn render_stems(args: RenderStemsArgs) -> Result<ControlCommand, RequestError> {
-    if args.all_tracks == !args.track_ids.is_empty() {
-        return Err("exactly one of --all-tracks or --track-ids is required".into());
+    if args.all_tracks == !args.track_id.is_empty() {
+        return Err("exactly one of --all-tracks or --track-id is required".into());
     }
     Ok(Runtime::RenderStems(RenderStemsParams {
         all_tracks: args.all_tracks,
-        track_ids: args.track_ids,
+        track_ids: args.track_id,
         range: render_range(
             args.range,
             args.start,
@@ -4757,11 +4761,8 @@ fn render_remix(args: RenderRemixArgs) -> Result<ControlCommand, RequestError> {
     for entry in &args.pans {
         change("--pan", entry)?;
     }
-    if tracks.is_empty() {
-        return Err("at least one --track or --pan is required".into());
-    }
     Ok(Runtime::RenderRemix(RenderRemixParams {
-        render_id: args.from,
+        render_id: args.render_id,
         tracks,
         output_path: args
             .output_path
@@ -5524,7 +5525,7 @@ mod tests {
                 "riffra",
                 "render",
                 "stems",
-                "--track-ids",
+                "--track-id",
                 "track:1,track:2",
                 "--start",
                 "9:1",
@@ -5562,9 +5563,9 @@ mod tests {
                 "riffra",
                 "render",
                 "capture",
-                "--track-id",
+                "--track-ids",
                 "track:1",
-                "--track-id",
+                "--track-ids",
                 "track:2",
                 "--track-source",
                 "track:1",
@@ -5665,12 +5666,10 @@ mod tests {
             "riffra",
             "render",
             "remix",
-            "--from",
+            "--render-id",
             "render-1-a",
             "--track",
-            "bass=-2.5",
-            "--track",
-            "lead=1",
+            "bass=-2.5,lead=1",
             "--pan",
             "lead=-0.3",
         ];
@@ -5688,20 +5687,16 @@ mod tests {
                 {"trackId": "lead", "gainDb": 1.0, "pan": -0.3},
             ])
         );
-        assert!(Cli::try_parse_from(["riffra", "render", "remix", "--from", "r"]).is_ok());
+        let unchanged = ["riffra", "render", "remix", "--render-id", "render-1-a"];
+        let unchanged = wire(Cli::try_parse_from(unchanged).unwrap());
+        assert_eq!(unchanged.params["tracks"], json!([]));
     }
 
     #[test]
     fn render_output_paths_are_absolute_and_export_is_a_runtime_command() {
         let render = wire(
-            Cli::try_parse_from([
-                "riffra",
-                "render",
-                "start",
-                "--output-path",
-                "exports/mix.wav",
-            ])
-            .unwrap(),
+            Cli::try_parse_from(["riffra", "render", "start", "--output", "exports/mix.wav"])
+                .unwrap(),
         );
         assert_eq!(render.name, "render.start");
         assert!(
@@ -5723,7 +5718,7 @@ mod tests {
                 "export",
                 "--render-id",
                 "render-123-abcd",
-                "--output-path",
+                "--output",
                 "exports/copy.wav",
             ])
             .unwrap(),

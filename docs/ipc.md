@@ -61,6 +61,8 @@ Desktop(境界A)と Local Client(境界F)の制作操作は、単一の命令体
 |          | `project`                                | Project の一覧・作成・切替・Import / Export を行う                                                                   |
 |          | `runtime`                                | Live Host の音声・ジョブ実行環境を要する(Standalone では `runtimeUnavailable`)                                       |
 
+params の Track と Bus は ID で指す。Score 由来のものは Score の楽器名・バス名でも指せ、Host がデコード前に ID へ置き換える。同じ文字列の ID があれば ID を優先する。
+
 要求には送信元(`person` / `agent`)を必須とし、Host は送信元と命令名を版の記録へ残す。未知の命令や型不一致はデコード段階で `invalidRequest` として位置情報を返し、確定を伴う命令は自身が確定した `CanonicalState` と新しい `sequence` を返す。
 
 ---

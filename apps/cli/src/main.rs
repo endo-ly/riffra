@@ -1,5 +1,6 @@
 mod args;
 mod attached;
+mod help;
 mod instrument;
 mod interactive;
 mod mcp;
@@ -9,7 +10,6 @@ mod serve;
 
 use args::{Cli, CliCommand, RequestError};
 use attached::AttachedBackend;
-use clap::Parser;
 use interactive::with_input_line;
 use output::write_audio_diagnostics;
 use riffra_api::client::{self, HostDiscoveryRetryPolicy, HostSessionClient};
@@ -33,6 +33,8 @@ enum RunFailure {
     Protocol(Box<ControlResponse>),
     Job(Box<ControlResponse>),
     Local(String),
+    /// The arguments do not form a command; reported with the usage of the command.
+    Usage(String),
     DataRootInUse(String),
 }
 
@@ -43,7 +45,9 @@ impl std::fmt::Display for RunFailure {
                 Some(error) => write!(formatter, "{}: {}", error.code, error.message),
                 None => formatter.write_str("command failed"),
             },
-            Self::Local(message) | Self::DataRootInUse(message) => formatter.write_str(message),
+            Self::Local(message) | Self::Usage(message) | Self::DataRootInUse(message) => {
+                formatter.write_str(message)
+            }
         }
     }
 }
@@ -81,7 +85,7 @@ impl From<HostError> for RunFailure {
 impl From<RequestError> for RunFailure {
     fn from(error: RequestError) -> Self {
         match error {
-            RequestError::Usage(message) => Self::Local(message),
+            RequestError::Usage(message) => Self::Usage(message),
             RequestError::Params(error) => Self::Protocol(Box::new(ControlResponse::failure(
                 ONE_SHOT_REQUEST_ID,
                 None,
@@ -94,7 +98,8 @@ impl From<RequestError> for RunFailure {
 const ONE_SHOT_REQUEST_ID: &str = "one-shot";
 
 fn main() {
-    let cli = Cli::parse_from(instrument::prepare_cli_args(std::env::args_os()));
+    let args = instrument::prepare_cli_args(std::env::args_os());
+    let cli = help::parse(&args).unwrap_or_else(|error| error.exit());
     if let Some(command) = instrument::passthrough_command(&cli) {
         if cli.interactive {
             eprintln!("riffra: instrument passthrough cannot be combined with --interactive");
@@ -126,6 +131,10 @@ fn main() {
         }
         Err(RunFailure::Local(message)) => {
             eprintln!("riffra: {message}");
+            std::process::exit(1);
+        }
+        Err(RunFailure::Usage(message)) => {
+            eprintln!("riffra: {message}\n\nUsage: {}", help::usage(&args));
             std::process::exit(1);
         }
         Err(RunFailure::DataRootInUse(message)) => {
@@ -233,19 +242,14 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
             args.clone(),
         );
     }
-    if let Some(CliCommand::Mcp(args)) = cli.command.as_ref() {
+    if let Some(CliCommand::Mcp) = cli.command.as_ref() {
         if attach {
             return Err("mcp cannot be combined with --attach".into());
         }
         if data_root.is_some() {
             return Err("mcp cannot be combined with --data-root".into());
         }
-        if host_id.is_some() {
-            return Err(
-                "--host must be placed after `mcp`: `riffra mcp --host <instance-id>`".into(),
-            );
-        }
-        return mcp::run(args.host.as_deref()).map_err(RunFailure::Local);
+        return mcp::run(host_id.as_deref()).map_err(RunFailure::Local);
     }
     if let Some((job_id, timeout_ms)) = job_wait {
         if !attach {
@@ -326,7 +330,9 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
     if host_id.is_some() {
         return Err("--host requires --attach".into());
     }
-    let data_root = data_root.ok_or_else(|| "--data-root is required".to_string())?;
+    let data_root = data_root.ok_or_else(|| {
+        "--attach (use the running Host) or --data-root (edit a data root) is required".to_string()
+    })?;
     let built_in_instruments_root = resources::built_in_instruments_root()?;
     let showcase_resources_root = resources::showcase_resources_root()?;
     let dispatcher = Dispatcher::open(

@@ -36,6 +36,8 @@ pub enum ScoreSpecTopic {
     Sections,
     /// Instruments (built-in, VST3 source, kit, audio, effects) and kits.
     Instruments,
+    /// Parameter IDs, ranges, and defaults of every native effect.
+    Effects,
     /// All event kinds (hit/phrase/sustain/pitch_bend/mod_wheel/aftertouch/automation), control boundaries, and VST3 articulation/CC control.
     Events,
     /// Mix routing (tracks, buses, sends, sidechain, master) and mix.automation.

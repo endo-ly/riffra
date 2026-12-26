@@ -68,13 +68,13 @@ pub struct VisualExport {
 └── OFL-*.txt
 ```
 
-完成 WAV は `render start --output-path <path>/master.wav` で同じフォルダへ書き出せる。
+完成 WAV は `render start --output <path>/master.wav` で同じフォルダへ書き出せる。
 
 ### 2.2 CLI・MCP・スキル
 
 ```bash
 riffra --attach project export-visual ./my-song-visual
-riffra --attach render start --output-path ./my-song-visual/master.wav --wait
+riffra --attach render start --output ./my-song-visual/master.wav --wait
 ```
 
 | 箇所                                     | 内容                                                                                                                                                                                                                                                                        |

@@ -518,6 +518,10 @@ mod tests {
 
         // Assert
         assert!(accepted.is_ok());
-        assert!(rejected.unwrap_err().contains("has no parameter 'ratio'"));
+        assert!(
+            rejected
+                .unwrap_err()
+                .contains("has no parameter 'ratio'; expected one of ")
+        );
     }
 }

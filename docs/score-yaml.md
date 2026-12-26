@@ -632,7 +632,7 @@ Bus と Master では `mix.buses.<id>.effects` と `mix.master.effects` に同�
 
 - `vst3` と `native` の同時指定・両方省略はエラー。
 - `native` は `type`、任意の `mode`、任意の `params` を持つ。`type` は `eq`・`compressor`・`gate`・`limiter`・`utility`・`transient_shaper`・`filter`・`delay`・`phaser`・`flanger`・`tremolo`・`clipper`・`saturator`・`bitcrusher`・`reverb`・`chorus`。モードを持つのは `compressor`（`clean`／`character`、省略時 `clean`）・`saturator`（`tape`／`drive`／`wavefold`、省略時 `tape`）・`reverb`（`plate`／`room`／`ambient`、省略時 `plate`）だけで、モードを持たないエフェクトへの `mode` 指定はエラー。書き出しでは、モードを持つ3種には常に `mode` を明示する。
-- `params` は安定パラメータ ID から物理値への対応。省略したパラメータはカタログの既定値になる（`eq` の既定値は完全なフラット）。未定義の ID、型不一致、非有限値、範囲外の数値、未登録の離散ラベルはエラー。
+- `params` は安定パラメータ ID から物理値への対応。省略したパラメータはカタログの既定値になる（`eq` の既定値は完全なフラット）。未定義の ID、型不一致、非有限値、範囲外の数値、未登録の離散ラベルはエラー。ID・値域・既定値の一覧は `riffra score spec --topic effects` が示す。
 - 内蔵エフェクトの値は物理単位（Hz・dB・ms・%・比率・Q・度）で書く。離散パラメータはラベル文字列で書き（`filter_type: low_pass`、`note_division: 1/8d`）、YAML 数値を書いた場合（`hpf_slope: 24`、`stages: 6`）は同じ表記のラベルとして照合する。
 - `delay` のルーティングは `mode` と区別するため `routing`（`stereo` / `ping_pong`）で指定する。
 - `vst3` は対象プラグインと状態を指定する（7.2 の `source.vst3` と同じ項目）。

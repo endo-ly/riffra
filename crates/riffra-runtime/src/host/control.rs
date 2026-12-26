@@ -164,8 +164,12 @@ impl HostState {
             command,
             expected_project_id,
             timeout_profile: _,
-            params,
+            mut params,
         } = request;
+        crate::dispatcher::resolve_score_names(
+            &mut params,
+            &self.project.read().canonical.session.arrangement,
+        );
         let command = match ControlCommand::decode(&command, params) {
             Ok(command) => command,
             Err(error) => return Self::failure(request_id, error.into()),

@@ -294,6 +294,20 @@ impl InternalEffectSpec {
             .iter()
             .find(|parameter| parameter.id == parameter_id)
     }
+
+    /// Describes a parameter ID the effect does not have, with the IDs it has.
+    pub fn unknown_parameter(&self, parameter_id: &str) -> String {
+        let ids = self
+            .parameters
+            .iter()
+            .map(|parameter| parameter.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "effect '{}' has no parameter '{parameter_id}'; expected one of {ids}",
+            self.display_name
+        )
+    }
 }
 
 /// The parameter contract of one catalog parameter.
@@ -451,12 +465,9 @@ impl InternalEffect {
     pub fn validate_and_normalize(&mut self) -> Result<(), String> {
         let spec = InternalEffectCatalog::spec(self.effect_type);
         for (parameter_id, value) in &self.params {
-            let parameter = spec.parameter(parameter_id).ok_or_else(|| {
-                format!(
-                    "effect '{}' has no parameter '{parameter_id}'",
-                    spec.display_name
-                )
-            })?;
+            let parameter = spec
+                .parameter(parameter_id)
+                .ok_or_else(|| spec.unknown_parameter(parameter_id))?;
             parameter.validate_value(value)?;
         }
         Ok(())
@@ -514,6 +525,11 @@ impl InternalEffectCatalog {
             }
         }
         names.join(", ")
+    }
+
+    /// Returns the parameter contract of every native effect.
+    pub fn specs() -> &'static [InternalEffectSpec] {
+        &Self::catalog().specs
     }
 
     fn catalog() -> &'static Self {
@@ -2071,12 +2087,6 @@ fn chorus_parameters() -> Vec<InternalParameterSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    impl InternalEffectCatalog {
-        pub(crate) fn specs() -> &'static [InternalEffectSpec] {
-            &Self::catalog().specs
-        }
-    }
 
     fn parameter_ids(effect_type: InternalEffectType) -> Vec<&'static str> {
         let spec = InternalEffectCatalog::spec(effect_type);

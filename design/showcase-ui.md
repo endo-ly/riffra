@@ -192,7 +192,7 @@ Riffra の UI と HyperFrames の両方から共通で消費する JSON。型・
 
 ```bash
 riffra --attach project export-visual ./my-song-visual
-riffra --attach render start --output-path ./my-song-visual/master.wav --wait
+riffra --attach render start --output ./my-song-visual/master.wav --wait
 ```
 
 `project export-visual` は、新しいフォルダへ `visual.json`・レンダラー（`visual-renderer.js`）・同梱フォントのライセンス（`OFL-*.txt`）を書く。完成 WAV は既存の `render start` で同じフォルダへ書く。Riffra Desktop 側ではインメモリで同じ構造体を受け取り、UI の `Export for Video` がこの 2 つを続けて呼ぶ。Riffra は、外部の動画ツールの作品フォルダの構成・設定ファイル・コンポジションの規約を知らない。書き出したフォルダを作品のどこに置くかは動画を作る側が決める。詳細は [showcase-video.md](showcase-video.md)。

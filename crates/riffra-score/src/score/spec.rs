@@ -1,5 +1,9 @@
 use riffra_api::output::{ScoreSpec, ScoreSpecTopicSummary};
 use riffra_api::params::ScoreSpecTopic;
+use riffra_core::{
+    InternalEffectCatalog, InternalEffectSpec, InternalParamValue, InternalParameterSpec,
+    ParameterUnit,
+};
 
 const SCORE_YAML_DOC: &str = include_str!("../../../../docs/score-yaml.md");
 
@@ -73,6 +77,8 @@ const TOPICS: &[TopicMeta] = &[
     },
 ];
 
+const EFFECTS_TITLE: &str = "内蔵エフェクトのパラメーター";
+
 const OVERVIEW_TEMPLATE: &str = r#"# Riffra Score YAML 概要
 
 最小の Score YAML 雛形:
@@ -103,10 +109,11 @@ instruments:
   hat: { preset: DRUM/002-closed-hat, trigger_note_midi: 42 }
 ```
 
-詳細仕様は `topic` を指定して取得してください（`structure`, `pitch`, `pattern`, `chords`, `materials`, `sections`, `instruments`, `events`, `mix`, `diagnostics`）。
+詳細仕様は `topic` を指定して取得してください（`structure`, `pitch`, `pattern`, `chords`, `materials`, `sections`, `instruments`, `events`, `mix`, `diagnostics`, `effects`）。
 "#;
 
 pub fn get(topic: Option<ScoreSpecTopic>) -> ScoreSpec {
+    let effects = InternalEffectCatalog::specs();
     let available_topics = TOPICS
         .iter()
         .map(|meta| ScoreSpecTopicSummary {
@@ -114,15 +121,25 @@ pub fn get(topic: Option<ScoreSpecTopic>) -> ScoreSpec {
             title: meta.heading.trim_start_matches("## ").to_owned(),
             summary: meta.summary.to_owned(),
         })
+        .chain([ScoreSpecTopicSummary {
+            topic: "effects".to_owned(),
+            title: EFFECTS_TITLE.to_owned(),
+            summary: effects
+                .iter()
+                .map(effect_name)
+                .collect::<Vec<_>>()
+                .join("、"),
+        }])
         .collect();
 
     let (topic_name, content) = match topic.unwrap_or(ScoreSpecTopic::Overview) {
         ScoreSpecTopic::Overview => ("overview".to_owned(), OVERVIEW_TEMPLATE.to_owned()),
+        ScoreSpecTopic::Effects => ("effects".to_owned(), effects_reference(effects)),
         selected => {
             let index = TOPICS
                 .iter()
                 .position(|meta| meta.topic == selected)
-                .expect("all non-overview ScoreSpecTopic variants are in TOPICS");
+                .expect("all chapter topics are in TOPICS");
             let meta = &TOPICS[index];
             let next_heading = TOPICS.get(index + 1).map(|next| next.heading);
             let section = slice_chapter(meta.heading, next_heading);
@@ -135,6 +152,51 @@ pub fn get(topic: Option<ScoreSpecTopic>) -> ScoreSpec {
         available_topics,
         content,
     }
+}
+
+fn effect_name(spec: &InternalEffectSpec) -> String {
+    let kind = spec.effect_type.kind_name();
+    match spec.effect_type.mode_name() {
+        Some(mode) => format!("{kind}/{mode}"),
+        None => kind.to_owned(),
+    }
+}
+
+/// Lists the parameters of every native effect as the catalog defines them.
+fn effects_reference(effects: &[InternalEffectSpec]) -> String {
+    let mut content = format!(
+        "## {EFFECTS_TITLE}\n\n見出しは `type` または `type/mode`。\
+         各行は `params` の ID、値域と単位、既定値。\n"
+    );
+    for spec in effects {
+        content.push_str(&format!("\n### {}\n\n", effect_name(spec)));
+        for parameter in &spec.parameters {
+            let range = value_range(parameter);
+            let default = match &parameter.default {
+                InternalParamValue::Number(value) => value.to_string(),
+                InternalParamValue::Bool(value) => value.to_string(),
+                InternalParamValue::Choice(label) => label.clone(),
+            };
+            content.push_str(&format!("- `{}`: {range}（{default}）\n", parameter.id));
+        }
+    }
+    content
+}
+
+fn value_range(parameter: &InternalParameterSpec) -> String {
+    let unit = match parameter.unit {
+        ParameterUnit::Bool => return "true | false".to_owned(),
+        ParameterUnit::Discrete => return parameter.choices.join(" | "),
+        ParameterUnit::Hz => "Hz",
+        ParameterUnit::Db => "dB",
+        ParameterUnit::Ms => "ms",
+        ParameterUnit::Percent => "%",
+        ParameterUnit::Ratio => "比率",
+        ParameterUnit::Q => "Q",
+        ParameterUnit::Degrees => "度",
+        ParameterUnit::Bits => "bit",
+    };
+    format!("{}..{} {unit}", parameter.minimum, parameter.maximum)
 }
 
 fn slice_chapter<'a>(heading: &str, next_heading: Option<&str>) -> &'a str {

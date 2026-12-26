@@ -10,6 +10,7 @@ use riffra_core::application::{ApplicationMutation, CreatedEntityIds};
 use riffra_core::ports::ProjectStorage;
 use riffra_core::{ApplicationError, AssetId, CommitSource, CreativeSession, Origin};
 use riffra_host::{DataRootLease, LibraryDb, ProjectStore};
+use riffra_score::score_yaml::import::{resolve_bus, resolve_track};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -361,7 +362,12 @@ impl<'a> HostDispatcher<'a> {
         request
             .validate()
             .map_err(|error| DispatchError::invalid_request(error.message))?;
-        let command = ControlCommand::decode(&request.command, request.params)?;
+        let mut params = request.params;
+        resolve_score_names(
+            &mut params,
+            &self.core.cell().read().canonical.session.arrangement,
+        );
+        let command = ControlCommand::decode(&request.command, params)?;
         self.dispatch_checked(
             command,
             request.expected_project_id.as_deref(),
@@ -375,7 +381,7 @@ impl<'a> HostDispatcher<'a> {
     /// # Errors
     /// Returns an error for failed preconditions or execution failure.
     pub fn dispatch(&self, command: ControlCommand) -> Result<DispatchResult, DispatchError> {
-        self.dispatch_checked(command, None, RequestOrigin::Agent)
+        self.dispatch_request(command.into_request("dispatch", RequestOrigin::Agent))
     }
 
     fn dispatch_checked(
@@ -566,6 +572,48 @@ impl<'a> HostDispatcher<'a> {
     }
 }
 
+/// Replaces the Score names of Tracks and Buses in wire params with their IDs.
+///
+/// Names that match nothing stay as they are, so the command reports them.
+pub(crate) fn resolve_score_names(params: &mut Value, arrangement: &riffra_core::Arrangement) {
+    match params {
+        Value::Array(items) => {
+            for item in items {
+                resolve_score_names(item, arrangement);
+            }
+        }
+        Value::Object(fields) => {
+            let kind = fields
+                .get("kind")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            for (key, value) in fields {
+                let find = match (key.as_str(), kind.as_deref()) {
+                    ("trackId" | "trackIds" | "sourceTrackId" | "sourceTrackIds", _)
+                    | ("id", Some("track" | "trackSource")) => resolve_track,
+                    ("busId" | "returnBusId", _) | ("id", Some("bus")) => resolve_bus,
+                    _ => {
+                        resolve_score_names(value, arrangement);
+                        continue;
+                    }
+                };
+                let names = match value {
+                    Value::Array(names) => names.as_mut_slice(),
+                    name => std::slice::from_mut(name),
+                };
+                for name in names {
+                    if let Value::String(name) = name
+                        && let Some(id) = find(arrangement, name)
+                    {
+                        *name = id.to_owned();
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Checks the active Project precondition of a Project-bound command.
 pub(crate) fn validate_project_precondition(
     scope: CommandScope,
@@ -604,6 +652,57 @@ mod tests {
     use riffra_core::now_ms;
     use serde_json::json;
     use std::fs;
+
+    #[test]
+    fn score_names_become_ids_wherever_a_command_references_a_track_or_bus() {
+        // Arrange
+        let mut arrangement = riffra_core::CreativeSession::new(1).arrangement;
+        for id in ["score:track:riff", "score:track:lead:2", "own"] {
+            arrangement.tracks.push(riffra_core::Track::instrument(
+                id.try_into().unwrap(),
+                "Name".into(),
+            ));
+        }
+        for (id, kind) in [
+            ("score:bus:group:drums", riffra_core::MixBusKind::Group),
+            ("score:bus:return:cold", riffra_core::MixBusKind::Return),
+        ] {
+            arrangement.mixer.buses.push(riffra_core::MixBus {
+                id: id.into(),
+                name: "Name".into(),
+                kind,
+                gain_db: 0.0,
+                pan: 0.0,
+                pan_law: riffra_core::PanLaw::LinearBalance,
+                effects: Vec::new(),
+            });
+        }
+        let mut params = json!({
+            "trackIds": ["riff", "lead:2", "own", "missing"],
+            "returnBusId": "cold",
+            "targets": [{"kind": "trackSource", "id": "riff"}, {"kind": "bus", "id": "drums"}],
+            "tracks": [{"trackId": "score:track:riff", "gainDb": 1.0}],
+            "range": {"kind": "section", "name": "riff"},
+        });
+
+        // Act
+        super::resolve_score_names(&mut params, &arrangement);
+
+        // Assert
+        assert_eq!(
+            params,
+            json!({
+                "trackIds": ["score:track:riff", "score:track:lead:2", "own", "missing"],
+                "returnBusId": "score:bus:return:cold",
+                "targets": [
+                    {"kind": "trackSource", "id": "score:track:riff"},
+                    {"kind": "bus", "id": "score:bus:group:drums"}
+                ],
+                "tracks": [{"trackId": "score:track:riff", "gainDb": 1.0}],
+                "range": {"kind": "section", "name": "riff"},
+            })
+        );
+    }
 
     fn open(label: &str) -> (Dispatcher, std::path::PathBuf) {
         let root = std::env::temp_dir().join(format!(

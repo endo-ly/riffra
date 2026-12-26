@@ -431,10 +431,7 @@ fn native_automation(
     let parameter = spec.parameter(&parameter_id).ok_or_else(|| {
         fail(
             format!("{path}.target.parameter"),
-            format!(
-                "native effect '{}' has no parameter '{parameter_id}'",
-                spec.display_name
-            ),
+            spec.unknown_parameter(&parameter_id),
         )
     })?;
     if !parameter.automatable {
@@ -3878,6 +3875,28 @@ impl ScoreIds {
             number += 1;
         }
     }
+}
+
+/// Finds the ID of the Track `name` refers to: that ID itself, or the
+/// instrument or kit in the Score, with `:2` and so on for its later lanes.
+pub fn resolve_track<'a>(arrangement: &'a Arrangement, name: &str) -> Option<&'a str> {
+    let mut ids = arrangement.tracks.iter().map(|track| track.id.as_str());
+    ids.clone()
+        .find(|id| *id == name)
+        .or_else(|| ids.find(|id| id.strip_prefix("score:track:") == Some(name)))
+}
+
+/// Finds the ID of the Bus `name` refers to: that ID itself, or the Bus in the
+/// Score.
+pub fn resolve_bus<'a>(arrangement: &'a Arrangement, name: &str) -> Option<&'a str> {
+    let mut ids = arrangement.mixer.buses.iter().map(|bus| bus.id.as_str());
+    ids.clone().find(|id| *id == name).or_else(|| {
+        ids.find(|id| {
+            id.strip_prefix("score:bus:")
+                .and_then(|id| id.split_once(':'))
+                .is_some_and(|(_kind, id)| id == name)
+        })
+    })
 }
 
 fn canonical_bus_id(kind: score::production::mix::BusKind, id: &str) -> String {

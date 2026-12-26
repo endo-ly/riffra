@@ -226,7 +226,7 @@ pub struct RenderRemixParams {
     #[schemars(length(min = 1))]
     pub render_id: String,
     /// Tracks of the stems Render to change; every other stem plays unchanged.
-    #[schemars(length(min = 1))]
+    #[serde(default)]
     pub tracks: Vec<RemixTrackChange>,
     /// Absolute path for a completed WAV copy outside Riffra's render store; missing parent
     /// directories are created.

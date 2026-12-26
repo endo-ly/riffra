@@ -3,4 +3,4 @@
 /**
  * Topic of the Score YAML language specification to return.
  */
-export type ScoreSpecTopic = "overview" | "structure" | "pitch" | "pattern" | "chords" | "materials" | "sections" | "instruments" | "events" | "mix" | "diagnostics";
+export type ScoreSpecTopic = "overview" | "structure" | "pitch" | "pattern" | "chords" | "materials" | "sections" | "instruments" | "effects" | "events" | "mix" | "diagnostics";

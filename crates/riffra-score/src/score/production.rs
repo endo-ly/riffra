@@ -304,12 +304,9 @@ fn parse_native(value: &Value, path: &str) -> Result<NativeSpec> {
     if let Some(values) = value.get("params") {
         for (id, value) in object(values, &format!("{path}.params"))? {
             let param_path = format!("{path}.params.{id}");
-            let parameter = spec.parameter(id).ok_or_else(|| {
-                Error::new(
-                    &param_path,
-                    format!("effect '{}' has no parameter '{id}'", spec.display_name),
-                )
-            })?;
+            let parameter = spec
+                .parameter(id)
+                .ok_or_else(|| Error::new(&param_path, spec.unknown_parameter(id)))?;
             let parsed = match parameter.unit {
                 ParameterUnit::Bool => InternalParamValue::Bool(
                     value
