@@ -4658,7 +4658,7 @@ fn parameter<'a>(report: &'a Value, id: &str) -> Result<&'a Value, String> {
         .ok_or_else(|| format!("unknown instrument parameter '{id}'"))
 }
 
-pub(super) fn validate_parameter(report: &Value, id: &str, values: &[f32]) -> Result<(), String> {
+fn validate_parameter(report: &Value, id: &str, values: &[f32]) -> Result<(), String> {
     let descriptor = parameter(report, id)?;
     let min = descriptor["min"]
         .as_f64()

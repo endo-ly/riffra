@@ -2603,6 +2603,75 @@ mix:
     }
 
     #[test]
+    fn built_in_parameter_controls_become_part_automation() {
+        use riffra_core::InstrumentControlEvent;
+
+        let root = root("built-in-parameter");
+        plugin_catalog(&root);
+        let definition = r#"{"layers":[{"id":"main","trigger":{"event":"note_on","key_min":60,"key_max":60,"velocity_min":1,"velocity_max":127}}]}"#;
+        let catalog = built_in_catalog(&root, definition);
+        let mut session = crate::score_yaml::import::tests::session_from_score(
+            CC_SCORE,
+            &root.join("source"),
+            &root,
+            crate::test_support::empty_built_in_catalog(),
+        );
+        let instrument = TrackInstrument::built_in(
+            "device:test".try_into().unwrap(),
+            "Test".into(),
+            "TEST-001".into(),
+            definition.into(),
+        )
+        .unwrap();
+        add_played_track(&mut session, "test", instrument, &[60]);
+        let clip = session
+            .arrangement
+            .midi_clips
+            .last_mut()
+            .expect("the built-in track has a clip");
+        for (index, (tick, kind)) in [
+            (
+                0,
+                InstrumentControlEventKind::ParameterChange {
+                    parameter: "macro.tone".into(),
+                    native_value: 0.0833,
+                },
+            ),
+            (
+                1920,
+                InstrumentControlEventKind::ParameterRamp {
+                    parameter: "macro.tone".into(),
+                    from_value: 0.25,
+                    to_value: 1.0,
+                    duration_ticks: 1920,
+                },
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            clip.instrument_control_events.push(InstrumentControlEvent {
+                id: format!("event:{index}"),
+                tick: TimelineTick(tick),
+                source_order: index as u32,
+                kind,
+            });
+        }
+
+        let exported = exported(&session, &root, &catalog);
+
+        assert!(exported.omissions.is_empty(), "{:?}", exported.omissions);
+        let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
+        assert_eq!(
+            document["sections"]["verse"]["parts"]["test"]["automation"]["macro.tone"],
+            "0.0833:8 0.25->1:8"
+        );
+    }
+
+    #[test]
     fn non_default_channels_are_reported() {
         let root = root("channels");
         plugin_catalog(&root);

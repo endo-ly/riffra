@@ -376,8 +376,6 @@ struct Performance {
     hits: BTreeMap<TrackId, Vec<Hit>>,
     /// Performance controls joined into ramps, in time order.
     motions: BTreeMap<TrackId, Vec<ControlMotion>>,
-    /// Parsed instrument definitions by Score track ID.
-    definitions: BTreeMap<String, Value>,
 }
 
 /// Collects the playable notes, drum hits, and performance controls of every Track.
@@ -391,7 +389,6 @@ fn performance(export: &mut Export<'_>) -> Result<Performance, ExportError> {
     let mut voices = BTreeMap::new();
     let mut hits = BTreeMap::new();
     let mut motions = BTreeMap::new();
-    let mut definitions = BTreeMap::new();
     for track in tracks {
         let rules = note_rules(catalog, data_root, track)?;
         match &track.role {
@@ -456,15 +453,11 @@ fn performance(export: &mut Export<'_>) -> Result<Performance, ExportError> {
             track.track.id.clone(),
             coalesce(&points, export.ppq, &export.sections),
         );
-        if let Some(definition) = rules {
-            definitions.insert(track.id.clone(), definition);
-        }
     }
     Ok(Performance {
         voices,
         hits,
         motions,
-        definitions,
     })
 }
 
@@ -1341,7 +1334,6 @@ fn events(
         }
         let vst3 =
             instrument_of(track.track).is_some_and(|instrument| instrument.as_vst3().is_some());
-        let definition = performance.definitions.get(&track.id);
         let mut controls: Vec<(u64, u32, InstrumentControlEventKind)> = Vec::new();
         for clip in clips_for(session, &track.track.id) {
             if clip.muted {
@@ -1428,20 +1420,20 @@ fn events(
                         }),
                     ));
                 }
+                InstrumentControlEventKind::ParameterChange { parameter, .. }
+                | InstrumentControlEventKind::ParameterRamp { parameter, .. }
+                    if vst3 =>
+                {
+                    omit(
+                        omissions,
+                        format!("track \"{}\" / parameter {parameter}", track.track.name),
+                        "the Score cannot change a VST3 instrument parameter",
+                    );
+                }
                 InstrumentControlEventKind::ParameterChange {
                     parameter,
                     native_value,
                 } => {
-                    if let Err(reason) =
-                        internal_parameter(vst3, definition, &parameter, &[native_value])
-                    {
-                        omit(
-                            omissions,
-                            format!("track \"{}\" / parameter {parameter}", track.track.name),
-                            reason,
-                        );
-                        continue;
-                    }
                     motions.push(ControlMotion {
                         tick,
                         order,
@@ -1462,16 +1454,6 @@ fn events(
                             omissions,
                             format!("track \"{}\" / control", track.track.name),
                             "a parameter ramp crosses a section boundary",
-                        );
-                        continue;
-                    }
-                    if let Err(reason) =
-                        internal_parameter(vst3, definition, &parameter, &[from_value, to_value])
-                    {
-                        omit(
-                            omissions,
-                            format!("track \"{}\" / parameter {parameter}", track.track.name),
-                            reason,
                         );
                         continue;
                     }
@@ -1542,22 +1524,6 @@ fn events(
     }
     events.sort_by_key(|(tick, order, _)| (*tick, *order));
     events.into_iter().map(|(_, _, event)| event).collect()
-}
-
-/// Validates a built-in instrument parameter event against its definition.
-fn internal_parameter(
-    vst3: bool,
-    definition: Option<&Value>,
-    parameter: &str,
-    values: &[f32],
-) -> Result<(), String> {
-    if vst3 {
-        return Err("the Score cannot change a VST3 instrument parameter".into());
-    }
-    let Some(definition) = definition else {
-        return Err("the track has no built-in instrument definition".into());
-    };
-    crate::score_yaml::import::validate_parameter(definition, parameter, values)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
