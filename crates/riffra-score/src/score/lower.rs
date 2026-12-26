@@ -1167,7 +1167,7 @@ impl Builder<'_> {
             let target_path = format!("{automation_path}.{key}");
             let target = Target::parse(key);
             self.validate_control_target(id, &target_path, target.requirement())?;
-            match value {
+            let items = match value {
                 Value::Number(_) => {
                     let from = target.value(value, &target_path)?;
                     let at = &s.start + start_offset;
@@ -1184,89 +1184,77 @@ impl Builder<'_> {
                             token: SourceToken::default(),
                         },
                     )?;
+                    continue;
                 }
-                Value::String(_) | Value::Array(_) => {
-                    let items = match value {
-                        Value::String(text) => vec![resolve::PhraseItem {
-                            text: text.clone(),
-                            path: target_path.clone(),
-                            shift: q(0, 1),
-                            source_item: 1,
-                            replaced: None,
-                        }],
-                        Value::Array(list) => list
-                            .iter()
-                            .enumerate()
-                            .map(|(index, item)| resolve::PhraseItem {
-                                text: item.as_str().expect("validated automation item").to_owned(),
-                                path: format!("{target_path}[{index}]"),
-                                shift: q(0, 1),
-                                source_item: index + 1,
-                                replaced: None,
-                            })
-                            .collect(),
-                        _ => unreachable!("validated automation value"),
-                    };
-                    let material = resolve::Phrase {
-                        items,
-                        chord_bass: false,
-                        pickup: q(0, 1),
-                    };
-                    let (cells, _) = self.expanded_cells(
-                        s,
-                        id,
-                        &material,
-                        &target_path,
-                        true,
-                        available,
-                        start_offset,
-                        true,
-                    )?;
-                    for cell in cells {
-                        let at = &s.start + start_offset + &cell.at;
-                        let position = ControlPosition::at(s, &at);
-                        let value = syntax::automation_value(&cell.token);
-                        let token = SourceToken {
-                            spelling: Some(cell.token),
-                            token_offset: Some(cell.token_offset),
-                        };
-                        let token_error = |error: Error| {
-                            located_error(
-                                &cell.source_path,
-                                &token,
-                                Some(&position),
-                                &error.message,
-                            )
-                        };
-                        let value = value.map_err(token_error)?;
-                        let (from_value, to_value, duration) = match value {
-                            syntax::AutomationValue::Hold => continue,
-                            syntax::AutomationValue::Set(value) => (value, None, q(0, 1)),
-                            syntax::AutomationValue::Ramp(from, to) => {
-                                (from, Some(to), cell.duration)
-                            }
-                        };
-                        let read = |value: &Value| {
-                            target.value(value, &cell.source_path).map_err(token_error)
-                        };
-                        let from = read(&from_value)?;
-                        let to = to_value.map(|value| read(&value)).transpose()?;
-                        self.push_motion(
-                            s,
-                            id,
-                            Motion {
-                                target: target.clone(),
-                                at,
-                                duration,
-                                from,
-                                to,
-                                path: cell.source_path,
-                                token,
-                            },
-                        )?;
-                    }
-                }
+                Value::String(text) => vec![resolve::PhraseItem {
+                    text: text.clone(),
+                    path: target_path.clone(),
+                    shift: q(0, 1),
+                    source_item: 1,
+                    replaced: None,
+                }],
+                Value::Array(list) => list
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| resolve::PhraseItem {
+                        text: item.as_str().expect("validated automation item").to_owned(),
+                        path: format!("{target_path}[{index}]"),
+                        shift: q(0, 1),
+                        source_item: index + 1,
+                        replaced: None,
+                    })
+                    .collect(),
                 _ => unreachable!("validated automation value"),
+            };
+            let material = resolve::Phrase {
+                items,
+                chord_bass: false,
+                pickup: q(0, 1),
+            };
+            let (cells, _) = self.expanded_cells(
+                s,
+                id,
+                &material,
+                &target_path,
+                true,
+                available,
+                start_offset,
+                true,
+            )?;
+            for cell in cells {
+                let at = &s.start + start_offset + &cell.at;
+                let position = ControlPosition::at(s, &at);
+                let value = syntax::automation_value(&cell.token);
+                let token = SourceToken {
+                    spelling: Some(cell.token),
+                    token_offset: Some(cell.token_offset),
+                };
+                let token_error = |error: Error| {
+                    located_error(&cell.source_path, &token, Some(&position), &error.message)
+                };
+                let value = value.map_err(token_error)?;
+                let (from_value, to_value, duration) = match value {
+                    syntax::AutomationValue::Hold => continue,
+                    syntax::AutomationValue::Set(value) => (value, None, q(0, 1)),
+                    syntax::AutomationValue::Ramp(from, to) => (from, Some(to), cell.duration),
+                };
+                let read =
+                    |value: &Value| target.value(value, &cell.source_path).map_err(token_error);
+                let from = read(&from_value)?;
+                let to = to_value.map(|value| read(&value)).transpose()?;
+                self.push_motion(
+                    s,
+                    id,
+                    Motion {
+                        target: target.clone(),
+                        at,
+                        duration,
+                        from,
+                        to,
+                        path: cell.source_path,
+                        token,
+                    },
+                )?;
             }
         }
         Ok(())
