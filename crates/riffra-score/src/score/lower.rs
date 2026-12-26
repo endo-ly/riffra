@@ -1410,9 +1410,9 @@ impl Builder<'_> {
                 || (looping && (!repeats.is_integer() || repeats < q(1, 1)))
             {
                 let message = if looping {
-                    "phrase length must match part length or divide it"
+                    "pattern length must match part length or divide it"
                 } else {
-                    "phrase length must match part length or divide it with loop"
+                    "pattern length must match part length or divide it with loop"
                 };
                 return Err(Error::new(path, message));
             }
@@ -2244,8 +2244,19 @@ impl Builder<'_> {
                 }
             }
         }
-        let mut cc_controls = Vec::new();
         for event in &self.midi_controllers {
+            if controls
+                .len()
+                .saturating_add(ramp_point_count(&event.duration))
+                > 1_000_000
+            {
+                return Err(located_error(
+                    &event.path,
+                    &event.token,
+                    Some(&event.position),
+                    "expanded score exceeds one million events",
+                ));
+            }
             let mut previous = None;
             for (at, value, terminal) in ramp_points(
                 &event.at,
@@ -2268,25 +2279,15 @@ impl Builder<'_> {
                         },
                         &event.path,
                         &event.position,
-                        2,
+                        if terminal { 1 } else { 2 },
                     )?;
                     control.spelling = event.token.spelling.clone();
                     control.token_offset = event.token.token_offset;
-                    cc_controls.push((terminal, control));
+                    controls.push(control);
                     previous = Some(value);
                 }
             }
-            if cc_controls.len() > 1_000_000 {
-                return Err(located_error(
-                    &event.path,
-                    &event.token,
-                    Some(&event.position),
-                    "expanded score exceeds one million events",
-                ));
-            }
         }
-        cc_controls.sort_by_key(|(terminal, control)| (control.tick, !*terminal));
-        controls.extend(cc_controls.into_iter().map(|(_, control)| control));
         controls.sort_by(|left, right| {
             (left.tick, left.sort_order, left.source.as_str()).cmp(&(
                 right.tick,
@@ -2564,6 +2565,14 @@ fn signed_int(v: &Value, key: &str, default: i64, path: &str) -> Result<i32> {
     })
 }
 
+/// Counts the points of a ramp without expanding it.
+fn ramp_point_count(duration: &Quarter) -> usize {
+    (duration * q(64, 1))
+        .ceil()
+        .to_usize()
+        .map_or(usize::MAX, |steps| steps.saturating_add(1))
+}
+
 struct Point<'a> {
     event: &'a Event,
     at: Quarter,
@@ -2649,8 +2658,11 @@ fn compile_lanes(
                 "event must fit within the score timeline",
             ));
         }
-        points.extend(event_points(event));
-        if points.len() > 1_000_000 {
+        let count = match &event.kind {
+            EventKind::Ready(_) => 1,
+            EventKind::Ramp(..) => ramp_point_count(&event.duration),
+        };
+        if points.len().saturating_add(count) > 1_000_000 {
             return Err(located_error(
                 &event.source,
                 &event.token,
@@ -2658,6 +2670,7 @@ fn compile_lanes(
                 "expanded score exceeds one million events",
             ));
         }
+        points.extend(event_points(event));
     }
     points.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| b.ramp_end.cmp(&a.ramp_end)));
     for Point {

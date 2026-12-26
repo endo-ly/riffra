@@ -1325,6 +1325,10 @@ fn events(
     let session = export.session;
     let tracks = &export.tracks;
     let ppq = export.ppq;
+    let song_end = export
+        .sections
+        .last()
+        .map_or(section.end_tick, |section| section.end_tick);
     let omissions = &mut export.omissions;
     let mut events: Vec<(u64, u32, Value)> = Vec::new();
     for track in tracks {
@@ -1449,11 +1453,11 @@ fn events(
                     to_value,
                     duration_ticks,
                 } => {
-                    if tick + duration_ticks > section.end_tick {
+                    if tick + duration_ticks > song_end {
                         omit(
                             omissions,
                             format!("track \"{}\" / control", track.track.name),
-                            "a parameter ramp crosses a section boundary",
+                            "a parameter ramp runs past the end of the song",
                         );
                         continue;
                     }

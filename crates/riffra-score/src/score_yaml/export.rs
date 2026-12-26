@@ -2603,7 +2603,7 @@ mix:
     }
 
     #[test]
-    fn built_in_parameter_controls_become_part_automation() {
+    fn built_in_parameter_controls_are_written_for_their_section() {
         use riffra_core::InstrumentControlEvent;
 
         let root = root("built-in-parameter");
@@ -2611,7 +2611,12 @@ mix:
         let definition = r#"{"layers":[{"id":"main","trigger":{"event":"note_on","key_min":60,"key_max":60,"velocity_min":1,"velocity_max":127}}]}"#;
         let catalog = built_in_catalog(&root, definition);
         let mut session = crate::score_yaml::import::tests::session_from_score(
-            CC_SCORE,
+            &CC_SCORE
+                .replace(
+                    r#""tonic":"C"}]"#,
+                    r#""tonic":"C"},{"section":"tail","bars":1,"tonic":"C"}]"#,
+                )
+                .replace(r#""sections":{"#, r#""sections":{"tail":{},"#),
             &root.join("source"),
             &root,
             crate::test_support::empty_built_in_catalog(),
@@ -2646,6 +2651,15 @@ mix:
                     duration_ticks: 1920,
                 },
             ),
+            (
+                1920,
+                InstrumentControlEventKind::ParameterRamp {
+                    parameter: "macro.wide".into(),
+                    from_value: 0.0,
+                    to_value: 1.0,
+                    duration_ticks: 3840,
+                },
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -2668,6 +2682,18 @@ mix:
         assert_eq!(
             document["sections"]["verse"]["parts"]["test"]["automation"]["macro.tone"],
             "0.0833:8 0.25->1:8"
+        );
+        assert_eq!(
+            document["sections"]["verse"]["events"],
+            serde_json::json!([{
+                "kind": "automation",
+                "instrument": "test",
+                "parameter": "macro.wide",
+                "at": {"bar": 1, "step": 9},
+                "from_value": 0.0,
+                "to_value": 1.0,
+                "duration_quarters": "4",
+            }])
         );
     }
 

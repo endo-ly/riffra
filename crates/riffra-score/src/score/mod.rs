@@ -380,6 +380,7 @@ pub struct PerformanceControl {
     pub(crate) tick: u64,
     pub at_quarters: String,
     pub(crate) kind: PerformanceControlKind,
+    /// Position among the controls of one tick; the ends of earlier controls come first.
     pub(crate) sort_order: u8,
     pub(crate) path: String,
     pub(crate) section: String,
@@ -390,6 +391,13 @@ pub struct PerformanceControl {
     pub(crate) column: usize,
     pub(crate) token_offset: Option<usize>,
     pub(crate) spelling: Option<String>,
+}
+
+impl PerformanceControl {
+    /// Whether this control finishes an earlier one rather than starting a new value.
+    pub(crate) fn ends_earlier_control(&self) -> bool {
+        self.sort_order < 2
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1645,7 +1653,7 @@ mod tests {
         assert_eq!(error.path, "sections.a.parts.main");
         assert_eq!(
             error.message,
-            "phrase length must match part length or divide it"
+            "pattern length must match part length or divide it"
         );
     }
 
@@ -1831,6 +1839,19 @@ mod tests {
         let error = compile(&doc.to_string()).unwrap_err();
         assert_eq!(error.path, "sections.a.events[0]");
         assert_eq!(error.message, "overlapping dynamics for instrument");
+    }
+
+    #[test]
+    fn ramps_beyond_the_event_limit_are_rejected() {
+        let mut doc = expression_document();
+        doc["form"][0]["bars"] = 4_000.into();
+        doc["sections"]["a"] = json!({"events":[{"kind":"automation","instrument":"lead","at":{"bar":1,"step":1},"duration_quarters":16_000,"control":"pitch_bend","from_value":0,"to_value":1}]});
+        doc["instruments"]["lead"] = json!({"source":{"vst3":{"plugin":"Synth"}}});
+        for control in ["pitch_bend", "cc:74"] {
+            doc["sections"]["a"]["events"][0]["control"] = control.into();
+            let error = compile(&doc.to_string()).unwrap_err();
+            assert_eq!(error.message, "expanded score exceeds one million events");
+        }
     }
 
     #[test]
