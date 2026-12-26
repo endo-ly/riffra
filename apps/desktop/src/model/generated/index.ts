@@ -455,7 +455,6 @@ export type { ScoreSource } from './ScoreSource';
 export type { ScoreSpec } from './ScoreSpec';
 export type { ScoreSpecParams } from './ScoreSpecParams';
 export type { ScoreSpecTopic } from './ScoreSpecTopic';
-export type { ScoreSpecTopicSummary } from './ScoreSpecTopicSummary';
 export type { ScoreSummary } from './ScoreSummary';
 export type { ScoreSyncState } from './ScoreSyncState';
 export type { ScoreSyncStatus } from './ScoreSyncStatus';

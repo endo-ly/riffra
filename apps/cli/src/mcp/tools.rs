@@ -134,7 +134,7 @@ pub(crate) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "score",
-        description: "Read or write Score YAML. spec returns the Score YAML language specification by topic (omit topic for a minimal template and topic index). validate diagnoses syntax, library references, VST3 sources, state, kits, audio, mix routing, and automation; inspect returns the expanded sections, instruments, lanes, tracks, kits, effects, buses, sends, sidechains, automation, audio clips, and events. None of these actions change a Project or create persistent assets.",
+        description: "Read or write Score YAML. spec returns the chapters of the Score YAML language specification listed in topics as Markdown (omit topics for a minimal template and the topic list). validate diagnoses syntax, library references, VST3 sources, state, kits, audio, mix routing, and automation; inspect returns the expanded sections, instruments, lanes, tracks, kits, effects, buses, sends, sidechains, automation, audio clips, and events. None of these actions change a Project or create persistent assets.",
         actions: &[
             action("spec", "score.spec"),
             action("validate", "score.validate"),
