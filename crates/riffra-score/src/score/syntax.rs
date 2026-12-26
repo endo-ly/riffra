@@ -706,6 +706,37 @@ impl PatternParser<'_> {
     }
 }
 
+pub(super) enum AutomationValue {
+    Hold,
+    Set(serde_json::Value),
+    Ramp(serde_json::Value, serde_json::Value),
+}
+
+fn automation_number(text: &str) -> Result<serde_json::Value> {
+    serde_json::from_str::<serde_json::Number>(text)
+        .map(serde_json::Value::Number)
+        .map_err(|_| Error::new("", "invalid automation value"))
+}
+
+pub(super) fn automation_value(token: &str) -> Result<AutomationValue> {
+    if token == "-" {
+        return Ok(AutomationValue::Hold);
+    }
+    if token == "." {
+        return Err(Error::new(
+            "",
+            "use - to hold an automation value instead of .",
+        ));
+    }
+    match token.split_once("->") {
+        Some((from, to)) => Ok(AutomationValue::Ramp(
+            automation_number(from)?,
+            automation_number(to)?,
+        )),
+        None => Ok(AutomationValue::Set(automation_number(token)?)),
+    }
+}
+
 fn token_length(text: &str) -> Result<Quarter> {
     if text.is_empty() || !text.bytes().all(|c| c.is_ascii_digit() || c == b'/') {
         return Err(Error::new(

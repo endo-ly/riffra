@@ -38,16 +38,115 @@ struct Section {
     swing: Option<super::time::Swing>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ControlTargetRequirement {
+    Common,
+    BuiltInOnly,
+    Vst3OrKit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PerformanceTarget {
+    PitchBend,
+    ModWheel,
+    Aftertouch,
+}
+
+impl PerformanceTarget {
+    fn event(self, value: f32) -> MusicalEvent {
+        match self {
+            Self::PitchBend => MusicalEvent::PitchBend { tick: 0, value },
+            Self::ModWheel => MusicalEvent::ModWheel { tick: 0, value },
+            Self::Aftertouch => MusicalEvent::Aftertouch { tick: 0, value },
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Target {
+    Performance(PerformanceTarget),
+    Cc(u8),
+    Parameter(String),
+}
+
+impl Target {
+    fn parse(name: &str) -> Self {
+        match name {
+            "pitch_bend" => Self::Performance(PerformanceTarget::PitchBend),
+            "mod_wheel" => Self::Performance(PerformanceTarget::ModWheel),
+            "aftertouch" => Self::Performance(PerformanceTarget::Aftertouch),
+            _ => match name.strip_prefix("cc:") {
+                Some(_) => Self::Cc(super::cc_number(name).expect("validated cc target")),
+                None => Self::Parameter(name.to_owned()),
+            },
+        }
+    }
+
+    fn requirement(&self) -> ControlTargetRequirement {
+        match self {
+            Self::Cc(_) => ControlTargetRequirement::Vst3OrKit,
+            Self::Parameter(_) => ControlTargetRequirement::BuiltInOnly,
+            Self::Performance(_) => ControlTargetRequirement::Common,
+        }
+    }
+
+    fn value(&self, value: &Value, path: &str) -> Result<f32> {
+        match self {
+            Self::Cc(_) => {
+                let number = value
+                    .as_i64()
+                    .and_then(|number| u8::try_from(number).ok())
+                    .filter(|number| *number <= 127)
+                    .ok_or_else(|| Error::new(path, "cc value must be an integer 0..127"))?;
+                Ok(f32::from(number))
+            }
+            Self::Parameter(_) => number(value, path)?
+                .to_f32()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| Error::new(path, "parameter value must be finite")),
+            Self::Performance(target) => {
+                let number = number(value, path)?;
+                let min = if matches!(target, PerformanceTarget::PitchBend) {
+                    -1.0
+                } else {
+                    0.0
+                };
+                if !(min..=1.0).contains(&number) {
+                    return Err(Error::new(
+                        path,
+                        "control value is outside its allowed range",
+                    ));
+                }
+                number
+                    .to_f32()
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| Error::new(path, "control value is outside its allowed range"))
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+enum EventKind {
+    Ready(MusicalEvent),
+    Ramp(PerformanceTarget, f32, f32),
+}
+
+#[derive(Clone, Default)]
+struct SourceToken {
+    spelling: Option<String>,
+    token_offset: Option<usize>,
+}
+
 #[derive(Clone)]
 struct Event {
     id: String,
     at: Quarter,
     duration: Quarter,
-    kind: MusicalEvent,
+    kind: EventKind,
     source: String,
     trigger: bool,
-    spelling: Option<String>,
-    token_offset: Option<usize>,
+    token: SourceToken,
     source_bar: Option<usize>,
     velocity: i64,
 }
@@ -81,35 +180,36 @@ struct ArticulationInterval {
     position: ControlPosition,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MidiControllerKind {
-    Single,
-    Automation,
-}
-
 struct MidiControllerEvent {
     source: String,
     number: u8,
-    value: u8,
+    from: u8,
+    to: u8,
     at: Quarter,
+    duration: Quarter,
     path: String,
-    kind: MidiControllerKind,
     position: ControlPosition,
+    token: SourceToken,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ControlTargetRequirement {
-    Common,
-    BuiltInOnly,
-    Vst3OrKit,
-}
-
-struct MidiControllerRamp {
+struct MidiInterval<'a> {
     source: String,
     number: u8,
-    start: Quarter,
+    start: &'a Quarter,
     end: Quarter,
+    path: &'a str,
+    token: &'a SourceToken,
+    position: Option<&'a ControlPosition>,
+}
+
+struct Motion {
+    target: Target,
+    at: Quarter,
+    duration: Quarter,
+    from: f32,
+    to: Option<f32>,
     path: String,
+    token: SourceToken,
 }
 
 struct Builder<'a> {
@@ -118,13 +218,11 @@ struct Builder<'a> {
     events: Vec<Event>,
     articulation_intervals: Vec<ArticulationInterval>,
     midi_controllers: Vec<MidiControllerEvent>,
-    midi_ramps: Vec<MidiControllerRamp>,
     harmony: Vec<(Quarter, Option<syntax::Chord>, i32, Quarter)>,
     gate: Quarter,
     octave: i32,
     transforms: Vec<(Quarter, Value, String)>,
     dynamics: Vec<(String, Quarter, Quarter, i64, i64, String)>,
-    control_ramps: Vec<(String, String, Quarter, Quarter, String)>,
     warnings: Vec<super::ScoreWarning>,
     pedal_instruments: BTreeSet<String>,
 }
@@ -163,13 +261,11 @@ pub(super) fn lower(
         events: Vec::new(),
         articulation_intervals: Vec::new(),
         midi_controllers: Vec::new(),
-        midi_ramps: Vec::new(),
         harmony: Vec::new(),
         gate,
         octave,
         transforms: Vec::new(),
         dynamics: Vec::new(),
-        control_ramps: Vec::new(),
         warnings: Vec::new(),
         pedal_instruments: BTreeSet::new(),
     };
@@ -198,9 +294,7 @@ pub(super) fn lower(
         builder.transform(section, &value, &path)?;
     }
     builder.apply_dynamics()?;
-    builder.validate_control_ramps()?;
     builder.offset_timing(&start)?;
-    builder.validate_control_targets()?;
     builder.validate_controls()?;
     let timeline = compile_timeline(
         meta,
@@ -213,7 +307,7 @@ pub(super) fn lower(
     )?;
     let performance_controls = builder.resolve_performance_controls(&start, &timeline)?;
     let warnings = std::mem::take(&mut builder.warnings);
-    let lanes = compile_lanes(builder.events, &timeline, &start, doc, controls)?;
+    let lanes = compile_lanes(&builder.events, &timeline, &start, doc, controls)?;
     let occurrences = inspect_sections(&sections, &builder.harmony, &timeline)?;
     Ok(ScorePlan {
         source: super::Source::default(),
@@ -256,18 +350,6 @@ fn expand_declared_events(doc: &Value, builder: &mut Builder<'_>) -> Result<()> 
         }
     }
     Ok(())
-}
-
-fn event_tick(event: &MusicalEvent) -> u64 {
-    match event {
-        MusicalEvent::Note { tick, .. }
-        | MusicalEvent::SustainPedal { tick, .. }
-        | MusicalEvent::PitchBend { tick, .. }
-        | MusicalEvent::ModWheel { tick, .. }
-        | MusicalEvent::Aftertouch { tick, .. }
-        | MusicalEvent::ParameterChange { tick, .. }
-        | MusicalEvent::ParameterRamp { tick, .. } => *tick,
-    }
 }
 
 struct PitchSettings {
@@ -407,23 +489,6 @@ impl Builder<'_> {
         }
     }
 
-    fn validate_control_targets(&self) -> Result<()> {
-        for event in &self.events {
-            let requirement = match &event.kind {
-                MusicalEvent::Note { .. } => continue,
-                MusicalEvent::ParameterChange { .. } | MusicalEvent::ParameterRamp { .. } => {
-                    ControlTargetRequirement::BuiltInOnly
-                }
-                MusicalEvent::SustainPedal { .. }
-                | MusicalEvent::PitchBend { .. }
-                | MusicalEvent::ModWheel { .. }
-                | MusicalEvent::Aftertouch { .. } => ControlTargetRequirement::Common,
-            };
-            self.validate_control_target(&event.id, &event.source, requirement)?;
-        }
-        Ok(())
-    }
-
     fn relative_velocity(&self, value: &Value, base: i64, path: &str) -> Result<i64> {
         if let Some(text) = value.as_str() {
             let delta: i64 = text
@@ -438,17 +503,20 @@ impl Builder<'_> {
         Ok(velocity)
     }
 
-    fn push_control(
+    fn push_event(
         &mut self,
         id: &str,
         at: Quarter,
         duration: Quarter,
-        kind: MusicalEvent,
+        kind: EventKind,
         path: &str,
+        token: SourceToken,
     ) -> Result<()> {
         if self.events.len() >= 1_000_000 {
-            return Err(Error::new(
+            return Err(located_error(
                 path,
+                &token,
+                None,
                 "expanded score exceeds one million events",
             ));
         }
@@ -459,12 +527,103 @@ impl Builder<'_> {
             kind,
             source: path.into(),
             trigger: false,
-            spelling: None,
-            token_offset: None,
+            token,
             source_bar: None,
             velocity: 0,
         });
         Ok(())
+    }
+
+    fn push_control(
+        &mut self,
+        id: &str,
+        at: Quarter,
+        duration: Quarter,
+        kind: MusicalEvent,
+        path: &str,
+    ) -> Result<()> {
+        self.push_event(
+            id,
+            at,
+            duration,
+            EventKind::Ready(kind),
+            path,
+            SourceToken::default(),
+        )
+    }
+
+    fn push_motion(&mut self, s: &Section, id: &str, motion: Motion) -> Result<()> {
+        match motion.target {
+            Target::Cc(number) => {
+                let from = motion.from.to_u8().expect("validated cc value");
+                let to = motion
+                    .to
+                    .unwrap_or(motion.from)
+                    .to_u8()
+                    .expect("validated cc value");
+                if self.midi_controllers.len() >= 1_000_000 {
+                    return Err(located_error(
+                        &motion.path,
+                        &motion.token,
+                        None,
+                        "expanded score exceeds one million events",
+                    ));
+                }
+                let position = ControlPosition::at(s, &motion.at);
+                self.midi_controllers.push(MidiControllerEvent {
+                    source: id.into(),
+                    number,
+                    from,
+                    to,
+                    at: motion.at,
+                    duration: motion.duration,
+                    path: motion.path,
+                    position,
+                    token: motion.token,
+                });
+                Ok(())
+            }
+            Target::Parameter(parameter) => {
+                let kind = if let Some(to) = motion.to {
+                    MusicalEvent::ParameterRamp {
+                        tick: 0,
+                        duration_ticks: 0,
+                        parameter,
+                        from_value: motion.from,
+                        to_value: to,
+                    }
+                } else {
+                    MusicalEvent::ParameterChange {
+                        tick: 0,
+                        parameter,
+                        native_value: motion.from,
+                    }
+                };
+                self.push_event(
+                    id,
+                    motion.at,
+                    motion.duration,
+                    EventKind::Ready(kind),
+                    &motion.path,
+                    motion.token,
+                )
+            }
+            Target::Performance(target) => {
+                let kind = if let Some(to) = motion.to {
+                    EventKind::Ramp(target, motion.from, to)
+                } else {
+                    EventKind::Ready(target.event(motion.from))
+                };
+                self.push_event(
+                    id,
+                    motion.at,
+                    motion.duration,
+                    kind,
+                    &motion.path,
+                    motion.token,
+                )
+            }
+        }
     }
 
     fn pitch_settings(
@@ -522,22 +681,31 @@ impl Builder<'_> {
             std::collections::BTreeMap::new();
         for event in &self.events {
             let key = match &event.kind {
-                MusicalEvent::Note { .. } => continue,
-                MusicalEvent::SustainPedal { .. } => "sustain".into(),
-                MusicalEvent::PitchBend { .. } => "bend".into(),
-                MusicalEvent::ModWheel { .. } => "wheel".into(),
-                MusicalEvent::Aftertouch { .. } => "aftertouch".into(),
-                MusicalEvent::ParameterChange { parameter, .. }
-                | MusicalEvent::ParameterRamp { parameter, .. } => format!("parameter.{parameter}"),
+                EventKind::Ready(MusicalEvent::Note { .. }) => continue,
+                EventKind::Ready(MusicalEvent::SustainPedal { .. }) => "sustain".into(),
+                EventKind::Ready(MusicalEvent::PitchBend { .. })
+                | EventKind::Ramp(PerformanceTarget::PitchBend, ..) => "bend".into(),
+                EventKind::Ready(MusicalEvent::ModWheel { .. })
+                | EventKind::Ramp(PerformanceTarget::ModWheel, ..) => "wheel".into(),
+                EventKind::Ready(MusicalEvent::Aftertouch { .. })
+                | EventKind::Ramp(PerformanceTarget::Aftertouch, ..) => "aftertouch".into(),
+                EventKind::Ready(
+                    MusicalEvent::ParameterChange { parameter, .. }
+                    | MusicalEvent::ParameterRamp { parameter, .. },
+                ) => format!("parameter.{parameter}"),
             };
             controls.entry((&event.id, key)).or_default().push(event);
         }
         for events in controls.values_mut() {
             events.sort_by(|a, b| a.at.cmp(&b.at));
             for pair in events.windows(2) {
-                if pair[0].at == pair[1].at || &pair[0].at + &pair[0].duration > pair[1].at {
-                    return Err(Error::new(
+                let first_end = &pair[0].at + &pair[0].duration;
+                let second_end = &pair[1].at + &pair[1].duration;
+                if overlaps(&pair[0].at, &first_end, &pair[1].at, &second_end) {
+                    return Err(located_error(
                         &pair[1].source,
+                        &pair[1].token,
+                        None,
                         "conflicting controls target the same instrument and parameter",
                     ));
                 }
@@ -596,16 +764,15 @@ impl Builder<'_> {
             id: id.into(),
             at,
             duration,
-            kind: MusicalEvent::Note {
+            kind: EventKind::Ready(MusicalEvent::Note {
                 tick: 0,
                 duration_ticks: 0,
                 note: u8::try_from(note).expect("range checked"),
                 velocity: 1,
-            },
+            }),
             source: path.into(),
             trigger: false,
-            spelling: None,
-            token_offset: None,
+            token: SourceToken::default(),
             source_bar: None,
             velocity,
         });
@@ -837,6 +1004,9 @@ impl Builder<'_> {
         if let Some(pedal) = part.get("pedal") {
             self.pedal(s, &id, pedal, at_bar, &start_offset, &available, path)?;
         }
+        if let Some(automation) = part.get("automation") {
+            self.part_automation(s, &id, automation, &start_offset, &available, path)?;
+        }
         Ok(())
     }
 
@@ -858,6 +1028,7 @@ impl Builder<'_> {
                 "multiple parts with pedal for the same instrument in one section",
             ));
         }
+        self.validate_control_target(id, &pedal_path, ControlTargetRequirement::Common)?;
         let interval = q(4, i64::from(s.meter.1));
         let range_bars = s.bars.len() - at_bar + 1;
         let section_end = &s.start + start_offset + length;
@@ -902,8 +1073,11 @@ impl Builder<'_> {
                                 },
                                 &pedal_path,
                             )?;
-                            self.events.last_mut().expect("pedal release").token_offset =
-                                Some(token_offset);
+                            self.events
+                                .last_mut()
+                                .expect("pedal release")
+                                .token
+                                .token_offset = Some(token_offset);
                         }
                         self.push_control(
                             id,
@@ -915,8 +1089,11 @@ impl Builder<'_> {
                             },
                             &pedal_path,
                         )?;
-                        self.events.last_mut().expect("pedal press").token_offset =
-                            Some(token_offset);
+                        self.events
+                            .last_mut()
+                            .expect("pedal press")
+                            .token
+                            .token_offset = Some(token_offset);
                         down = true;
                         previous_p = Some(at_abs);
                     }
@@ -945,8 +1122,11 @@ impl Builder<'_> {
                                 },
                                 &pedal_path,
                             )?;
-                            self.events.last_mut().expect("pedal release").token_offset =
-                                Some(token_offset);
+                            self.events
+                                .last_mut()
+                                .expect("pedal release")
+                                .token
+                                .token_offset = Some(token_offset);
                             down = false;
                         }
                     }
@@ -969,6 +1149,125 @@ impl Builder<'_> {
                 },
                 &pedal_path,
             )?;
+        }
+        Ok(())
+    }
+
+    fn part_automation(
+        &mut self,
+        s: &Section,
+        id: &str,
+        automation: &Value,
+        start_offset: &Quarter,
+        available: &Quarter,
+        path: &str,
+    ) -> Result<()> {
+        let automation_path = format!("{path}.automation");
+        for (key, value) in object(automation, &automation_path)? {
+            let target_path = format!("{automation_path}.{key}");
+            let target = Target::parse(key);
+            self.validate_control_target(id, &target_path, target.requirement())?;
+            match value {
+                Value::Number(_) => {
+                    let from = target.value(value, &target_path)?;
+                    let at = &s.start + start_offset;
+                    self.push_motion(
+                        s,
+                        id,
+                        Motion {
+                            target,
+                            at,
+                            duration: q(0, 1),
+                            from,
+                            to: None,
+                            path: target_path,
+                            token: SourceToken::default(),
+                        },
+                    )?;
+                }
+                Value::String(_) | Value::Array(_) => {
+                    let items = match value {
+                        Value::String(text) => vec![resolve::PhraseItem {
+                            text: text.clone(),
+                            path: target_path.clone(),
+                            shift: q(0, 1),
+                            source_item: 1,
+                            replaced: None,
+                        }],
+                        Value::Array(list) => list
+                            .iter()
+                            .enumerate()
+                            .map(|(index, item)| resolve::PhraseItem {
+                                text: item.as_str().expect("validated automation item").to_owned(),
+                                path: format!("{target_path}[{index}]"),
+                                shift: q(0, 1),
+                                source_item: index + 1,
+                                replaced: None,
+                            })
+                            .collect(),
+                        _ => unreachable!("validated automation value"),
+                    };
+                    let material = resolve::Phrase {
+                        items,
+                        chord_bass: false,
+                        pickup: q(0, 1),
+                    };
+                    let (cells, _) = self.expanded_cells(
+                        s,
+                        id,
+                        &material,
+                        &target_path,
+                        true,
+                        available,
+                        start_offset,
+                        true,
+                    )?;
+                    for cell in cells {
+                        let at = &s.start + start_offset + &cell.at;
+                        let position = ControlPosition::at(s, &at);
+                        let value = syntax::automation_value(&cell.token);
+                        let token = SourceToken {
+                            spelling: Some(cell.token),
+                            token_offset: Some(cell.token_offset),
+                        };
+                        let token_error = |error: Error| {
+                            located_error(
+                                &cell.source_path,
+                                &token,
+                                Some(&position),
+                                &error.message,
+                            )
+                        };
+                        let value = value.map_err(token_error)?;
+                        let (from_value, to_value, duration) = match value {
+                            syntax::AutomationValue::Hold => continue,
+                            syntax::AutomationValue::Set(value) => (value, None, q(0, 1)),
+                            syntax::AutomationValue::Ramp(from, to) => {
+                                (from, Some(to), cell.duration)
+                            }
+                        };
+                        let read = |value: &Value| {
+                            target.value(value, &cell.source_path).map_err(token_error)
+                        };
+                        let from = read(&from_value)?;
+                        let to = to_value.map(|value| read(&value)).transpose()?;
+                        self.push_motion(
+                            s,
+                            id,
+                            Motion {
+                                target: target.clone(),
+                                at,
+                                duration,
+                                from,
+                                to,
+                                path: cell.source_path,
+                                token,
+                            },
+                        )?;
+                    }
+                }
+                _ => unreachable!("validated automation value"),
+            }
         }
         Ok(())
     }
@@ -1090,8 +1389,10 @@ impl Builder<'_> {
                 )
                 .map_err(located)?;
                 let event = self.events.last_mut().expect("emitted note");
-                event.spelling = Some(token.clone());
-                event.token_offset = token_offset;
+                event.token = SourceToken {
+                    spelling: Some(token.clone()),
+                    token_offset,
+                };
                 event.source_bar = source_bar;
             }
         }
@@ -1120,10 +1421,12 @@ impl Builder<'_> {
             if (!looping && body != *available)
                 || (looping && (!repeats.is_integer() || repeats < q(1, 1)))
             {
-                return Err(Error::new(
-                    path,
-                    "phrase length must match part length or divide it with loop",
-                ));
+                let message = if looping {
+                    "phrase length must match part length or divide it"
+                } else {
+                    "phrase length must match part length or divide it with loop"
+                };
+                return Err(Error::new(path, message));
             }
             let count = if looping {
                 repeats
@@ -1394,30 +1697,6 @@ impl Builder<'_> {
             });
             return Ok(());
         }
-        if kind == "cc" {
-            let id = text_field(v, "instrument", path)?;
-            self.validate_control_target(
-                id,
-                &format!("{path}.instrument"),
-                ControlTargetRequirement::Vst3OrKit,
-            )?;
-            let source = id.to_owned();
-            let number = integer(required(v, "number", path)?, &format!("{path}.number"))?;
-            let value = integer(required(v, "value", path)?, &format!("{path}.value"))?;
-            if !(0..=127).contains(&number) || !(0..=127).contains(&value) {
-                return Err(Error::new(path, "cc number and value must be 0..127"));
-            }
-            self.midi_controllers.push(MidiControllerEvent {
-                source,
-                number: u8::try_from(number).expect("range checked"),
-                value: u8::try_from(value).expect("range checked"),
-                at: at.clone(),
-                path: path.to_owned(),
-                kind: MidiControllerKind::Single,
-                position: ControlPosition::at(s, &at),
-            });
-            return Ok(());
-        }
         if kind == "hit" {
             let velocity = optional_int(v, "velocity", section_velocity, path)?;
             let ids = match required(v, "instrument", path)? {
@@ -1438,202 +1717,87 @@ impl Builder<'_> {
             }
             return Ok(());
         }
-        if kind == "automation"
-            && let Some(control) = v.get("control").and_then(Value::as_str)
-            && let Some(number) = super::cc_number(control)
-        {
-            let id = text_field(v, "instrument", path)?;
-            self.validate_control_target(
-                id,
-                &format!("{path}.instrument"),
-                ControlTargetRequirement::Vst3OrKit,
-            )?;
-            let source = id.to_owned();
-            let from = integer(
-                required(v, "from_value", path)?,
-                &format!("{path}.from_value"),
-            )?;
-            let to = integer(required(v, "to_value", path)?, &format!("{path}.to_value"))?;
-            if !(0..=127).contains(&from) || !(0..=127).contains(&to) {
-                return Err(Error::new(path, "cc automation values must be 0..127"));
-            }
-            let end = &at + &duration;
-            if end > &s.start + &s.length {
-                return Err(Error::new(path, "automation exceeds section"));
-            }
-            self.midi_ramps.push(MidiControllerRamp {
-                source: source.clone(),
-                number,
-                start: at.clone(),
-                end: end.clone(),
-                path: path.to_owned(),
-            });
-            let position = ControlPosition::at(s, &at);
-            let mut cursor = at.clone();
-            let mut previous = None;
-            loop {
-                let value = quarter_ramp_value(
-                    &at,
-                    &end,
-                    &cursor,
-                    f32::from(i16::try_from(from).expect("range checked")),
-                    f32::from(i16::try_from(to).expect("range checked")),
-                )
-                .round()
-                .clamp(0.0, 127.0);
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let value = value as u8;
-                if previous != Some(value) {
-                    if self.midi_controllers.len() >= 1_000_000 {
-                        return Err(Error::new(
-                            path,
-                            "expanded score exceeds one million events",
-                        ));
-                    }
-                    self.midi_controllers.push(MidiControllerEvent {
-                        source: source.clone(),
-                        number,
-                        value,
-                        at: cursor.clone(),
-                        path: path.to_owned(),
-                        kind: MidiControllerKind::Automation,
-                        position: position.clone(),
-                    });
-                    previous = Some(value);
-                }
-                if cursor == end {
-                    break;
-                }
-                cursor = (cursor + q(1, 64)).min(end.clone());
-            }
-            return Ok(());
-        }
-
         let id = text_field(v, "instrument", path)?.to_owned();
-        let native = |key: &str| -> Result<f32> {
-            let n = number(required(v, key, path)?, path)?;
-            #[allow(clippy::cast_possible_truncation)]
-            let n = n as f32;
-            if !n.is_finite() {
-                return Err(Error::new(path, "parameter value must be finite"));
-            }
-            Ok(n)
-        };
-        let control_value = |key: &str| -> Result<f32> {
-            let n = number(required(v, key, path)?, path)?;
-            if !(if kind == "pitch_bend" { -1.0 } else { 0.0 }..=1.0).contains(&n) {
-                return Err(Error::new(
-                    path,
-                    "control value is outside its allowed range",
-                ));
-            }
-            #[allow(clippy::cast_possible_truncation)]
-            let value = n as f32;
-            Ok(value)
-        };
-        if kind == "automation" && v.get("control").is_some() {
-            let control = text_field(v, "control", path)?;
+        if kind == "sustain" {
+            let down = required(v, "down", path)?
+                .as_bool()
+                .ok_or_else(|| Error::new(path, "down must be boolean"))?;
             self.validate_control_target(
                 &id,
                 &format!("{path}.instrument"),
                 ControlTargetRequirement::Common,
             )?;
-            let min = if control == "pitch_bend" { -1.0 } else { 0.0 };
-            let from = native("from_value")?;
-            let to = native("to_value")?;
-            if !(min..=1.0).contains(&number(required(v, "from_value", path)?, path)?)
-                || !(min..=1.0).contains(&number(required(v, "to_value", path)?, path)?)
-            {
-                return Err(Error::new(
-                    path,
-                    "automation control values outside allowed range",
-                ));
-            }
-            let end = &at + &duration;
-            if end > &s.start + &s.length {
+            return self.push_control(
+                &id,
+                at,
+                q(0, 1),
+                MusicalEvent::SustainPedal { tick: 0, down },
+                path,
+            );
+        }
+        if kind == "automation" {
+            let target = match v.get("control") {
+                Some(_) => Target::parse(text_field(v, "control", path)?),
+                None => Target::Parameter(text_field(v, "parameter", path)?.to_owned()),
+            };
+            let from = target.value(
+                required(v, "from_value", path)?,
+                &format!("{path}.from_value"),
+            )?;
+            let to = target.value(required(v, "to_value", path)?, &format!("{path}.to_value"))?;
+            self.validate_control_target(&id, &format!("{path}.instrument"), target.requirement())?;
+            if !matches!(target, Target::Parameter(_)) && &at + &duration > &s.start + &s.length {
                 return Err(Error::new(path, "automation exceeds section"));
             }
-            self.control_ramps.push((
-                id.clone(),
-                control.to_owned(),
-                at.clone(),
-                end.clone(),
-                path.into(),
-            ));
-            let mut cursor = at.clone();
-            loop {
-                let value = quarter_ramp_value(&at, &end, &cursor, from, to);
-                let event_kind = match control {
-                    "mod_wheel" => MusicalEvent::ModWheel { tick: 0, value },
-                    "aftertouch" => MusicalEvent::Aftertouch { tick: 0, value },
-                    "pitch_bend" => MusicalEvent::PitchBend { tick: 0, value },
-                    _ => return Err(Error::new(path, "unknown automation control")),
-                };
-                self.push_control(&id, cursor.clone(), q(0, 1), event_kind, path)?;
-                if cursor == end {
-                    break;
-                }
-                cursor = (cursor + q(1, 64)).min(end.clone());
-            }
-            return Ok(());
+            return self.push_motion(
+                s,
+                &id,
+                Motion {
+                    target,
+                    at,
+                    duration,
+                    from,
+                    to: Some(to),
+                    path: path.to_owned(),
+                    token: SourceToken::default(),
+                },
+            );
         }
-        let (event_kind, event_duration) = match kind {
-            "sustain" => (
-                MusicalEvent::SustainPedal {
-                    tick: 0,
-                    down: required(v, "down", path)?
-                        .as_bool()
-                        .ok_or_else(|| Error::new(path, "down must be boolean"))?,
-                },
-                q(0, 1),
-            ),
-            "pitch_bend" => (
-                MusicalEvent::PitchBend {
-                    tick: 0,
-                    value: control_value("value")?,
-                },
-                q(0, 1),
-            ),
-            "mod_wheel" => (
-                MusicalEvent::ModWheel {
-                    tick: 0,
-                    value: control_value("value")?,
-                },
-                q(0, 1),
-            ),
-            "aftertouch" => (
-                MusicalEvent::Aftertouch {
-                    tick: 0,
-                    value: control_value("value")?,
-                },
-                q(0, 1),
-            ),
+        let (target, value_field) = match kind {
+            "pitch_bend" => (Target::Performance(PerformanceTarget::PitchBend), "value"),
+            "mod_wheel" => (Target::Performance(PerformanceTarget::ModWheel), "value"),
+            "aftertouch" => (Target::Performance(PerformanceTarget::Aftertouch), "value"),
             "parameter_change" => (
-                MusicalEvent::ParameterChange {
-                    tick: 0,
-                    parameter: text_field(v, "parameter", path)?.into(),
-                    native_value: native("native_value")?,
-                },
-                q(0, 1),
+                Target::Parameter(text_field(v, "parameter", path)?.to_owned()),
+                "native_value",
             ),
-            "automation" => (
-                MusicalEvent::ParameterRamp {
-                    tick: 0,
-                    duration_ticks: 0,
-                    parameter: text_field(v, "parameter", path)?.into(),
-                    from_value: native("from_value")?,
-                    to_value: native("to_value")?,
-                },
-                duration.clone(),
-            ),
+            "cc" => {
+                let path_number = format!("{path}.number");
+                let number = integer(required(v, "number", path)?, &path_number)?;
+                let number = u8::try_from(number)
+                    .ok()
+                    .filter(|number| *number <= 127)
+                    .ok_or_else(|| Error::new(&path_number, "cc number must be 0..127"))?;
+                (Target::Cc(number), "value")
+            }
             _ => return Err(Error::new(path, "unknown event kind")),
         };
-        let requirement = match kind {
-            "parameter_change" | "automation" => ControlTargetRequirement::BuiltInOnly,
-            _ => ControlTargetRequirement::Common,
-        };
-        self.validate_control_target(&id, &format!("{path}.instrument"), requirement)?;
-        self.push_control(&id, at.clone(), event_duration, event_kind, path)
+        let value_path = format!("{path}.{value_field}");
+        let value = target.value(required(v, value_field, path)?, &value_path)?;
+        self.validate_control_target(&id, &format!("{path}.instrument"), target.requirement())?;
+        self.push_motion(
+            s,
+            &id,
+            Motion {
+                target,
+                at,
+                duration: q(0, 1),
+                from: value,
+                to: None,
+                path: path.to_owned(),
+                token: SourceToken::default(),
+            },
+        )
     }
 
     fn apply_dynamics(&mut self) -> Result<()> {
@@ -1647,7 +1811,7 @@ impl Builder<'_> {
                 if event.id == *id
                     && event.at >= *start
                     && event.at < *end
-                    && matches!(event.kind, MusicalEvent::Note { .. })
+                    && matches!(event.kind, EventKind::Ready(MusicalEvent::Note { .. }))
                 {
                     let delta = q(*from, 1) + (&event.at - start) / (end - start) * q(to - from, 1);
                     event.velocity += delta.round().to_i64().expect("bounded dynamics");
@@ -1656,7 +1820,7 @@ impl Builder<'_> {
         }
         let mut warnings = Vec::new();
         for event in &mut self.events {
-            if matches!(event.kind, MusicalEvent::Note { .. })
+            if matches!(event.kind, EventKind::Ready(MusicalEvent::Note { .. }))
                 && !(1..=127).contains(&event.velocity)
             {
                 let clamped = event.velocity.clamp(1, 127);
@@ -1679,12 +1843,14 @@ impl Builder<'_> {
             };
             event.at += rational(offset, &path)? / q(4, 1);
             if event.at < q(0, 1) || event.at >= *end {
-                return Err(Error::new(
+                return Err(located_error(
                     &event.source,
+                    &event.token,
+                    None,
                     "timing offset places event outside score",
                 ));
             }
-            if matches!(event.kind, MusicalEvent::Note { .. }) {
+            if matches!(event.kind, EventKind::Ready(MusicalEvent::Note { .. })) {
                 event.duration = event.duration.clone().min(end - &event.at);
             }
         }
@@ -1716,27 +1882,11 @@ impl Builder<'_> {
             };
             event.at += rational(offset, &path)? / q(4, 1);
             if event.at < q(0, 1) || event.at > *end {
-                return Err(Error::new(
+                return Err(located_error(
                     &event.path,
+                    &event.token,
+                    Some(&event.position),
                     "timing offset places cc outside score",
-                ));
-            }
-        }
-        for ramp in &mut self.midi_ramps {
-            let path = format!("instruments.{}.timing_offset_steps", ramp.source);
-            let Some(offset) = self.doc["instruments"]
-                .get(&ramp.source)
-                .and_then(|instrument| instrument.get("timing_offset_steps"))
-            else {
-                continue;
-            };
-            let offset = rational(offset, &path)? / q(4, 1);
-            ramp.start += &offset;
-            ramp.end += &offset;
-            if ramp.start < q(0, 1) || ramp.end > *end {
-                return Err(Error::new(
-                    &ramp.path,
-                    "timing offset places cc automation outside score",
                 ));
             }
         }
@@ -1757,7 +1907,9 @@ impl Builder<'_> {
             ))
         });
         for pair in intervals.windows(2) {
-            if pair[0].source == pair[1].source && pair[1].start < pair[0].end {
+            if pair[0].source == pair[1].source
+                && overlaps(&pair[0].start, &pair[0].end, &pair[1].start, &pair[1].end)
+            {
                 return Err(Error::new(
                     &pair[1].path,
                     "articulation intervals overlap for the same source",
@@ -1772,26 +1924,57 @@ impl Builder<'_> {
                 .cloned()
                 .unwrap_or_else(|| id.to_owned())
         };
-        let mut existing = Vec::new();
+        let mut midi_intervals = Vec::new();
         for event in &self.events {
-            let number = match event.kind {
-                MusicalEvent::ModWheel { .. } => 1,
-                MusicalEvent::SustainPedal { .. } => 64,
+            let number = match &event.kind {
+                EventKind::Ready(MusicalEvent::ModWheel { .. })
+                | EventKind::Ramp(PerformanceTarget::ModWheel, ..) => 1,
+                EventKind::Ready(MusicalEvent::SustainPedal { .. }) => 64,
                 _ => continue,
             };
-            existing.push((
-                physical(&event.id),
+            midi_intervals.push(MidiInterval {
+                source: physical(&event.id),
                 number,
-                event.at.clone(),
-                event.source.as_str(),
+                start: &event.at,
+                end: &event.at + &event.duration,
+                path: &event.source,
+                token: &event.token,
+                position: None,
+            });
+        }
+        for event in &self.midi_controllers {
+            midi_intervals.push(MidiInterval {
+                source: physical(&event.source),
+                number: event.number,
+                start: &event.at,
+                end: &event.at + &event.duration,
+                path: &event.path,
+                token: &event.token,
+                position: Some(&event.position),
+            });
+        }
+        midi_intervals.sort_by(|left, right| {
+            (left.source.as_str(), left.number, left.start).cmp(&(
+                right.source.as_str(),
+                right.number,
+                right.start,
+            ))
+        });
+        for pair in midi_intervals.windows(2) {
+            if pair[0].source != pair[1].source || pair[0].number != pair[1].number {
+                continue;
+            }
+            if !overlaps(pair[0].start, &pair[0].end, pair[1].start, &pair[1].end) {
+                continue;
+            }
+            let interval = &pair[1];
+            return Err(located_error(
+                interval.path,
+                interval.token,
+                interval.position,
+                "conflicting controls target the same instrument and parameter",
             ));
         }
-        let existing_ramps = self
-            .control_ramps
-            .iter()
-            .filter(|(_, control, _, _, _)| control == "mod_wheel")
-            .map(|(id, _, start, end, path)| (physical(id), 1, start, end, path.as_str()))
-            .collect::<Vec<_>>();
 
         for interval in &intervals {
             let control =
@@ -1799,151 +1982,48 @@ impl Builder<'_> {
             let ArticulationControl::Controller { number, .. } = control else {
                 continue;
             };
-            for event in &self.midi_controllers {
-                if event.source == interval.source
-                    && event.number == number
-                    && event.at >= interval.start
-                    && event.at < interval.end
-                {
-                    return Err(Error::new(
-                        &event.path,
-                        "cc conflicts with an articulation interval",
-                    ));
+            for midi in &midi_intervals {
+                if midi.source != interval.source || midi.number != number {
+                    continue;
                 }
-            }
-            for ramp in &self.midi_ramps {
-                if ramp.source == interval.source
-                    && ramp.number == number
-                    && ramp.start < interval.end
-                    && interval.start < ramp.end
-                {
-                    return Err(Error::new(
-                        &ramp.path,
-                        "cc automation conflicts with an articulation interval",
-                    ));
+                if !overlaps(&interval.start, &interval.end, midi.start, &midi.end) {
+                    continue;
                 }
-            }
-            for (source, existing_number, at, path) in &existing {
-                if source == &interval.source
-                    && *existing_number == number
-                    && at >= &interval.start
-                    && at < &interval.end
-                {
-                    return Err(Error::new(
-                        *path,
-                        "performance control conflicts with an articulation interval",
-                    ));
-                }
-            }
-            for (source, existing_number, start, end, path) in &existing_ramps {
-                if source == &interval.source
-                    && *existing_number == number
-                    && *start < &interval.end
-                    && &interval.start < *end
-                {
-                    return Err(Error::new(
-                        *path,
-                        "performance control automation conflicts with an articulation interval",
-                    ));
-                }
+                return if midi.start >= &interval.start {
+                    Err(located_error(
+                        midi.path,
+                        midi.token,
+                        midi.position,
+                        "control conflicts with an articulation interval",
+                    ))
+                } else {
+                    Err(located_error(
+                        &interval.path,
+                        &SourceToken::default(),
+                        Some(&interval.position),
+                        "control conflicts with an articulation interval",
+                    ))
+                };
             }
         }
 
-        let mut positions: BTreeMap<(&str, u8, &Quarter), &str> = BTreeMap::new();
-        for event in &self.midi_controllers {
-            if positions
-                .insert((&event.source, event.number, &event.at), &event.path)
-                .is_some()
-            {
-                return Err(Error::new(
-                    &event.path,
-                    "duplicate cc value at the same source and tick",
+        let make = |source: &str,
+                    at: &Quarter,
+                    kind: PerformanceControlKind,
+                    path: &str,
+                    position: &ControlPosition,
+                    sort_order: u8|
+         -> Result<PerformanceControl> {
+            let tick = tick(at, timeline.ticks_per_beat)?;
+            if tick > timeline.length_ticks {
+                return Err(located_error(
+                    path,
+                    &SourceToken::default(),
+                    Some(position),
+                    "performance control exceeds score",
                 ));
             }
-            if event.kind == MidiControllerKind::Single {
-                for ramp in &self.midi_ramps {
-                    if ramp.source == event.source
-                        && ramp.number == event.number
-                        && event.at >= ramp.start
-                        && event.at <= ramp.end
-                    {
-                        return Err(Error::new(&event.path, "cc conflicts with cc automation"));
-                    }
-                }
-            }
-            for (source, number, at, path) in &existing {
-                if source == &event.source && *number == event.number && at == &event.at {
-                    return Err(Error::new(
-                        *path,
-                        "existing performance control conflicts with cc",
-                    ));
-                }
-            }
-            for (source, number, start, end, path) in &existing_ramps {
-                if source == &event.source
-                    && *number == event.number
-                    && &event.at >= *start
-                    && &event.at <= *end
-                {
-                    return Err(Error::new(
-                        *path,
-                        "existing performance control automation conflicts with cc",
-                    ));
-                }
-            }
-        }
-        for (index, ramp) in self.midi_ramps.iter().enumerate() {
-            for other in &self.midi_ramps[index + 1..] {
-                if ramp.source == other.source
-                    && ramp.number == other.number
-                    && ramp.start <= other.end
-                    && other.start <= ramp.end
-                {
-                    return Err(Error::new(
-                        &other.path,
-                        "overlapping cc automation intervals",
-                    ));
-                }
-            }
-            for (source, number, at, path) in &existing {
-                if source == &ramp.source
-                    && *number == ramp.number
-                    && at >= &ramp.start
-                    && at <= &ramp.end
-                {
-                    return Err(Error::new(
-                        *path,
-                        "existing performance control conflicts with cc automation",
-                    ));
-                }
-            }
-            for (source, number, start, end, path) in &existing_ramps {
-                if source == &ramp.source
-                    && *number == ramp.number
-                    && *start <= &ramp.end
-                    && &ramp.start <= *end
-                {
-                    return Err(Error::new(
-                        *path,
-                        "existing performance control automation conflicts with cc automation",
-                    ));
-                }
-            }
-        }
-
-        let mut controls = Vec::new();
-        let mut push = |source: &str,
-                        at: Quarter,
-                        kind: PerformanceControlKind,
-                        path: &str,
-                        position: &ControlPosition,
-                        sort_order: u8|
-         -> Result<()> {
-            let tick = tick(&at, timeline.ticks_per_beat)?;
-            if tick > timeline.length_ticks {
-                return Err(Error::new(path, "performance control exceeds score"));
-            }
-            controls.push(PerformanceControl {
+            Ok(PerformanceControl {
                 source: source.to_owned(),
                 tick,
                 at_quarters: at.to_string(),
@@ -1956,9 +2036,11 @@ impl Builder<'_> {
                 step: position.step.clone(),
                 line: 0,
                 column: 0,
-            });
-            Ok(())
+                token_offset: None,
+                spelling: None,
+            })
         };
+        let mut controls = Vec::new();
         let mut baselines = BTreeSet::<String>::new();
         for interval in &intervals {
             let control =
@@ -1994,9 +2076,9 @@ impl Builder<'_> {
                     "latch articulation requires a default key switch",
                 ));
             };
-            push(
+            controls.push(make(
                 &source,
-                q(0, 1),
+                &q(0, 1),
                 PerformanceControlKind::KeySwitch {
                     note,
                     mode: KeySwitchMode::Latch,
@@ -2005,7 +2087,7 @@ impl Builder<'_> {
                 &definition_path,
                 &ControlPosition::default(),
                 3,
-            )?;
+            )?);
         }
         for (index, interval) in intervals.iter().enumerate() {
             let control =
@@ -2054,9 +2136,9 @@ impl Builder<'_> {
                         )
                     };
                     if !same_hold(previous_control) {
-                        push(
+                        controls.push(make(
                             &interval.source,
-                            press.clone(),
+                            &press,
                             PerformanceControlKind::KeySwitch {
                                 note,
                                 mode: KeySwitchMode::Hold,
@@ -2065,12 +2147,12 @@ impl Builder<'_> {
                             &interval.path,
                             &interval.position,
                             3,
-                        )?;
+                        )?);
                     }
                     if !same_hold(next_control) {
-                        push(
+                        controls.push(make(
                             &interval.source,
-                            interval.end.clone(),
+                            &interval.end,
                             PerformanceControlKind::KeySwitch {
                                 note,
                                 mode: KeySwitchMode::Hold,
@@ -2079,7 +2161,7 @@ impl Builder<'_> {
                             &interval.path,
                             &interval.position,
                             0,
-                        )?;
+                        )?);
                     }
                 }
                 ArticulationControl::KeySwitch {
@@ -2096,9 +2178,9 @@ impl Builder<'_> {
                         )
                     };
                     if !same_latch(previous_control) {
-                        push(
+                        controls.push(make(
                             &interval.source,
-                            press.clone(),
+                            &press,
                             PerformanceControlKind::KeySwitch {
                                 note,
                                 mode: KeySwitchMode::Latch,
@@ -2107,7 +2189,7 @@ impl Builder<'_> {
                             &interval.path,
                             &interval.position,
                             3,
-                        )?;
+                        )?);
                     }
                     if !next_is_key_switch && interval.end < *end {
                         let default = self.controls.articulations[&interval.source]
@@ -2124,9 +2206,9 @@ impl Builder<'_> {
                             ));
                         };
                         // Restore the latch default before a new selection at the same tick.
-                        push(
+                        controls.push(make(
                             &interval.source,
-                            interval.end.clone(),
+                            &interval.end,
                             PerformanceControlKind::KeySwitch {
                                 note,
                                 mode: KeySwitchMode::Latch,
@@ -2135,7 +2217,7 @@ impl Builder<'_> {
                             &interval.path,
                             &interval.position,
                             2,
-                        )?;
+                        )?);
                     }
                 }
                 ArticulationControl::Controller {
@@ -2143,14 +2225,14 @@ impl Builder<'_> {
                     value,
                     reset,
                 } => {
-                    push(
+                    controls.push(make(
                         &interval.source,
-                        interval.start.clone(),
+                        &interval.start,
                         PerformanceControlKind::ControlChange { number, value },
                         &interval.path,
                         &interval.position,
                         2,
-                    )?;
+                    )?);
                     let adjacent_same = matches!(
                         next_control,
                         Some(ArticulationControl::Controller {
@@ -2159,9 +2241,9 @@ impl Builder<'_> {
                         }) if next_number == number
                     );
                     if !adjacent_same {
-                        push(
+                        controls.push(make(
                             &interval.source,
-                            interval.end.clone(),
+                            &interval.end,
                             PerformanceControlKind::ControlChange {
                                 number,
                                 value: reset,
@@ -2169,69 +2251,62 @@ impl Builder<'_> {
                             &interval.path,
                             &interval.position,
                             1,
-                        )?;
+                        )?);
                     }
                 }
             }
         }
+        let mut cc_controls = Vec::new();
         for event in &self.midi_controllers {
-            push(
-                &event.source,
-                event.at.clone(),
-                PerformanceControlKind::ControlChange {
-                    number: event.number,
-                    value: event.value,
-                },
-                &event.path,
-                &event.position,
-                2,
-            )?;
+            let mut previous = None;
+            for (at, value, terminal) in ramp_points(
+                &event.at,
+                &event.duration,
+                f32::from(event.from),
+                f32::from(event.to),
+            ) {
+                let value = value
+                    .round()
+                    .clamp(0.0, 127.0)
+                    .to_u8()
+                    .expect("rounded cc value is in range");
+                if terminal || previous != Some(value) {
+                    let mut control = make(
+                        &event.source,
+                        &at,
+                        PerformanceControlKind::ControlChange {
+                            number: event.number,
+                            value,
+                        },
+                        &event.path,
+                        &event.position,
+                        2,
+                    )?;
+                    control.spelling = event.token.spelling.clone();
+                    control.token_offset = event.token.token_offset;
+                    cc_controls.push((terminal, control));
+                    previous = Some(value);
+                }
+            }
+            if cc_controls.len() > 1_000_000 {
+                return Err(located_error(
+                    &event.path,
+                    &event.token,
+                    Some(&event.position),
+                    "expanded score exceeds one million events",
+                ));
+            }
         }
+        cc_controls.sort_by_key(|(terminal, control)| (control.tick, !*terminal));
+        controls.extend(cc_controls.into_iter().map(|(_, control)| control));
         controls.sort_by(|left, right| {
-            (
-                left.tick,
-                left.sort_order,
-                left.source.as_str(),
-                left.path.as_str(),
-            )
-                .cmp(&(
-                    right.tick,
-                    right.sort_order,
-                    right.source.as_str(),
-                    right.path.as_str(),
-                ))
+            (left.tick, left.sort_order, left.source.as_str()).cmp(&(
+                right.tick,
+                right.sort_order,
+                right.source.as_str(),
+            ))
         });
         Ok(controls)
-    }
-
-    fn validate_control_ramps(&self) -> Result<()> {
-        for (id, control, start, end, path) in &self.control_ramps {
-            for event in &self.events {
-                let same = matches!(
-                    (&event.kind, control.as_str()),
-                    (MusicalEvent::ModWheel { .. }, "mod_wheel")
-                        | (MusicalEvent::Aftertouch { .. }, "aftertouch")
-                        | (MusicalEvent::PitchBend { .. }, "pitch_bend")
-                );
-                if same
-                    && event.id == *id
-                    && event.source != *path
-                    && event.at >= *start
-                    && event.at <= *end
-                {
-                    return Err(Error::new(
-                        &event.source,
-                        "control conflicts with automation interval",
-                    ));
-                }
-            }
-            for (other, kind, a, b, other_path) in &self.control_ramps {
-                if id == other && control == kind && path != other_path && start <= b && a <= end {
-                    return Err(Error::new(path, "overlapping control automation intervals"));
-                }
-            }
-        }
-        Ok(())
     }
 
     fn transform(&mut self, s: &Section, v: &Value, path: &str) -> Result<()> {
@@ -2271,7 +2346,7 @@ impl Builder<'_> {
             self.instrument(id)?;
         }
         self.events.retain_mut(|e| {
-            if !matches!(e.kind, MusicalEvent::Note { .. })
+            if !matches!(e.kind, EventKind::Ready(MusicalEvent::Note { .. }))
                 || &e.at + &e.duration <= s.start
                 || e.at >= section_end
             {
@@ -2465,6 +2540,32 @@ fn quarter_ramp_value(start: &Quarter, end: &Quarter, at: &Quarter, from: f32, t
     super::ramp_value(from, to, ratio)
 }
 
+fn ramp_points(
+    start: &Quarter,
+    duration: &Quarter,
+    from: f32,
+    to: f32,
+) -> Vec<(Quarter, f32, bool)> {
+    let end = start + duration;
+    if *duration <= q(0, 1) {
+        return vec![(start.clone(), from, false)];
+    }
+    let mut points = Vec::new();
+    let mut at = start.clone();
+    loop {
+        let ramp_end = at == end;
+        points.push((
+            at.clone(),
+            quarter_ramp_value(start, &end, &at, from, to),
+            ramp_end,
+        ));
+        if ramp_end {
+            return points;
+        }
+        at = (at + q(1, 64)).min(end.clone());
+    }
+}
+
 fn signed_int(v: &Value, key: &str, default: i64, path: &str) -> Result<i32> {
     let value = optional_int(v, key, default, path)?;
     i32::try_from(value).map_err(|_| {
@@ -2475,98 +2576,158 @@ fn signed_int(v: &Value, key: &str, default: i64, path: &str) -> Result<i32> {
     })
 }
 
+struct Point<'a> {
+    event: &'a Event,
+    at: Quarter,
+    duration: Quarter,
+    kind: MusicalEvent,
+    ramp_end: bool,
+}
+
+fn event_points(event: &Event) -> Vec<Point<'_>> {
+    match &event.kind {
+        EventKind::Ready(kind) => vec![Point {
+            event,
+            at: event.at.clone(),
+            duration: event.duration.clone(),
+            kind: kind.clone(),
+            ramp_end: false,
+        }],
+        EventKind::Ramp(target, from, to) => ramp_points(&event.at, &event.duration, *from, *to)
+            .into_iter()
+            .map(|(at, value, ramp_end)| Point {
+                event,
+                at,
+                duration: q(0, 1),
+                kind: target.event(value),
+                ramp_end,
+            })
+            .collect(),
+    }
+}
+
+fn declared_lanes(
+    events: &[Event],
+    timeline: &PerformanceEvents,
+    doc: &Value,
+    controls: &ControlSources,
+) -> Result<Vec<ScoreLane>> {
+    let mut lanes: Vec<ScoreLane> = Vec::new();
+    for event in events {
+        if lanes.iter().any(|lane| lane.id == event.id) {
+            continue;
+        }
+        let gain_db = if controls.kits.contains(&event.id) {
+            0.0
+        } else {
+            match doc["instruments"].get(&event.id) {
+                Some(instrument) => optional_number(
+                    instrument,
+                    "gain_db",
+                    0.0,
+                    &format!("instruments.{}", event.id),
+                )?,
+                None => 0.0,
+            }
+        };
+        lanes.push(ScoreLane {
+            id: event.id.clone(),
+            gain_db,
+            pattern: timeline.clone(),
+            sources: Vec::new(),
+        });
+    }
+    Ok(lanes)
+}
+
 fn compile_lanes(
-    events: Vec<Event>,
+    events: &[Event],
     timeline: &PerformanceEvents,
     end: &Quarter,
     doc: &Value,
     controls: &ControlSources,
 ) -> Result<Vec<ScoreLane>> {
-    let mut lanes: Vec<ScoreLane> = Vec::new();
-    for mut event in events {
+    let mut lanes = declared_lanes(events, timeline, doc, controls)?;
+    let mut points = Vec::new();
+    for event in events {
         if event.at < q(0, 1)
             || &event.at + &event.duration > *end
-            || event.at > *end
             || (event.at == *end && event.duration > q(0, 1))
         {
-            return Err(Error::new(
+            return Err(located_error(
                 &event.source,
+                &event.token,
+                None,
                 "event must fit within the score timeline",
             ));
         }
-        if let MusicalEvent::Note { velocity, .. } = &mut event.kind {
+        points.extend(event_points(event));
+        if points.len() > 1_000_000 {
+            return Err(located_error(
+                &event.source,
+                &event.token,
+                None,
+                "expanded score exceeds one million events",
+            ));
+        }
+    }
+    points.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| b.ramp_end.cmp(&a.ramp_end)));
+    for Point {
+        event,
+        at,
+        duration,
+        mut kind,
+        ..
+    } in points
+    {
+        if let MusicalEvent::Note { velocity, .. } = &mut kind {
             *velocity = u8::try_from(event.velocity)
                 .ok()
-                .filter(|v| *v > 0 && *v <= 127)
+                .filter(|value| *value > 0 && *value <= 127)
                 .ok_or_else(|| {
-                    let error = Error::new(&event.source, "final velocity must be 1..127");
-                    if let Some(offset) = event.token_offset {
-                        error.with_token_location(
-                            &event.source,
-                            offset,
-                            event.spelling.as_deref().unwrap_or(""),
-                        )
-                    } else {
-                        error
-                    }
+                    located_error(
+                        &event.source,
+                        &event.token,
+                        None,
+                        "final velocity must be 1..127",
+                    )
                 })?;
         }
-        let at = tick(&event.at, timeline.ticks_per_beat)?;
-        let duration = tick(&event.duration, timeline.ticks_per_beat)?;
-        match &mut event.kind {
+        let start_tick = tick(&at, timeline.ticks_per_beat)?;
+        match &mut kind {
             MusicalEvent::Note {
-                tick,
+                tick: event_tick,
                 duration_ticks,
                 ..
             }
             | MusicalEvent::ParameterRamp {
-                tick,
+                tick: event_tick,
                 duration_ticks,
                 ..
             } => {
-                *tick = at;
-                *duration_ticks = duration;
+                *event_tick = start_tick;
+                *duration_ticks = tick(&duration, timeline.ticks_per_beat)?;
             }
             MusicalEvent::SustainPedal { tick, .. }
             | MusicalEvent::PitchBend { tick, .. }
             | MusicalEvent::ModWheel { tick, .. }
             | MusicalEvent::Aftertouch { tick, .. }
-            | MusicalEvent::ParameterChange { tick, .. } => *tick = at,
+            | MusicalEvent::ParameterChange { tick, .. } => *tick = start_tick,
         }
-        let index = if let Some(index) = lanes.iter().position(|lane| lane.id == event.id) {
-            index
-        } else {
-            let gain_db = if controls.kits.contains(&event.id) {
-                0.0
-            } else {
-                match doc["instruments"].get(&event.id) {
-                    Some(instrument) => optional_number(
-                        instrument,
-                        "gain_db",
-                        0.0,
-                        &format!("instruments.{}", event.id),
-                    )?,
-                    None => 0.0,
-                }
-            };
-            lanes.push(ScoreLane {
-                id: event.id.clone(),
-                gain_db,
-                pattern: timeline.clone(),
-                sources: Vec::new(),
-            });
-            lanes.len() - 1
-        };
-        lanes[index].pattern.events.push(event.kind);
-        lanes[index].sources.push(super::EventSource {
-            path: event.source,
+        let lane = lanes
+            .iter_mut()
+            .find(|lane| lane.id == event.id)
+            .expect("every event has a declared lane");
+        lane.pattern.events.push(kind);
+        lane.sources.push(super::EventSource {
+            path: event.source.clone(),
             trigger: event.trigger,
-            spelling: event.spelling,
-            token_offset: event.token_offset,
+            spelling: event.token.spelling.clone(),
+            token_offset: event.token.token_offset,
             source_bar: event.source_bar,
-            tick: at,
-            at_quarters: event.at.to_string(),
-            duration_quarters: event.duration.to_string(),
+            tick: start_tick,
+            at_quarters: at.to_string(),
+            duration_quarters: duration.to_string(),
             line: 0,
             column: 0,
             section: String::new(),
@@ -2574,10 +2735,6 @@ fn compile_lanes(
             step: String::new(),
             occurrence: 0,
         });
-    }
-    for lane in &mut lanes {
-        lane.pattern.events.sort_by_key(event_tick);
-        lane.sources.sort_by_key(|s| s.tick);
     }
     Ok(lanes)
 }
@@ -2716,17 +2873,19 @@ fn compile_timeline(
     if !builder.articulation_intervals.is_empty() {
         denominators.push(&control_lead);
     }
-    if !builder.midi_controllers.is_empty() {
+    if !builder.midi_controllers.is_empty()
+        || builder
+            .events
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::Ramp(..)))
+    {
         denominators.push(&control_step);
     }
     for interval in &builder.articulation_intervals {
         denominators.extend([&interval.start, &interval.end]);
     }
     for event in &builder.midi_controllers {
-        denominators.push(&event.at);
-    }
-    for ramp in &builder.midi_ramps {
-        denominators.extend([&ramp.start, &ramp.end]);
+        denominators.extend([&event.at, &event.duration]);
     }
     let resolution = ppq(denominators)?;
     let length_ticks = tick(start, resolution)?;
@@ -2834,6 +2993,35 @@ fn articulation_velocity(
         }
     }
     Ok(sum)
+}
+
+fn overlaps(a_start: &Quarter, a_end: &Quarter, b_start: &Quarter, b_end: &Quarter) -> bool {
+    a_start == b_start || (a_start < b_end && b_start < a_end)
+}
+
+fn located_error(
+    path: &str,
+    token: &SourceToken,
+    position: Option<&ControlPosition>,
+    message: &str,
+) -> Error {
+    let error = Error::new(path, message);
+    let error = if let (Some(offset), Some(token)) = (token.token_offset, token.spelling.as_deref())
+    {
+        error.with_token_location(path, offset, token)
+    } else {
+        error
+    };
+    if let Some(position) = position {
+        error.with_score_context(
+            &position.section,
+            position.occurrence,
+            position.bar,
+            position.step.clone(),
+        )
+    } else {
+        error
+    }
 }
 
 fn warp_section(at: &Quarter, s: &Section, swing: Option<&super::time::Swing>) -> Quarter {

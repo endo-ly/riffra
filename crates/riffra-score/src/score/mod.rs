@@ -388,6 +388,8 @@ pub struct PerformanceControl {
     pub(crate) step: String,
     pub(crate) line: usize,
     pub(crate) column: usize,
+    pub(crate) token_offset: Option<usize>,
+    pub(crate) spelling: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -721,27 +723,23 @@ pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
                         origin.bar = bar;
                         origin.step = step;
                     }
-                    let token_location = origin
-                        .token_offset
-                        .zip(origin.spelling.as_deref())
-                        .and_then(|(offset, token)| {
-                            source.token_location_with_indices(
-                                &origin.path,
-                                offset,
-                                token,
-                                &sorted_indices,
-                            )
-                        });
-                    if let Some((line, column)) = token_location {
-                        origin.line = line;
-                        origin.column = column;
-                        continue;
-                    }
-                    (origin.line, origin.column) = source_line(&origin.path, &source);
+                    (origin.line, origin.column) = source_location(
+                        &origin.path,
+                        origin.token_offset,
+                        origin.spelling.as_deref(),
+                        &source,
+                        &sorted_indices,
+                    );
                 }
             }
             for control in &mut plan.performance_controls {
-                (control.line, control.column) = source_line(&control.path, &source);
+                (control.line, control.column) = source_location(
+                    &control.path,
+                    control.token_offset,
+                    control.spelling.as_deref(),
+                    &source,
+                    &sorted_indices,
+                );
             }
             plan.source = source;
             (document, plan)
@@ -791,6 +789,21 @@ pub(crate) fn tick_position(
         index_in_section + 1,
         step,
     ))
+}
+
+fn source_location(
+    path: &str,
+    token_offset: Option<usize>,
+    spelling: Option<&str>,
+    source: &Source,
+    sorted_indices: &[usize],
+) -> (usize, usize) {
+    token_offset
+        .zip(spelling)
+        .and_then(|(offset, token)| {
+            source.token_location_with_indices(path, offset, token, sorted_indices)
+        })
+        .unwrap_or_else(|| source_line(path, source))
 }
 
 fn source_line(path: &str, source: &Source) -> (usize, usize) {
@@ -1632,7 +1645,7 @@ mod tests {
         assert_eq!(error.path, "sections.a.parts.main");
         assert_eq!(
             error.message,
-            "phrase length must match part length or divide it with loop"
+            "phrase length must match part length or divide it"
         );
     }
 
@@ -1850,7 +1863,274 @@ mod tests {
         doc["sections"]["a"]["events"].as_array_mut().unwrap().push(json!({"kind":"pitch_bend","instrument":"lead","at":{"bar":1,"offset_quarters":"1/128"},"value":0}));
         let error = compile(&doc.to_string()).unwrap_err();
         assert_eq!(error.path, "sections.a.events[1]");
-        assert_eq!(error.message, "control conflicts with automation interval");
+        assert_eq!(
+            error.message,
+            "conflicting controls target the same instrument and parameter"
+        );
+    }
+
+    #[test]
+    fn adjacent_ramps_keep_the_previous_end_before_the_next_control() {
+        let mut doc = document();
+        doc["instruments"]["part"] = json!({"source":{"vst3":{"plugin":"Synth"}}});
+        doc["instruments"]["late"] = json!({"external":true});
+        doc["instruments"]["early"] = json!({"external":true});
+        doc["form"] = json!([
+            {"section":"within","bars":1,"tonic":"C"},
+            {"section":"before","bars":1,"tonic":"C"},
+            {"section":"after","bars":1,"tonic":"C"}
+        ]);
+        doc["sections"] = json!({
+            "within":{"events":[
+                {"kind":"automation","instrument":"part","control":"pitch_bend","from_value":0,"to_value":1,"at":{"bar":1,"step":1},"duration_quarters":2},
+                {"kind":"pitch_bend","instrument":"part","value":0.5,"at":{"bar":1,"step":9}},
+                {"kind":"automation","instrument":"part","control":"cc:74","from_value":0,"to_value":127,"at":{"bar":1,"step":1},"duration_quarters":2},
+                {"kind":"cc","instrument":"part","number":74,"value":64,"at":{"bar":1,"step":9}},
+                {"kind":"mod_wheel","instrument":"late","value":0.5,"at":{"bar":1,"step":5}},
+                {"kind":"mod_wheel","instrument":"early","value":0.5,"at":{"bar":1,"step":1}}
+            ]},
+            "before":{"events":[
+                {"kind":"automation","instrument":"part","control":"pitch_bend","from_value":1,"to_value":0,"at":{"bar":1,"step":1},"duration_quarters":4},
+                {"kind":"automation","instrument":"part","control":"cc:74","from_value":127,"to_value":0,"at":{"bar":1,"step":1},"duration_quarters":4}
+            ]},
+            "after":{"events":[
+                {"kind":"automation","instrument":"part","control":"pitch_bend","from_value":0.25,"to_value":0,"at":{"bar":1,"step":1},"duration_quarters":4},
+                {"kind":"automation","instrument":"part","control":"cc:74","from_value":64,"to_value":0,"at":{"bar":1,"step":1},"duration_quarters":4}
+            ]}
+        });
+        let plan = compile(&yaml(&doc)).unwrap();
+        let ppq = u64::from(plan.ticks_per_beat);
+        let pitch_at = |tick: u64| {
+            plan.lanes
+                .iter()
+                .filter(|lane| lane.id == "part")
+                .flat_map(|lane| &lane.pattern.events)
+                .filter_map(|event| match event {
+                    MusicalEvent::PitchBend { tick: at, value } if *at == tick => Some(*value),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let cc_at = |tick: u64| {
+            plan.performance_controls
+                .iter()
+                .filter_map(|control| match control.kind {
+                    PerformanceControlKind::ControlChange { number: 74, value }
+                        if control.tick == tick =>
+                    {
+                        Some(value)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            plan.lanes
+                .iter()
+                .map(|lane| lane.id.as_str())
+                .collect::<Vec<_>>(),
+            ["part", "late", "early"]
+        );
+        assert_eq!(pitch_at(2 * ppq), [1.0, 0.5]);
+        assert_eq!(cc_at(2 * ppq), [127, 64]);
+        assert_eq!(pitch_at(8 * ppq), [0.0, 0.25]);
+        assert_eq!(cc_at(8 * ppq), [0, 64]);
+
+        let mut interior = doc.clone();
+        interior["sections"]["within"]["events"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"cc","instrument":"part","number":74,"value":32,"at":{"bar":1,"step":5}}));
+        let error = compile(&yaml(&interior)).unwrap_err();
+        assert_eq!(
+            error.message,
+            "conflicting controls target the same instrument and parameter"
+        );
+        assert_eq!(error.path, "sections.within.events[6]");
+
+        let mut overlapping = doc.clone();
+        overlapping["sections"]["within"]["events"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"automation","instrument":"part","control":"cc:74","from_value":0,"to_value":1,"at":{"bar":1,"step":5},"duration_quarters":1}));
+        let error = compile(&yaml(&overlapping)).unwrap_err();
+        assert_eq!(error.path, "sections.within.events[6]");
+        assert_eq!(
+            error.message,
+            "conflicting controls target the same instrument and parameter"
+        );
+    }
+
+    fn part_automation_document(bars: usize, vst3: bool) -> Value {
+        json!({
+            "meta":{"title":"Automation","bpm":120,"meter":"4/4","tuning":"12edo","reference_octave":4,"gate":1},
+            "form":[{"section":"a","bars":bars,"tonic":"C"}],
+            "sections":{"a":{"parts":{"main":{"instrument":"lead","phrase":"rest"}}}},
+            "phrases":{"rest":[".:16"]},
+            "instruments":{"lead": if vst3 { json!({"source":{"vst3":{"plugin":"Synth"}}}) } else { json!({"external":true}) }}
+        })
+    }
+
+    #[test]
+    fn part_automation_matches_equivalent_events() {
+        let cases = [
+            (
+                "repeats",
+                1,
+                None,
+                false,
+                json!({"pitch_bend":"0.2:4 0.4->0.6:4"}),
+                json!([
+                    {"kind":"pitch_bend","instrument":"lead","value":0.2,"at":{"bar":1,"step":1}},
+                    {"kind":"automation","instrument":"lead","control":"pitch_bend","from_value":0.4,"to_value":0.6,"at":{"bar":1,"step":5},"duration_quarters":1},
+                    {"kind":"pitch_bend","instrument":"lead","value":0.2,"at":{"bar":1,"step":9}},
+                    {"kind":"automation","instrument":"lead","control":"pitch_bend","from_value":0.4,"to_value":0.6,"at":{"bar":1,"step":13},"duration_quarters":1}
+                ]),
+            ),
+            (
+                "at_bar",
+                2,
+                Some(2),
+                false,
+                json!({"pitch_bend":"0.1:4 -:12"}),
+                json!([
+                    {"kind":"pitch_bend","instrument":"lead","value":0.1,"at":{"bar":2,"step":1}}
+                ]),
+            ),
+            (
+                "tuplet",
+                1,
+                None,
+                false,
+                json!({"pitch_bend":"[0.2 0.3 0.4->0.6]:16"}),
+                json!([
+                    {"kind":"pitch_bend","instrument":"lead","value":0.2,"at":{"bar":1,"step":1}},
+                    {"kind":"pitch_bend","instrument":"lead","value":0.3,"at":{"bar":1,"offset_quarters":"4/3"}},
+                    {"kind":"automation","instrument":"lead","control":"pitch_bend","from_value":0.4,"to_value":0.6,"at":{"bar":1,"offset_quarters":"8/3"},"duration_quarters":"4/3"}
+                ]),
+            ),
+            (
+                "number",
+                1,
+                None,
+                false,
+                json!({"mod_wheel":0.5}),
+                json!([
+                    {"kind":"mod_wheel","instrument":"lead","value":0.5,"at":{"bar":1,"step":1}}
+                ]),
+            ),
+            (
+                "cc",
+                1,
+                None,
+                true,
+                json!({"cc:74":"0->127:4 -:12"}),
+                json!([
+                    {"kind":"automation","instrument":"lead","control":"cc:74","from_value":0,"to_value":127,"at":{"bar":1,"step":1},"duration_quarters":1}
+                ]),
+            ),
+            (
+                "parameter",
+                1,
+                None,
+                false,
+                json!({"macro.mouth":"0.2->0.6:4 -:12"}),
+                json!([
+                    {"kind":"automation","instrument":"lead","parameter":"macro.mouth","from_value":0.2,"to_value":0.6,"at":{"bar":1,"step":1},"duration_quarters":1}
+                ]),
+            ),
+        ];
+        let shape = |doc: &Value| {
+            let plan = compile(&yaml(doc)).unwrap();
+            let events = plan
+                .lanes
+                .iter()
+                .find(|lane| lane.id == "lead")
+                .map(|lane| serde_json::to_value(&lane.pattern.events).unwrap())
+                .unwrap_or_else(|| json!([]));
+            let controls = plan
+                .performance_controls
+                .iter()
+                .map(|control| match control.kind {
+                    PerformanceControlKind::ControlChange { number, value } => {
+                        format!("{}:{number}:{value}", control.tick)
+                    }
+                    PerformanceControlKind::KeySwitch { note, mode, down } => {
+                        format!("{}:key:{note}:{mode:?}:{down}", control.tick)
+                    }
+                })
+                .collect::<Vec<_>>();
+            (events, controls)
+        };
+        for (name, bars, at_bar, vst3, automation, events) in cases {
+            let mut part_doc = part_automation_document(bars, vst3);
+            part_doc["sections"]["a"]["parts"]["main"]["automation"] = automation;
+            if let Some(bar) = at_bar {
+                part_doc["sections"]["a"]["parts"]["main"]["at_bar"] = json!(bar);
+            }
+            let mut events_doc = part_automation_document(bars, vst3);
+            events_doc["sections"]["a"]["events"] = events;
+            if let Some(bar) = at_bar {
+                events_doc["sections"]["a"]["parts"]["main"]["at_bar"] = json!(bar);
+            }
+            assert_eq!(shape(&part_doc), shape(&events_doc), "{name}");
+        }
+    }
+
+    #[test]
+    fn part_automation_swing_matches_note_starts() {
+        let mut doc = part_automation_document(1, false);
+        doc["meta"]["swing"] = json!({"subdivision":8,"ratio":"2/3"});
+        doc["phrases"]["rest"] = json!([".:2 1:2 .:12"]);
+        doc["sections"]["a"]["parts"]["main"]["automation"] = json!({"mod_wheel":"-:2 0.5:2 -:12"});
+        let plan = compile(&yaml(&doc)).unwrap();
+        let note_tick = plan.lanes[0]
+            .pattern
+            .events
+            .iter()
+            .find_map(|event| match event {
+                MusicalEvent::Note { tick, .. } => Some(*tick),
+                _ => None,
+            })
+            .expect("note");
+        let automation_tick = plan.lanes[0]
+            .pattern
+            .events
+            .iter()
+            .find_map(|event| match event {
+                MusicalEvent::ModWheel { tick, .. } => Some(*tick),
+                _ => None,
+            })
+            .expect("mod wheel");
+        assert_eq!(automation_tick, note_tick);
+        assert_eq!(note_tick, 2 * u64::from(plan.ticks_per_beat) / 3);
+    }
+
+    #[test]
+    fn part_automation_errors_identify_the_token() {
+        let template = "meta: {title: Automation, bpm: 120, meter: 4/4}\nform: [{section: a, bars: 1, tonic: C}]\nsections:\n  a:\n    parts:\n      main:\n        instrument: lead\n        phrase: rest\n        automation:\n          pitch_bend: '{pattern}'\nphrases:\n  rest: ['.:16']\ninstruments:\n  lead: {external: true}\n";
+        let length = compile(&template.replace("{pattern}", "0.5:3")).unwrap_err();
+        assert_eq!(length.path, "sections.a.parts.main.automation.pitch_bend");
+        for (pattern, message, actual) in [
+            (
+                ".:16",
+                "use - to hold an automation value instead of .",
+                ".",
+            ),
+            (
+                "1.5:16",
+                "control value is outside its allowed range",
+                "1.5",
+            ),
+        ] {
+            let text = template.replace("{pattern}", pattern);
+            let error = compile(&text).unwrap_err();
+            assert_eq!(error.path, "sections.a.parts.main.automation.pitch_bend");
+            assert_eq!(error.message, message);
+            assert_eq!(error.detail["actual"], actual);
+            assert_eq!(error.detail["line"], 10);
+            assert_eq!(error.detail["column"], 24);
+        }
     }
 
     #[test]
@@ -2073,7 +2353,7 @@ mod tests {
         ]);
         assert_eq!(
             compile(&yaml(&doc)).unwrap_err().path,
-            "sections.phrase.events[0]"
+            "sections.phrase.events[1]"
         );
 
         doc["sections"]["phrase"]["events"] = json!([

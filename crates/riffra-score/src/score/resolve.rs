@@ -852,6 +852,7 @@ fn validate_part(value: &Value, path: &str) -> Result<()> {
             "loop",
             "velocity",
             "pedal",
+            "automation",
             "register",
             "octave",
             "relative_to",
@@ -928,6 +929,51 @@ fn validate_part(value: &Value, path: &str) -> Result<()> {
                 }
             }
             _ => return Err(Error::new(path, "expected a pedal string or list")),
+        }
+    }
+    if let Some(automation) = value.get("automation") {
+        let automation_path = format!("{path}.automation");
+        let entries = object(automation, &automation_path)?;
+        if entries.is_empty() {
+            return Err(Error::new(&automation_path, "automation must not be empty"));
+        }
+        for (target, value) in entries {
+            let target_path = format!("{automation_path}.{target}");
+            if target.is_empty() {
+                return Err(Error::new(
+                    &target_path,
+                    "automation target must not be empty",
+                ));
+            }
+            if target.starts_with("cc:") && super::cc_number(target).is_none() {
+                return Err(Error::new(&target_path, "cc number must be 0..127"));
+            }
+            match value {
+                Value::Number(_) => {
+                    number(value, &target_path)?;
+                }
+                Value::String(text) => {
+                    if text.is_empty() {
+                        return Err(Error::new(&target_path, "automation must not be empty"));
+                    }
+                }
+                Value::Array(items) => {
+                    if items.is_empty() {
+                        return Err(Error::new(&target_path, "automation must not be empty"));
+                    }
+                    for item in items {
+                        if string(item, &target_path)?.is_empty() {
+                            return Err(Error::new(&target_path, "automation must not be empty"));
+                        }
+                    }
+                }
+                _ => {
+                    return Err(Error::new(
+                        &target_path,
+                        "expected an automation number, string, or string list",
+                    ));
+                }
+            }
         }
     }
     if let Some(relative) = value.get("relative_to")
