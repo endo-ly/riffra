@@ -9,8 +9,8 @@ use num_rational::BigRational;
 use riffra_api::output::ScoreExportOmission;
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
-    AudioClip, FadeShape, HarmonyEvent, InstrumentControlEventKind, InternalInstrumentResource,
-    KeySwitchMode, TrackId, TrackInstrumentSource,
+    AudioClip, CreativeSession, FadeShape, HarmonyEvent, InstrumentControlEventKind,
+    InternalInstrumentResource, KeySwitchMode, TrackId, TrackInstrumentSource,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,6 +61,8 @@ struct Content {
     parts: Vec<Part>,
     /// Pedal bar patterns by part name.
     pedals: Vec<(String, Vec<String>)>,
+    /// Part automation declarations by part name.
+    automations: BTreeMap<String, Map<String, Value>>,
     /// Phrases for notes crossing the section end: name, then bar items.
     crossings: Vec<(String, Vec<String>)>,
     events: Vec<Value>,
@@ -342,6 +344,9 @@ fn parts(content: &Content, hoisted: &BTreeMap<Vec<String>, String>) -> Option<V
                 Value::Array(bars.iter().map(|bar| Value::String(bar.clone())).collect())
             };
         }
+        if let Some(automation) = content.automations.get(&part.part) {
+            declaration["automation"] = Value::Object(automation.clone());
+        }
         result.insert(part.part.clone(), declaration);
     }
     (!result.is_empty()).then_some(Value::Object(result))
@@ -369,21 +374,22 @@ fn drum_phrase(content: &Content) -> Map<String, Value> {
 struct Performance {
     voices: BTreeMap<TrackId, Vec<Vec<ChordEvent>>>,
     hits: BTreeMap<TrackId, Vec<Hit>>,
-    /// Parsed instrument definitions by Score track ID.
-    definitions: BTreeMap<String, Value>,
+    /// Performance controls joined into ramps, in time order.
+    motions: BTreeMap<TrackId, Vec<ControlMotion>>,
 }
 
-/// Collects the playable notes and drum hits of every Track.
+/// Collects the playable notes, drum hits, and performance controls of every Track.
 fn performance(export: &mut Export<'_>) -> Result<Performance, ExportError> {
     let tracks = &export.tracks;
     let session = export.session;
     let kits = &export.kits;
     let catalog = export.catalog;
     let data_root = export.data_root;
+    let song_end = export.sections.last().map_or(0, |section| section.end_tick);
     let omissions = &mut export.omissions;
     let mut voices = BTreeMap::new();
     let mut hits = BTreeMap::new();
-    let mut definitions = BTreeMap::new();
+    let mut motions = BTreeMap::new();
     for track in tracks {
         let rules = note_rules(catalog, data_root, track)?;
         match &track.role {
@@ -443,15 +449,139 @@ fn performance(export: &mut Export<'_>) -> Result<Performance, ExportError> {
             }
             TrackRole::Audio => {}
         }
-        if let Some(definition) = rules {
-            definitions.insert(track.id.clone(), definition);
-        }
+        let points = control_points(session, track);
+        let mut track_motions = coalesce(&points, export.ppq, &export.sections);
+        track_motions.extend(parameter_motions(session, track, song_end, omissions));
+        track_motions.sort_by_key(|motion| (motion.tick, motion.order));
+        motions.insert(track.track.id.clone(), track_motions);
     }
     Ok(Performance {
         voices,
         hits,
-        definitions,
+        motions,
     })
+}
+
+/// Collects the control values of one Track, ordered by kind, then by time.
+fn control_points(session: &CreativeSession, track: &ExportTrack<'_>) -> Vec<(u64, u32, Point)> {
+    let vst3 = instrument_of(track.track).is_some_and(|instrument| instrument.as_vst3().is_some());
+    let mut points = Vec::new();
+    for clip in clips_for(session, &track.track.id) {
+        if clip.muted {
+            continue;
+        }
+        for event in &clip.instrument_control_events {
+            let point = match event.kind {
+                InstrumentControlEventKind::ControlChange { number, value } => {
+                    Point::cc(number, value)
+                }
+                InstrumentControlEventKind::PitchBend { value } => {
+                    Point::value(PointKind::PitchBend, value)
+                }
+                InstrumentControlEventKind::ModWheel { value } => {
+                    Point::value(PointKind::ModWheel, value)
+                }
+                InstrumentControlEventKind::Aftertouch { value } => {
+                    Point::value(PointKind::Aftertouch, value)
+                }
+                InstrumentControlEventKind::KeySwitch { .. }
+                | InstrumentControlEventKind::SustainPedal { .. }
+                | InstrumentControlEventKind::ParameterChange { .. }
+                | InstrumentControlEventKind::ParameterRamp { .. } => continue,
+            };
+            points.push((clip.start_tick.0 + event.tick.0, event.source_order, point));
+        }
+        if !vst3 {
+            continue;
+        }
+        for event in &clip.events {
+            if event.kind == riffra_core::MidiEventKind::ControlChange {
+                points.push((
+                    clip.start_tick.0 + event.tick.0,
+                    u32::MAX,
+                    Point::cc(event.data1, event.data2),
+                ));
+            }
+        }
+    }
+    points.sort_by_key(|(tick, order, point)| (point.kind, *tick, *order));
+    points
+}
+
+/// Collects the parameter movements of one Track that the Score can hold.
+fn parameter_motions(
+    session: &CreativeSession,
+    track: &ExportTrack<'_>,
+    song_end: u64,
+    omissions: &mut Vec<ScoreExportOmission>,
+) -> Vec<ControlMotion> {
+    let vst3 = instrument_of(track.track).is_some_and(|instrument| instrument.as_vst3().is_some());
+    let mut parameters: BTreeMap<&str, Vec<ControlMotion>> = BTreeMap::new();
+    for clip in clips_for(session, &track.track.id) {
+        if clip.muted {
+            continue;
+        }
+        for event in &clip.instrument_control_events {
+            let (parameter, from, to, duration) = match &event.kind {
+                InstrumentControlEventKind::ParameterChange {
+                    parameter,
+                    native_value,
+                } => (parameter, *native_value, None, 0),
+                InstrumentControlEventKind::ParameterRamp {
+                    parameter,
+                    from_value,
+                    to_value,
+                    duration_ticks,
+                } => (parameter, *from_value, Some(*to_value), *duration_ticks),
+                InstrumentControlEventKind::KeySwitch { .. }
+                | InstrumentControlEventKind::SustainPedal { .. }
+                | InstrumentControlEventKind::ControlChange { .. }
+                | InstrumentControlEventKind::PitchBend { .. }
+                | InstrumentControlEventKind::ModWheel { .. }
+                | InstrumentControlEventKind::Aftertouch { .. } => continue,
+            };
+            parameters
+                .entry(parameter)
+                .or_default()
+                .push(ControlMotion {
+                    tick: clip.start_tick.0 + event.tick.0,
+                    order: event.source_order,
+                    target: AutomationTarget::Parameter(parameter.clone()),
+                    from,
+                    to,
+                    duration,
+                });
+        }
+    }
+    let mut result = Vec::new();
+    for (parameter, mut motions) in parameters {
+        motions.sort_by_key(|motion| (motion.tick, motion.order));
+        let starts = motions.iter().map(|motion| motion.tick).collect::<Vec<_>>();
+        for (index, motion) in motions.into_iter().enumerate() {
+            let next = starts.get(index + 1).copied();
+            // A value replaced at its own tick is never heard, and the Score cannot hold both.
+            if next == Some(motion.tick) {
+                continue;
+            }
+            let end = motion.tick + motion.duration;
+            let reason = if vst3 {
+                "the Score cannot change a VST3 instrument parameter"
+            } else if end > song_end {
+                "a parameter ramp runs past the end of the song"
+            } else if next.is_some_and(|next| next < end) {
+                "another control replaces this ramp before it ends"
+            } else {
+                result.push(motion);
+                continue;
+            };
+            omit(
+                omissions,
+                format!("track \"{}\" / parameter {parameter}", track.track.name),
+                reason,
+            );
+        }
+    }
+    result
 }
 
 /// Resolves the definition that will be written for one Track.
@@ -713,7 +843,15 @@ fn build(
         }
     }
     content.velocity = velocity;
-    content.events = events(export, section, performance, articulations, &pedaled);
+    content.events = events(
+        export,
+        section,
+        performance,
+        articulations,
+        &pedaled,
+        &content.parts,
+        &mut content.automations,
+    );
     content.events.append(&mut content.hits);
     let (chords, omitted) = harmony(&session.arrangement.harmony_events, section, export.ppq);
     content.chords = chords;
@@ -1258,6 +1396,8 @@ fn events(
     performance: &Performance,
     articulations: &[Articulation],
     pedaled: &BTreeSet<String>,
+    parts: &[Part],
+    automations: &mut BTreeMap<String, Map<String, Value>>,
 ) -> Vec<Value> {
     let session = export.session;
     let tracks = &export.tracks;
@@ -1271,7 +1411,6 @@ fn events(
         }
         let vst3 =
             instrument_of(track.track).is_some_and(|instrument| instrument.as_vst3().is_some());
-        let definition = performance.definitions.get(&track.id);
         let mut controls: Vec<(u64, u32, InstrumentControlEventKind)> = Vec::new();
         for clip in clips_for(session, &track.track.id) {
             if clip.muted {
@@ -1313,14 +1452,6 @@ fn events(
                             ),
                         );
                     }
-                    controls.push((
-                        tick,
-                        u32::MAX,
-                        InstrumentControlEventKind::ControlChange {
-                            number: event.data1,
-                            value: event.data2,
-                        },
-                    ));
                 } else {
                     omit(
                         omissions,
@@ -1331,10 +1462,12 @@ fn events(
             }
         }
         controls.sort_by_key(|(tick, order, _)| (*tick, *order));
-        let mut points: Vec<(u64, u32, Point)> = Vec::new();
+        let motions = performance.motions[&track.track.id]
+            .iter()
+            .filter(|motion| motion.tick >= section.start_tick && motion.tick < section.end_tick)
+            .collect::<Vec<_>>();
         for (tick, order, control) in controls {
-            let at = section.position(tick, ppq);
-            let event = match control {
+            match control {
                 InstrumentControlEventKind::KeySwitch { .. } => {
                     if kit {
                         omit(
@@ -1343,95 +1476,60 @@ fn events(
                             "the Score cannot send articulation key switches to a kit track",
                         );
                     }
-                    continue;
                 }
-                InstrumentControlEventKind::ControlChange { number, value } => {
-                    Control::Point(Point::cc(number, value))
-                }
+                InstrumentControlEventKind::ControlChange { .. }
+                | InstrumentControlEventKind::PitchBend { .. }
+                | InstrumentControlEventKind::ModWheel { .. }
+                | InstrumentControlEventKind::Aftertouch { .. }
+                | InstrumentControlEventKind::ParameterChange { .. }
+                | InstrumentControlEventKind::ParameterRamp { .. } => {}
                 InstrumentControlEventKind::SustainPedal { down } => {
                     if pedaled.contains(&track.id) {
                         continue;
                     }
-                    Control::Event(json!({
-                        "kind": "sustain",
-                        "instrument": track.id,
-                        "at": at,
-                        "down": down,
-                    }))
+                    events.push((
+                        tick,
+                        order,
+                        json!({
+                            "kind": "sustain",
+                            "instrument": track.id,
+                            "at": section.position(tick, ppq),
+                            "down": down,
+                        }),
+                    ));
                 }
-                InstrumentControlEventKind::PitchBend { value } => {
-                    Control::Point(Point::value(PointKind::PitchBend, value))
-                }
-                InstrumentControlEventKind::ModWheel { value } => {
-                    Control::Point(Point::value(PointKind::ModWheel, value))
-                }
-                InstrumentControlEventKind::Aftertouch { value } => {
-                    Control::Point(Point::value(PointKind::Aftertouch, value))
-                }
-                InstrumentControlEventKind::ParameterChange {
-                    parameter,
-                    native_value,
-                } => {
-                    if let Err(reason) =
-                        internal_parameter(vst3, definition, &parameter, &[native_value])
-                    {
-                        omit(
-                            omissions,
-                            format!("track \"{}\" / parameter {parameter}", track.track.name),
-                            reason,
-                        );
-                        continue;
-                    }
-                    Control::Event(json!({
-                        "kind": "parameter_change",
-                        "instrument": track.id,
-                        "at": at,
-                        "parameter": parameter,
-                        "native_value": native_value,
-                    }))
-                }
-                InstrumentControlEventKind::ParameterRamp {
-                    parameter,
-                    from_value,
-                    to_value,
-                    duration_ticks,
-                } => {
-                    if tick + duration_ticks > section.end_tick {
-                        omit(
-                            omissions,
-                            format!("track \"{}\" / control", track.track.name),
-                            "a parameter ramp crosses a section boundary",
-                        );
-                        continue;
-                    }
-                    if let Err(reason) =
-                        internal_parameter(vst3, definition, &parameter, &[from_value, to_value])
-                    {
-                        omit(
-                            omissions,
-                            format!("track \"{}\" / parameter {parameter}", track.track.name),
-                            reason,
-                        );
-                        continue;
-                    }
-                    Control::Event(json!({
-                        "kind": "automation",
-                        "instrument": track.id,
-                        "at": at,
-                        "parameter": parameter,
-                        "from_value": from_value,
-                        "to_value": to_value,
-                        "duration_quarters": rational(duration_ticks, ppq),
-                    }))
-                }
-            };
-            match event {
-                Control::Point(point) => points.push((tick, order, point)),
-                Control::Event(event) => events.push((tick, order, event)),
             }
         }
-        for (tick, order, event) in coalesce(&points, ppq, section, &track.id) {
-            events.push((tick, order, event));
+        let mut groups: BTreeMap<AutomationTarget, Vec<&ControlMotion>> = BTreeMap::new();
+        for &motion in &motions {
+            groups
+                .entry(motion.target.clone())
+                .or_default()
+                .push(motion);
+        }
+        let part = parts.iter().find(|part| part.instrument == track.id);
+        let mut converted = BTreeSet::new();
+        if let Some(part) = part {
+            for (target, group) in &groups {
+                if automation_eligible(section, group) {
+                    let value = automation_value(section, ppq, group);
+                    automations
+                        .entry(part.part.clone())
+                        .or_default()
+                        .insert(target.key(), value);
+                    converted.insert(target.clone());
+                }
+            }
+        }
+        for motion in motions {
+            if converted.contains(&motion.target) {
+                continue;
+            }
+            events.push((
+                motion.tick,
+                motion.order,
+                control_event(section, ppq, &track.id, motion),
+            ));
         }
         for articulation in articulations
             .iter()
@@ -1459,34 +1557,30 @@ fn events(
     events.into_iter().map(|(_, _, event)| event).collect()
 }
 
-/// Validates a built-in instrument parameter event against its definition.
-fn internal_parameter(
-    vst3: bool,
-    definition: Option<&Value>,
-    parameter: &str,
-    values: &[f32],
-) -> Result<(), String> {
-    if vst3 {
-        return Err("the Score cannot change a VST3 instrument parameter".into());
-    }
-    let Some(definition) = definition else {
-        return Err("the track has no built-in instrument definition".into());
-    };
-    crate::score_yaml::import::validate_parameter(definition, parameter, values)
-}
-
-/// One control event of a section, before automation runs are detected.
-enum Control {
-    Point(Point),
-    Event(Value),
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum PointKind {
     ModWheel,
     Aftertouch,
     PitchBend,
     Cc(u8),
+}
+
+impl PointKind {
+    fn control(self) -> String {
+        match self {
+            Self::Cc(number) => format!("cc:{number}"),
+            Self::ModWheel | Self::Aftertouch | Self::PitchBend => self.name().into(),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::ModWheel => "mod_wheel",
+            Self::Aftertouch => "aftertouch",
+            Self::PitchBend => "pitch_bend",
+            Self::Cc(_) => "cc",
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1511,111 +1605,245 @@ impl Point {
     fn is_cc(self) -> bool {
         matches!(self.kind, PointKind::Cc(_))
     }
+}
 
-    fn control(self) -> String {
-        match self.kind {
-            PointKind::ModWheel => "mod_wheel".into(),
-            PointKind::Aftertouch => "aftertouch".into(),
-            PointKind::PitchBend => "pitch_bend".into(),
-            PointKind::Cc(number) => format!("cc:{number}"),
-        }
-    }
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum AutomationTarget {
+    Point(PointKind),
+    Parameter(String),
+}
 
-    fn name(self) -> &'static str {
-        match self.kind {
-            PointKind::ModWheel => "mod_wheel",
-            PointKind::Aftertouch => "aftertouch",
-            PointKind::PitchBend => "pitch_bend",
-            PointKind::Cc(_) => "cc",
+impl AutomationTarget {
+    fn key(&self) -> String {
+        match self {
+            Self::Point(kind) => kind.control(),
+            Self::Parameter(parameter) => parameter.clone(),
         }
     }
 }
 
+#[derive(Clone)]
+struct ControlMotion {
+    tick: u64,
+    order: u32,
+    target: AutomationTarget,
+    from: f32,
+    to: Option<f32>,
+    duration: u64,
+}
+
+fn control_event(
+    section: &SongSection,
+    ppq: u32,
+    instrument: &str,
+    motion: &ControlMotion,
+) -> Value {
+    let body = match (&motion.target, motion.to) {
+        (AutomationTarget::Point(kind), None) => point_body(Point::value(*kind, motion.from)),
+        (AutomationTarget::Point(kind), Some(to)) => {
+            let (from_value, to_value) = if matches!(kind, PointKind::Cc(_)) {
+                (json!(motion.from as u8), json!(to as u8))
+            } else {
+                (json!(motion.from), json!(to))
+            };
+            json!({
+                "kind": "automation",
+                "control": kind.control(),
+                "from_value": from_value,
+                "to_value": to_value,
+                "duration_quarters": rational(motion.duration, ppq),
+            })
+        }
+        (AutomationTarget::Parameter(parameter), None) => json!({
+            "kind": "parameter_change",
+            "parameter": parameter,
+            "native_value": motion.from,
+        }),
+        (AutomationTarget::Parameter(parameter), Some(to)) => json!({
+            "kind": "automation",
+            "parameter": parameter,
+            "from_value": motion.from,
+            "to_value": to,
+            "duration_quarters": rational(motion.duration, ppq),
+        }),
+    };
+    point_json(section, ppq, motion.tick, instrument, &body)
+}
+
 /// Joins point runs the Score expands back to the same events.
+///
+/// `points` are ordered by kind, then by time. A run ends at a section end,
+/// because a Score ramp cannot cross it.
 fn coalesce(
     points: &[(u64, u32, Point)],
     ppq: u32,
-    section: &SongSection,
-    instrument: &str,
-) -> Vec<(u64, u32, Value)> {
-    let mut result = Vec::new();
-    if !ppq.is_multiple_of(64) {
-        for (tick, order, point) in points {
-            result.push((
-                *tick,
-                *order,
-                point_json(section, ppq, *tick, instrument, &point_body(*point)),
-            ));
-        }
-        return result;
-    }
-    let step = u64::from(ppq) / 64;
+    sections: &[SongSection],
+) -> Vec<ControlMotion> {
+    let step = if ppq.is_multiple_of(64) {
+        u64::from(ppq) / 64
+    } else {
+        0
+    };
     let mut run_end = vec![0; points.len()];
     for index in (0..points.len()).rev() {
-        let next = index + 1;
-        run_end[index] = if next < points.len()
-            && points[next].0 == points[index].0 + step
-            && points[next].2.kind == points[index].2.kind
-        {
-            run_end[next]
-        } else {
-            index
+        let (tick, _, point) = points[index];
+        run_end[index] = match points.get(index + 1) {
+            Some((next, _, following))
+                if step > 0
+                    && following.kind == point.kind
+                    && *next > tick
+                    && (point.is_cc() || *next - tick <= step) =>
+            {
+                if sections.iter().any(|section| section.end_tick == *next) {
+                    index + 1
+                } else {
+                    run_end[index + 1]
+                }
+            }
+            _ => index,
         };
     }
+    let mut result: Vec<ControlMotion> = Vec::new();
     let mut index = 0;
     while index < points.len() {
-        let limit = run_end[index];
         let mut end = index;
-        if limit > index {
+        if run_end[index] > index {
             let limit = if points[index].2.is_cc() {
-                limit.min(index + 127)
+                run_end[index].min(index + 128)
             } else {
-                geometric_limit(points, index, limit)
+                geometric_limit(points, index, run_end[index])
             };
-            for candidate in (index + 1..=limit).rev() {
-                let run = &points[index..=candidate];
-                if !linear_at_end(run) || !matches(run, ppq) {
-                    continue;
-                }
-                end = candidate;
-                break;
-            }
+            end = (index + 1..=limit)
+                .rev()
+                .find(|end| {
+                    let run = &points[index..=*end];
+                    linear_at_end(run) && matches(run, step)
+                })
+                .unwrap_or(index);
         }
         let (tick, order, point) = points[index];
-        if end > index {
-            let last = points[end].2;
-            let (from_value, to_value) = if point.is_cc() {
-                (json!(point.value as u8), json!(last.value as u8))
-            } else {
-                (json!(point.value), json!(last.value))
-            };
-            result.push((
-                tick,
-                order,
-                point_json(
-                    section,
-                    ppq,
-                    tick,
-                    instrument,
-                    &json!({
-                        "kind": "automation",
-                        "control": point.control(),
-                        "from_value": from_value,
-                        "to_value": to_value,
-                        "duration_quarters": rational(points[end].0 - tick, ppq),
-                    }),
-                ),
-            ));
-        } else {
-            result.push((
-                tick,
-                order,
-                point_json(section, ppq, tick, instrument, &point_body(point)),
-            ));
+        let target = AutomationTarget::Point(point.kind);
+        // A value replaced at its own tick is never heard, and the Score cannot hold both.
+        if result.last().is_some_and(|previous| {
+            previous.to.is_none() && previous.tick == tick && previous.target == target
+        }) {
+            result.pop();
         }
+        result.push(ControlMotion {
+            tick,
+            order,
+            target,
+            from: point.value,
+            to: (end > index).then(|| points[end].2.value),
+            duration: points[end].0 - tick,
+        });
         index = end + 1;
     }
     result
+}
+
+fn automation_eligible(section: &SongSection, motions: &[&ControlMotion]) -> bool {
+    section.meter.1 <= 16
+        && motions.iter().all(|motion| {
+            motion.tick >= section.start_tick
+                && motion.tick < section.end_tick
+                && motion.tick + motion.duration <= section.end_tick
+        })
+        && motions.windows(2).all(|pair| {
+            pair[0].tick < pair[1].tick && pair[0].tick + pair[0].duration <= pair[1].tick
+        })
+}
+
+fn automation_value(section: &SongSection, ppq: u32, motions: &[&ControlMotion]) -> Value {
+    if motions.len() == 1 && motions[0].to.is_none() && motions[0].tick == section.start_tick {
+        return serde_json::from_str(&motions[0].from.to_string())
+            .expect("finite f32 formats as a number");
+    }
+    let pieces = automation_pieces(section, ppq, motions);
+    let mut elements = Vec::new();
+    let mut element = Vec::new();
+    let mut element_start_bar = 0usize;
+    for (start, token) in pieces {
+        if start != section.start_tick
+            && let Some(bar_index) = section.bar_starts.iter().position(|bar| *bar == start)
+        {
+            if bar_index.saturating_sub(element_start_bar) >= 4 {
+                elements.push(element.join(" "));
+                element.clear();
+                element_start_bar = bar_index;
+            } else {
+                element.push("||".into());
+            }
+        }
+        element.push(token);
+    }
+    if !element.is_empty() {
+        elements.push(element.join(" "));
+    }
+    if elements.len() == 1 {
+        Value::String(elements.remove(0))
+    } else {
+        Value::Array(elements.into_iter().map(Value::String).collect())
+    }
+}
+
+fn automation_pieces(
+    section: &SongSection,
+    ppq: u32,
+    motions: &[&ControlMotion],
+) -> Vec<(u64, String)> {
+    let mut pieces = Vec::new();
+    let mut cursor = section.start_tick;
+    for (index, motion) in motions.iter().enumerate() {
+        if motion.tick > cursor {
+            holds(&mut pieces, section, ppq, cursor, motion.tick);
+        }
+        match motion.to {
+            Some(to) => {
+                let end = motion.tick + motion.duration;
+                pieces.push((
+                    motion.tick,
+                    format!("{}->{}:{}", motion.from, to, steps(motion.duration, ppq)),
+                ));
+                cursor = end;
+            }
+            None => {
+                let next = motions
+                    .get(index + 1)
+                    .map_or(section.end_tick, |next| next.tick);
+                let boundary = section
+                    .bar_starts
+                    .iter()
+                    .copied()
+                    .find(|bar| *bar > motion.tick)
+                    .unwrap_or(section.end_tick);
+                let end = next.min(boundary).min(section.end_tick);
+                pieces.push((
+                    motion.tick,
+                    format!("{}:{}", motion.from, steps(end - motion.tick, ppq)),
+                ));
+                cursor = end;
+            }
+        }
+    }
+    if cursor < section.end_tick {
+        holds(&mut pieces, section, ppq, cursor, section.end_tick);
+    }
+    pieces
+}
+
+fn holds(pieces: &mut Vec<(u64, String)>, section: &SongSection, ppq: u32, from: u64, to: u64) {
+    let mut start = from;
+    while start < to {
+        let end = section
+            .bar_starts
+            .iter()
+            .copied()
+            .find(|bar| *bar > start && *bar < to)
+            .unwrap_or(to);
+        pieces.push((start, format!("-:{}", steps(end - start, ppq))));
+        start = end;
+    }
 }
 
 /// Narrows a run to the prefix one straight line can describe.
@@ -1648,7 +1876,7 @@ fn geometric_limit(points: &[(u64, u32, Point)], start: usize, limit: usize) -> 
 /// Renders one control that is not an automation run.
 fn point_body(point: Point) -> Value {
     let mut body = json!({
-        "kind": point.name(),
+        "kind": point.kind.name(),
         "value": point.value,
     });
     if let PointKind::Cc(number) = point.kind {
@@ -1709,49 +1937,41 @@ fn linear_at_end(points: &[(u64, u32, Point)]) -> bool {
 }
 
 /// Reports whether a run re-expands to exactly its own points.
-fn matches(points: &[(u64, u32, Point)], ppq: u32) -> bool {
-    if points.len() < 2 {
+fn matches(points: &[(u64, u32, Point)], step: u64) -> bool {
+    let (start, _, first) = points[0];
+    let (end, _, last) = points[points.len() - 1];
+    if first.is_cc() && first.value == last.value {
         return false;
     }
-    let step = u64::from(ppq) / 64;
-    if step == 0 || points.windows(2).any(|pair| pair[1].0 != pair[0].0 + step) {
-        return false;
-    }
-    let first = points[0].2;
-    let last = points[points.len() - 1].2;
-    if first.kind != last.kind || points.iter().any(|(_, _, point)| point.kind != first.kind) {
-        return false;
-    }
-    let start = points[0].0;
-    let end = points[points.len() - 1].0;
-    if first.is_cc() {
-        let from = first.value as u8;
-        let to = last.value as u8;
-        let mut expected = Vec::new();
-        let mut cursor = start;
-        let mut previous = None;
-        loop {
-            let value = cc_ramp_value(start, end, cursor, from, to);
-            if previous != Some(value) {
-                expected.push((cursor, value));
-                previous = Some(value);
+    let mut recorded = points.iter();
+    let mut previous = None;
+    let mut cursor = start;
+    loop {
+        let value = if first.is_cc() {
+            f32::from(cc_ramp_value(
+                start,
+                end,
+                cursor,
+                first.value as u8,
+                last.value as u8,
+            ))
+        } else {
+            ramp_value(start, end, cursor, first.value, last.value)
+        };
+        if !first.is_cc() || cursor == end || previous != Some(value) {
+            if recorded
+                .next()
+                .is_none_or(|(tick, _, point)| *tick != cursor || point.value != value)
+            {
+                return false;
             }
-            if cursor == end {
-                break;
-            }
-            cursor = (cursor + step).min(end);
+            previous = Some(value);
         }
-        return expected.len() == points.len()
-            && expected
-                .iter()
-                .zip(points)
-                .all(|((tick, value), (at, _, point))| {
-                    *tick == *at && *value == point.value as u8
-                });
+        if cursor == end {
+            return recorded.next().is_none();
+        }
+        cursor = (cursor + step).min(end);
     }
-    points.iter().all(|(tick, _, point)| {
-        ramp_value(start, end, *tick, first.value, last.value).to_bits() == point.value.to_bits()
-    })
 }
 
 /// Reconstructs articulation intervals from their key switch sends.
@@ -2307,55 +2527,64 @@ mod tests {
 
     #[test]
     fn automation_runs_coalesce_only_when_the_expansion_matches() {
+        let section = section();
         let points = [
             (0, 0, Point::value(PointKind::ModWheel, 0.0)),
             (15, 1, Point::value(PointKind::ModWheel, 0.5)),
             (30, 2, Point::value(PointKind::ModWheel, 1.0)),
         ];
-        let section = section();
-        let events = coalesce(&points, 960, &section, "lead");
+        let events = coalesce(&points, 960, &[]);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].2["kind"], "automation");
-        assert_eq!(events[0].2["control"], "mod_wheel");
+        let event = control_event(&section, 960, "lead", &events[0]);
+        assert_eq!(event["kind"], "automation");
+        assert_eq!(event["control"], "mod_wheel");
 
         let broken = [
             (0, 0, Point::value(PointKind::ModWheel, 0.0)),
             (15, 1, Point::value(PointKind::ModWheel, 0.9)),
             (30, 2, Point::value(PointKind::ModWheel, 1.0)),
         ];
-        assert_eq!(coalesce(&broken, 960, &section, "lead").len(), 2);
+        assert_eq!(coalesce(&broken, 960, &[]).len(), 2);
 
         let cc = [
             (0, 0, Point::cc(11, 0)),
             (15, 1, Point::cc(11, 64)),
             (30, 2, Point::cc(11, 127)),
         ];
-        let events = coalesce(&cc, 960, &section, "lead");
+        let events = coalesce(&cc, 960, &[]);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].2["kind"], "automation");
-        assert_eq!(events[0].2["control"], "cc:11");
-        assert_eq!(events[0].2["from_value"], 0);
-        assert_eq!(events[0].2["to_value"], 127);
+        let event = control_event(&section, 960, "lead", &events[0]);
+        assert_eq!(event["kind"], "automation");
+        assert_eq!(event["control"], "cc:11");
+        assert_eq!(event["from_value"], 0);
+        assert_eq!(event["to_value"], 127);
 
         let off = [
             (0, 0, Point::cc(11, 0)),
             (15, 1, Point::cc(11, 63)),
             (30, 2, Point::cc(11, 127)),
         ];
-        let events = coalesce(&off, 960, &section, "lead");
+        let events = coalesce(&off, 960, &[]);
         assert_eq!(events.len(), 2);
-        assert_eq!(events[0].2["from_value"], 0);
-        assert_eq!(events[0].2["to_value"], 63);
+        let event = control_event(&section, 960, "lead", &events[0]);
+        assert_eq!(event["from_value"], 0);
+        assert_eq!(event["to_value"], 63);
 
         let repeated = [
             (0, 0, Point::cc(11, 0)),
             (15, 1, Point::cc(11, 0)),
             (30, 2, Point::cc(11, 127)),
         ];
-        let events = coalesce(&repeated, 960, &section, "lead");
+        let events = coalesce(&repeated, 960, &[]);
         assert_eq!(events.len(), 2);
-        assert_eq!(events[0].2["kind"], "cc");
-        assert_eq!(events[1].2["kind"], "automation");
+        assert_eq!(
+            control_event(&section, 960, "lead", &events[0])["kind"],
+            "cc"
+        );
+        assert_eq!(
+            control_event(&section, 960, "lead", &events[1])["kind"],
+            "automation"
+        );
     }
 
     fn harmony_event(
@@ -2426,7 +2655,43 @@ mod tests {
     }
 
     #[test]
+    fn automation_elements_split_at_four_bars_and_assert_inner_bar_lines() {
+        let mut long = section();
+        long.end_tick = 15_360;
+        long.bar_lengths = vec![1_920; 8];
+        long.bar_starts = (0..8).map(|bar| bar * 1_920).collect();
+        let motions = [
+            ControlMotion {
+                tick: 0,
+                order: 0,
+                target: AutomationTarget::Point(PointKind::ModWheel),
+                from: 0.0833,
+                to: None,
+                duration: 0,
+            },
+            ControlMotion {
+                tick: 1_920,
+                order: 1,
+                target: AutomationTarget::Point(PointKind::ModWheel),
+                from: 0.1,
+                to: Some(0.7),
+                duration: 1_920,
+            },
+        ];
+        let motions = motions.iter().collect::<Vec<_>>();
+        let value = automation_value(&long, 480, &motions);
+        assert_eq!(
+            value,
+            json!([
+                "0.0833:16 || 0.1->0.7:16 || -:16 || -:16",
+                "-:16 || -:16 || -:16 || -:16"
+            ])
+        );
+    }
+
+    #[test]
     fn long_automation_runs_keep_their_exact_compression() {
+        let section = section();
         let values = (0..2000)
             .map(|index| {
                 (
@@ -2439,13 +2704,9 @@ mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        let events = coalesce(&values, 960, &section(), "lead");
+        let events = coalesce(&values, 960, &[]);
         assert_eq!(events.len(), 1000);
-        assert!(
-            events
-                .iter()
-                .all(|(_, _, event)| event["kind"] == "automation")
-        );
+        assert!(events.iter().all(|event| event.to.is_some()));
 
         let linear = (0..4000)
             .map(|index| {
@@ -2459,9 +2720,12 @@ mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        let events = coalesce(&linear, 960, &section(), "lead");
+        let events = coalesce(&linear, 960, &[]);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].2["kind"], "automation");
+        assert_eq!(
+            control_event(&section, 960, "lead", &events[0])["kind"],
+            "automation"
+        );
 
         let mut broken = (0..500)
             .map(|index| {
@@ -2476,10 +2740,14 @@ mod tests {
             })
             .collect::<Vec<_>>();
         broken.push((500 * 15, 500, Point::value(PointKind::ModWheel, 0.75)));
-        let events = coalesce(&broken, 960, &section(), "lead");
+        let events = coalesce(&broken, 960, &[]);
         assert_eq!(events.len(), 2);
-        assert_eq!(events[0].2["kind"], "automation");
-        assert_eq!(events[0].2["duration_quarters"], rational(499 * 15, 960));
-        assert_eq!(events[1].2["kind"], "mod_wheel");
+        let event = control_event(&section, 960, "lead", &events[0]);
+        assert_eq!(event["kind"], "automation");
+        assert_eq!(event["duration_quarters"], rational(499 * 15, 960));
+        assert_eq!(
+            control_event(&section, 960, "lead", &events[1])["kind"],
+            "mod_wheel"
+        );
     }
 }

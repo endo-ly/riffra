@@ -211,7 +211,7 @@ impl HostDispatcher<'_> {
                 })?,
             )),
             CanonicalCommand::ScoreSpec(params) => Ok(ControlOutput::ScoreSpec(
-                riffra_score::score::spec::get(params.topic),
+                riffra_score::score::spec::get(&params.topics),
             )),
             CanonicalCommand::InstrumentList(_) => self.list_instruments(),
             CanonicalCommand::InstrumentSave(params) => self.save_instrument(params),

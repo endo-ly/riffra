@@ -1912,7 +1912,7 @@ pub enum ScoreCommand {
     Validate(ScoreDocumentArgs),
     /// Expand a Score into its sections, instruments, lanes, notes, and events.
     Inspect(ScoreInspectArgs),
-    /// Print the Score YAML language specification by topic.
+    /// Print the Score YAML language specification as Markdown.
     Spec(ScoreSpecArgs),
 }
 
@@ -1953,9 +1953,9 @@ impl From<CliScoreSpecTopic> for riffra_api::params::ScoreSpecTopic {
 
 #[derive(Debug, Args)]
 pub struct ScoreSpecArgs {
-    /// Topic to read; omit for a minimal template and topic index.
-    #[arg(long, value_enum)]
-    pub topic: Option<CliScoreSpecTopic>,
+    /// Topics to read, comma-separated; omit for a minimal template and the topic list.
+    #[arg(long, value_enum, value_delimiter = ',')]
+    pub topic: Vec<CliScoreSpecTopic>,
 }
 
 #[derive(Debug, Args)]
@@ -4044,7 +4044,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
             ScoreCommand::Spec(args) => ControlCommand::decode(
                 "score.spec",
                 serde_json::to_value(ScoreSpecParams {
-                    topic: args.topic.map(Into::into),
+                    topics: args.topic.into_iter().map(Into::into).collect(),
                 })
                 .map_err(|error| RequestError::Usage(error.to_string()))?,
             ),

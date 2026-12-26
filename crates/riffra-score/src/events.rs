@@ -1,7 +1,7 @@
 //! Export of one built-in Instrument's performance as a Sonalloy event sequence.
 
 use crate::instrument::InstrumentDefinitions;
-use crate::playback::{self, ControlValue, PlaybackOrder, PlayedControl};
+use crate::playback::{self, ControlValue, PlaybackOrder, PlayedControl, Ramp};
 use riffra_api::output::EventsExport;
 use riffra_api::params::ProjectExportEventsParams;
 use riffra_core::{CreativeSession, DomainError, ProjectTimebase, TrackInstrumentSource};
@@ -54,6 +54,7 @@ enum Event<'a> {
     },
     ParameterRamp {
         parameter: &'a str,
+        from_value: f32,
         to_value: f32,
         duration_frames: u64,
     },
@@ -259,6 +260,7 @@ impl Clock<'_> {
             },
             ControlValue::ParameterRamp { id, ramp } => Event::ParameterRamp {
                 parameter: id,
+                from_value: ramp.from,
                 to_value: ramp.to,
                 duration_frames: (self.frame(ramp.end_tick) - absolute_frame).max(1),
             },
@@ -273,9 +275,9 @@ impl Clock<'_> {
 
     /// Places the state the controls up to the range start leave behind on frame zero.
     ///
-    /// A ramp starts from the value in effect, and a parameter change only
-    /// glides toward its value. A ramp already under way is therefore resumed
-    /// behind a one-frame ramp that reaches its current value.
+    /// A parameter change only glides toward its value, so the value it reaches
+    /// is sent at the range start. A ramp already under way resumes from the
+    /// value it has reached there.
     fn restored_controls<'a>(&self, before: &[PlayedControl<'a>]) -> Vec<SequencedEvent<'a>> {
         let mut latest: Vec<&PlayedControl<'a>> = Vec::new();
         for control in before {
@@ -293,19 +295,18 @@ impl Clock<'_> {
                     ));
                 }
                 ControlValue::ParameterRamp { id, ramp } if control.tick < self.start_tick => {
-                    let segment = |absolute_frame, to_value, duration_frames| SequencedEvent {
-                        absolute_frame,
-                        event: Event::ParameterRamp {
-                            parameter: id,
-                            to_value,
-                            duration_frames,
-                        },
-                        order: control.order,
-                    };
                     let current = ramp.value_at(control.tick, self.start_tick, self.timebase);
-                    let remaining = self.frame(ramp.end_tick).saturating_sub(1).max(1);
-                    events.push(segment(0, current, 1));
-                    events.push(segment(1, ramp.to, remaining));
+                    events.extend(self.control(
+                        self.start_tick,
+                        ControlValue::ParameterRamp {
+                            id,
+                            ramp: Ramp {
+                                from: current,
+                                ..ramp
+                            },
+                        },
+                        control.order,
+                    ));
                 }
                 value => events.extend(self.control(self.start_tick, value, control.order)),
             }
@@ -455,7 +456,7 @@ mod tests {
                 {"absolute_frame": 18000, "type": "note_off", "note_id": 2},
                 {"absolute_frame": 24000, "type": "parameter_change", "parameter": "macro.tone", "native_value": 0.5},
                 {"absolute_frame": 48000, "type": "pitch_bend", "value": -0.25},
-                {"absolute_frame": 48000, "type": "parameter_ramp", "parameter": "macro.tone", "to_value": 1.0, "duration_frames": 48000},
+                {"absolute_frame": 48000, "type": "parameter_ramp", "parameter": "macro.tone", "from_value": 0.75, "to_value": 1.0, "duration_frames": 48000},
                 {"absolute_frame": 96000, "type": "note_on", "note_id": 3, "note": 67, "velocity": 100},
                 {"absolute_frame": 144000, "type": "note_off", "note_id": 3},
                 {"absolute_frame": 144000, "type": "sustain_pedal", "down": false},
@@ -497,8 +498,7 @@ mod tests {
                 {"absolute_frame": 0, "type": "sustain_pedal", "down": true},
                 {"absolute_frame": 0, "type": "mod_wheel", "value": 0.5},
                 {"absolute_frame": 0, "type": "pitch_bend", "value": -0.25},
-                {"absolute_frame": 0, "type": "parameter_ramp", "parameter": "macro.tone", "to_value": 0.75, "duration_frames": 1},
-                {"absolute_frame": 1, "type": "parameter_ramp", "parameter": "macro.tone", "to_value": 0.875, "duration_frames": 11999},
+                {"absolute_frame": 0, "type": "parameter_ramp", "parameter": "macro.tone", "from_value": 0.875, "to_value": 0.9375, "duration_frames": 12000},
             ])
         );
         assert_eq!(

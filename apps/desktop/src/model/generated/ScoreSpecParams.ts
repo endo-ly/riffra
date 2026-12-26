@@ -2,10 +2,10 @@
 import type { ScoreSpecTopic } from "./ScoreSpecTopic";
 
 /**
- * Returns the Score YAML language specification by topic.
+ * Returns the Score YAML language specification for the requested topics.
  */
 export type ScoreSpecParams = { 
 /**
- * Topic to read; omit (or pass `overview`) for a minimal template and topic index.
+ * Topics to read; omit for a minimal template and the topic list.
  */
-topic?: ScoreSpecTopic | null, };
+topics: Array<ScoreSpecTopic>, };

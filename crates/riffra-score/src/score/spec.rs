@@ -1,4 +1,4 @@
-use riffra_api::output::{ScoreSpec, ScoreSpecTopicSummary};
+use riffra_api::output::ScoreSpec;
 use riffra_api::params::ScoreSpecTopic;
 use riffra_core::{
     InternalEffectCatalog, InternalEffectSpec, InternalParamValue, InternalParameterSpec,
@@ -19,65 +19,63 @@ const TOPICS: &[TopicMeta] = &[
         topic: ScoreSpecTopic::Structure,
         slug: "structure",
         heading: "## 1. 全体構造と基本設定",
-        summary: "目的と原則、meta（tuning・master・fade_out_seconds含む）、form、組込みスケール",
+        summary: "meta（テンポ・拍子・調律・マスター・フェードアウト）、form、使えるスケール",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Pitch,
         slug: "pitch",
         heading: "## 2. 音高とスケール",
-        summary: "度数記法、オクターブ記号、relative_to、register、cトークン、tonic上書き",
+        summary: "度数、変化記号、オクターブ、register、relative_to、tonic の上書き",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Pattern,
         slug: "pattern",
         heading: "## 3. 時間とパターン",
-        summary: "共通時間軸、パターン文法（:長さ・連符・|・||）、フレーズ（単音・重音）・ドラム・ペダル、奏法記号とvelocity合成、スウィング、timing_offset_steps",
+        summary: "パターン文字列の文法（長さ・連符・小節線）、フレーズ、奏法記号と強さ、pedal、音色の動き（automation）、ドラム、スウィング、タイミングのずれ",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Chords,
         slug: "chords",
         heading: "## 4. コード進行",
-        summary: "コード記法、修飾子、chords bars（均等分割・明示長・食い<・|表明）",
+        summary: "コードの書き方と、chords での小節の割り方・食い",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Materials,
         slug: "materials",
         heading: "## 5. フレーズと継承",
-        summary: "phrases（from/replace/use/pickup_steps）、sections.fromのparts/drumsマージ、drums.overrides",
+        summary: "フレーズ辞書（phrases）の再利用・差し替え・弱起、セクションの継承（from）、ドラムの上書き",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Sections,
         slug: "sections",
         heading: "## 6. セクション構成・時間変更・端数小節",
-        summary: "parts、pedal、drums、audio_clips、time_changes、last_bar_quarters、拍子単位",
+        summary: "parts の全フィールド、drums、audio_clips、time_changes、部分小節、拍子ごとのステップ数",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Instruments,
         slug: "instruments",
         heading: "## 7. 楽器・音源・キット",
-        summary: "instruments（内蔵・VST3 source・kit・audio・effects）、kits",
+        summary: "instruments の定義、VST3 音源、キット、effects の並べ方",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Events,
         slug: "events",
         heading: "## 8. 演奏イベントと奏法制御",
-        summary: "events[]全種別（hit/phrase/sustain/pitch_bend/mod_wheel/aftertouch/automation統一）、内蔵音源vsVST3制御境界、source.articulations・cc",
+        summary: "events の全種類（単発の音・フレーズ・無音・強弱・ペダル・演奏制御）、音源ごとに使える制御、奏法の切り替え、CC",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Mix,
         slug: "mix",
         heading: "## 9. ミックスとオートメーション",
-        summary: "mix.tracks・buses・sidechain・master・automation・ducking",
+        summary: "mix（トラック・バス・センド・サイドチェイン・マスター）、音量などのオートメーション、ダッキング",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Diagnostics,
         slug: "diagnostics",
         heading: "## 10. 解析・診断・フィールド契約",
-        summary: "YAML構文制約、識別子ルール、診断、未実装拡張、全フィールド契約一覧表",
+        summary: "YAML の制約、エラーと警告、全フィールドの一覧表",
     },
 ];
-
-const EFFECTS_TITLE: &str = "内蔵エフェクトのパラメーター";
 
 const OVERVIEW_TEMPLATE: &str = r#"# Riffra Score YAML 概要
 
@@ -94,6 +92,7 @@ sections:
     parts:
       lead:
         instrument: lead
+        automation: { mod_wheel: "0:16 | 0->0.6:16" }
         phrase: ["(3 5 7)^!@96 . 1' . 3 . 2 . 1 . . . . . . . || 2' - . . 5 - . . 7 - . . 1' - - -"]
       keys:
         instrument: piano
@@ -108,50 +107,51 @@ instruments:
   kick: { preset: DRUM/001-hard-punch-kick, trigger_note_midi: 36 }
   hat: { preset: DRUM/002-closed-hat, trigger_note_midi: 42 }
 ```
-
-詳細仕様は `topic` を指定して取得してください（`structure`, `pitch`, `pattern`, `chords`, `materials`, `sections`, `instruments`, `events`, `mix`, `diagnostics`, `effects`）。
 "#;
 
-pub fn get(topic: Option<ScoreSpecTopic>) -> ScoreSpec {
-    let effects = InternalEffectCatalog::specs();
-    let available_topics = TOPICS
-        .iter()
-        .map(|meta| ScoreSpecTopicSummary {
-            topic: meta.slug.to_owned(),
-            title: meta.heading.trim_start_matches("## ").to_owned(),
-            summary: meta.summary.to_owned(),
-        })
-        .chain([ScoreSpecTopicSummary {
-            topic: "effects".to_owned(),
-            title: EFFECTS_TITLE.to_owned(),
-            summary: effects
-                .iter()
-                .map(effect_name)
-                .collect::<Vec<_>>()
-                .join("、"),
-        }])
-        .collect();
-
-    let (topic_name, content) = match topic.unwrap_or(ScoreSpecTopic::Overview) {
-        ScoreSpecTopic::Overview => ("overview".to_owned(), OVERVIEW_TEMPLATE.to_owned()),
-        ScoreSpecTopic::Effects => ("effects".to_owned(), effects_reference(effects)),
-        selected => {
-            let index = TOPICS
-                .iter()
-                .position(|meta| meta.topic == selected)
-                .expect("all chapter topics are in TOPICS");
-            let meta = &TOPICS[index];
-            let next_heading = TOPICS.get(index + 1).map(|next| next.heading);
-            let section = slice_chapter(meta.heading, next_heading);
-            (meta.slug.to_owned(), section.to_owned())
-        }
-    };
-
-    ScoreSpec {
-        topic: topic_name,
-        available_topics,
-        content,
+pub fn get(topics: &[ScoreSpecTopic]) -> ScoreSpec {
+    if topics.is_empty() {
+        return ScoreSpec {
+            content: overview(),
+        };
     }
+    let mut seen = Vec::new();
+    let mut chapters = Vec::new();
+    for &topic in topics {
+        if seen.contains(&topic) {
+            continue;
+        }
+        seen.push(topic);
+        chapters.push(match topic {
+            ScoreSpecTopic::Overview => overview(),
+            ScoreSpecTopic::Effects => effects_reference(InternalEffectCatalog::specs()),
+            ScoreSpecTopic::Structure
+            | ScoreSpecTopic::Pitch
+            | ScoreSpecTopic::Pattern
+            | ScoreSpecTopic::Chords
+            | ScoreSpecTopic::Materials
+            | ScoreSpecTopic::Sections
+            | ScoreSpecTopic::Instruments
+            | ScoreSpecTopic::Events
+            | ScoreSpecTopic::Mix
+            | ScoreSpecTopic::Diagnostics => chapter(topic).to_owned(),
+        });
+    }
+    ScoreSpec {
+        content: chapters.join("\n\n"),
+    }
+}
+
+fn overview() -> String {
+    let mut content = format!(
+        "{OVERVIEW_TEMPLATE}\n## トピック一覧\n\n\
+         必要なトピックは 1 度にまとめて指定できる。\n\n"
+    );
+    for meta in TOPICS {
+        content.push_str(&format!("- `{}`: {}\n", meta.slug, meta.summary));
+    }
+    content.push_str("- `effects`: 内蔵エフェクトの全パラメーターの ID・値域・既定値");
+    content
 }
 
 fn effect_name(spec: &InternalEffectSpec) -> String {
@@ -164,9 +164,9 @@ fn effect_name(spec: &InternalEffectSpec) -> String {
 
 /// Lists the parameters of every native effect as the catalog defines them.
 fn effects_reference(effects: &[InternalEffectSpec]) -> String {
-    let mut content = format!(
-        "## {EFFECTS_TITLE}\n\n見出しは `type` または `type/mode`。\
-         各行は `params` の ID、値域と単位、既定値。\n"
+    let mut content = String::from(
+        "## 内蔵エフェクトのパラメーター\n\n見出しは `type` または `type/mode`。\
+         各行は `params` の ID、値域と単位、既定値。\n",
     );
     for spec in effects {
         content.push_str(&format!("\n### {}\n\n", effect_name(spec)));
@@ -180,7 +180,7 @@ fn effects_reference(effects: &[InternalEffectSpec]) -> String {
             content.push_str(&format!("- `{}`: {range}（{default}）\n", parameter.id));
         }
     }
-    content
+    content.trim_end().to_owned()
 }
 
 fn value_range(parameter: &InternalParameterSpec) -> String {
@@ -199,21 +199,19 @@ fn value_range(parameter: &InternalParameterSpec) -> String {
     format!("{}..{} {unit}", parameter.minimum, parameter.maximum)
 }
 
-fn slice_chapter<'a>(heading: &str, next_heading: Option<&str>) -> &'a str {
+fn chapter(topic: ScoreSpecTopic) -> &'static str {
+    let heading = TOPICS
+        .iter()
+        .find(|meta| meta.topic == topic)
+        .expect("every chapter topic is in TOPICS")
+        .heading;
     let start = SCORE_YAML_DOC
-        .find(heading)
-        .expect("score-yaml.md must contain chapter heading");
-    let rest = &SCORE_YAML_DOC[start..];
-    match next_heading {
-        Some(next) => {
-            let needle = format!("\n{next}");
-            let end = rest
-                .find(&needle)
-                .expect("score-yaml.md must contain next chapter heading");
-            rest[..end].trim_end()
-        }
-        None => rest.trim_end(),
-    }
+        .find(&format!("\n{heading}\n"))
+        .expect("score-yaml.md contains every topic heading")
+        + 1;
+    let body = &SCORE_YAML_DOC[start..];
+    let end = body.find("\n## ").unwrap_or(body.len());
+    body[..end].trim_end()
 }
 
 #[cfg(test)]
@@ -233,17 +231,30 @@ mod tests {
     }
 
     #[test]
-    fn every_topic_slices_its_chapter_cleanly() {
-        for meta in TOPICS {
-            let spec = get(Some(meta.topic));
-            assert_eq!(spec.topic, meta.slug);
-            assert!(
-                spec.content.starts_with(meta.heading),
-                "topic {} did not start with {}",
-                meta.slug,
-                meta.heading
-            );
-            assert!(!spec.content.is_empty());
-        }
+    fn every_chapter_of_the_document_is_a_topic() {
+        let headings = SCORE_YAML_DOC
+            .lines()
+            .filter(|line| line.starts_with("## "))
+            .collect::<Vec<_>>();
+        let topics = TOPICS.iter().map(|meta| meta.heading).collect::<Vec<_>>();
+        assert_eq!(headings, topics);
+    }
+
+    #[test]
+    fn topics_return_only_their_chapters_in_the_requested_order() {
+        let spec = get(&[
+            ScoreSpecTopic::Mix,
+            ScoreSpecTopic::Pitch,
+            ScoreSpecTopic::Mix,
+        ]);
+        let headings = spec
+            .content
+            .lines()
+            .filter(|line| line.starts_with("## "))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            headings,
+            ["## 9. ミックスとオートメーション", "## 2. 音高とスケール"]
+        );
     }
 }

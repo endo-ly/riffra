@@ -2641,23 +2641,17 @@ fn build(
             })
         });
         let events = lane.pattern.events.clone();
-        let mut clip = midi_clip(
+        let clip = midi_clip(
             previous_clip,
             &lane.id,
             &track.id,
             plan.length_ticks,
             &events,
+            plan.performance_controls
+                .iter()
+                .filter(|control| control.source == lane.id),
             velocity,
         )?;
-        let order_base = clip.instrument_control_events.len();
-        clip.instrument_control_events
-            .extend(performance_control_events(
-                &clip.id,
-                plan.performance_controls
-                    .iter()
-                    .filter(|control| control.source == lane.id),
-                order_base,
-            )?);
         instrument_tracks
             .entry(lane.id.clone())
             .or_default()
@@ -2742,23 +2736,17 @@ fn build(
                     .find(|clip| clip.track_id == claimed.id)
             })
         });
-        let mut clip = midi_clip(
+        let clip = midi_clip(
             previous_clip,
             kit_id,
             &track.id,
             plan.length_ticks,
             &events,
+            plan.performance_controls
+                .iter()
+                .filter(|control| control.source == *kit_id),
             velocity.as_deref(),
         )?;
-        let order_base = clip.instrument_control_events.len();
-        clip.instrument_control_events
-            .extend(performance_control_events(
-                &clip.id,
-                plan.performance_controls
-                    .iter()
-                    .filter(|control| control.source == *kit_id),
-                order_base,
-            )?);
         kit_tracks.insert(kit_id.clone(), track.id.clone());
         tracks.push(track);
         clips.push(clip);
@@ -3631,12 +3619,13 @@ fn vst3_instrument(
 }
 
 /// Creates one full-length MIDI clip from expanded Score events.
-fn midi_clip(
+fn midi_clip<'a>(
     previous: Option<&MidiClip>,
     name: &str,
     track_id: &TrackId,
     duration_ticks: u64,
     events: &[MusicalEvent],
+    controls: impl Iterator<Item = &'a score::PerformanceControl>,
     velocity_map: Option<&[(u8, u8)]>,
 ) -> Result<MidiClip, ImportError> {
     let clip_id = ClipId::new(format!("score:clip:{}", riffra_core::new_instance_id()))?;
@@ -3661,6 +3650,9 @@ fn midi_clip(
     clip.notes.clear();
     clip.events.clear();
     clip.instrument_control_events.clear();
+    let (ending, starting): (Vec<_>, Vec<_>) =
+        controls.partition(|control| control.ends_earlier_control());
+    let starting_base = ending.len() + events.len();
     for (order, event) in events.iter().enumerate() {
         let control = match event {
             MusicalEvent::Note {
@@ -3726,38 +3718,34 @@ fn midi_clip(
         clip.instrument_control_events.push(InstrumentControlEvent {
             id: format!("{}:{order}", clip.id),
             tick: TimelineTick(control.0),
-            source_order: u32::try_from(order).map_err(|_| "too many score events".to_string())?,
+            source_order: source_order(ending.len() + order)?,
             kind: control.1,
+        });
+    }
+    let controls = ending
+        .into_iter()
+        .enumerate()
+        .chain((starting_base..).zip(starting));
+    for (order, control) in controls {
+        clip.instrument_control_events.push(InstrumentControlEvent {
+            id: format!("{}:control:{order}", clip.id),
+            tick: TimelineTick(control.tick),
+            source_order: source_order(order)?,
+            kind: match control.kind {
+                score::PerformanceControlKind::KeySwitch { note, mode, down } => {
+                    InstrumentControlEventKind::KeySwitch { note, mode, down }
+                }
+                score::PerformanceControlKind::ControlChange { number, value } => {
+                    InstrumentControlEventKind::ControlChange { number, value }
+                }
+            },
         });
     }
     Ok(clip)
 }
 
-/// Converts logical Score performance controls into clip-relative MIDI controls.
-fn performance_control_events<'a>(
-    clip_id: &ClipId,
-    controls: impl Iterator<Item = &'a score::PerformanceControl>,
-    order_base: usize,
-) -> Result<Vec<InstrumentControlEvent>, ImportError> {
-    controls
-        .enumerate()
-        .map(|(order, control)| {
-            Ok(InstrumentControlEvent {
-                id: format!("{clip_id}:control:{order}"),
-                tick: TimelineTick(control.tick),
-                source_order: u32::try_from(order_base + order)
-                    .map_err(|_| "too many score performance controls".to_string())?,
-                kind: match control.kind {
-                    score::PerformanceControlKind::KeySwitch { note, mode, down } => {
-                        InstrumentControlEventKind::KeySwitch { note, mode, down }
-                    }
-                    score::PerformanceControlKind::ControlChange { number, value } => {
-                        InstrumentControlEventKind::ControlChange { number, value }
-                    }
-                },
-            })
-        })
-        .collect()
+fn source_order(order: usize) -> Result<u32, ImportError> {
+    Ok(u32::try_from(order).map_err(|_| "too many score events".to_string())?)
 }
 
 /// Applies a monotonic Score velocity map once to one expanded note.
@@ -4658,7 +4646,7 @@ fn parameter<'a>(report: &'a Value, id: &str) -> Result<&'a Value, String> {
         .ok_or_else(|| format!("unknown instrument parameter '{id}'"))
 }
 
-pub(super) fn validate_parameter(report: &Value, id: &str, values: &[f32]) -> Result<(), String> {
+fn validate_parameter(report: &Value, id: &str, values: &[f32]) -> Result<(), String> {
     let descriptor = parameter(report, id)?;
     let min = descriptor["min"]
         .as_f64()
@@ -5853,6 +5841,70 @@ pub(crate) mod tests {
         assert_eq!(mapped_velocity(Some(&map), 64), 68);
         assert_eq!(mapped_velocity(Some(&map), 96), 94);
         assert_eq!(mapped_velocity(Some(&map), 127), 120);
+    }
+
+    #[test]
+    fn a_control_starting_at_a_ramp_end_is_sent_after_it() {
+        let root = std::env::temp_dir().join(format!(
+            "riffra-score-adjacent-controls-{}",
+            riffra_core::new_instance_id()
+        ));
+        let store = store(&root);
+        let score = r#"{
+            "meta":{"title":"Adjacent","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
+            "form":[{"section":"verse","bars":1,"tonic":"C"}],
+            "instruments":{"bass":{"source":{"vst3":{"plugin":"Bass"}}}},
+            "sections":{"verse":{"events":[
+                {"kind":"automation","instrument":"bass","control":"cc:1","from_value":0,"to_value":127,"at":{"bar":1,"step":1},"duration_quarters":1},
+                {"kind":"automation","instrument":"bass","control":"mod_wheel","from_value":0.25,"to_value":1,"at":{"bar":1,"step":5},"duration_quarters":1},
+                {"kind":"cc","instrument":"bass","number":1,"value":32,"at":{"bar":1,"step":9}},
+                {"kind":"automation","instrument":"bass","control":"cc:64","from_value":127,"to_value":0,"at":{"bar":1,"step":1},"duration_quarters":1},
+                {"kind":"sustain","instrument":"bass","down":true,"at":{"bar":1,"step":5}}
+            ]}}
+        }"#;
+        let mut document = production_document(score);
+        let mut staged = new_staged(&root);
+        let session = build(&mut document, None, &store, &mut staged, BuildMode::Stage)
+            .expect("production build");
+
+        let mut events = session.arrangement.midi_clips[0]
+            .instrument_control_events
+            .clone();
+        events.sort_by_key(|event| (event.tick, event.source_order));
+        let ppq = u64::from(document.plan.ticks_per_beat);
+        let kinds_at = |tick: u64| {
+            events
+                .iter()
+                .filter(|event| event.tick.0 == tick)
+                .map(|event| event.kind.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds_at(ppq),
+            [
+                InstrumentControlEventKind::ControlChange {
+                    number: 1,
+                    value: 127
+                },
+                InstrumentControlEventKind::ControlChange {
+                    number: 64,
+                    value: 0
+                },
+                InstrumentControlEventKind::ModWheel { value: 0.25 },
+                InstrumentControlEventKind::SustainPedal { down: true },
+            ]
+        );
+        assert_eq!(
+            kinds_at(2 * ppq),
+            [
+                InstrumentControlEventKind::ModWheel { value: 1.0 },
+                InstrumentControlEventKind::ControlChange {
+                    number: 1,
+                    value: 32
+                },
+            ]
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

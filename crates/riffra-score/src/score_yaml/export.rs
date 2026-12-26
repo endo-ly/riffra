@@ -2031,18 +2031,9 @@ mix:
         let document = crate::score::compile_with_document(&yaml)
             .expect("the document parses")
             .0;
-        let events = document["sections"]["verse"]["events"]
-            .as_array()
-            .expect("section events");
-        assert!(
-            events.iter().any(|event| {
-                event["kind"] == "automation"
-                    && event["control"] == "cc:11"
-                    && event["from_value"] == 0
-                    && event["to_value"] == 127
-            }),
-            "{events:?}"
-        );
+        let part = &document["sections"]["verse"]["parts"]["lead"];
+        assert_eq!(part["automation"]["cc:11"], "0->127:1/8 -:127/8");
+        assert!(document["sections"]["verse"].get("events").is_none());
 
         let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
@@ -2051,6 +2042,79 @@ mix:
             catalog,
         );
         assert_eq!(performance(&session), performance(&imported));
+    }
+
+    #[test]
+    fn part_automation_survives_the_round_trip() {
+        let catalog = crate::test_support::empty_built_in_catalog();
+        for (swing, automation) in [
+            (
+                None,
+                json!({
+                    "cc:11": ["0->10:16 5->100:8 20:8", "-:32"],
+                    "cc:74": ["-:32", "-:16 0->127:16"],
+                    "mod_wheel": ["0->1:16 1->0.25:16", "0.5->0.75:32"],
+                    "pitch_bend": ["-0.0833:20/3 0->1:4/3 -:24", "-:32"]
+                }),
+            ),
+            (
+                Some(json!({"subdivision": 8, "ratio": "2/3"})),
+                json!({"mod_wheel": ["-:2 0.5->0.8:2 0.25:28", "-:32"]}),
+            ),
+        ] {
+            let root = root("part-automation");
+            plugin_catalog(&root);
+            let mut source = json!({
+                "meta": {"title": "Automation", "bpm": 120, "meter": "4/4", "gate": 1},
+                "form": [
+                    {"section": "verse", "bars": 4, "tonic": "C"},
+                    {"section": "verse", "bars": 4, "tonic": "C"}
+                ],
+                "sections": {"verse": {"parts": {"main": {
+                    "instrument": "lead", "phrase": "line", "automation": automation
+                }}}},
+                "phrases": {"line": ["1:2 .:62"]},
+                "instruments": {"lead": {"source": {"vst3": {"plugin": "Synth"}}}}
+            });
+            let swung = swing.is_some();
+            if let Some(swing) = swing {
+                source["meta"]["swing"] = swing;
+            }
+            let session = crate::score_yaml::import::tests::session_from_score(
+                &source.to_string(),
+                &root.join("source"),
+                &root,
+                catalog,
+            );
+
+            let exported = exported(&session, &root, catalog);
+
+            assert!(exported.omissions.is_empty(), "{:?}", exported.omissions);
+            let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
+            let document = crate::score::compile_with_document(&yaml)
+                .expect("the document parses")
+                .0;
+            let section = &document["sections"]["verse"];
+            assert!(section.get("events").is_none(), "{yaml}");
+            if !swung {
+                let automation = &section["parts"]["lead"]["automation"];
+                assert_eq!(
+                    automation["mod_wheel"],
+                    "0->1:16 || 1->0.25:16 || 0.5->0.75:32"
+                );
+                assert_eq!(
+                    automation["cc:11"],
+                    "0->10:16 || 5->100:8 20:8 || -:16 || -:16"
+                );
+            }
+            let imported = crate::score_yaml::import::tests::session_from_score(
+                &yaml,
+                &root.join("song"),
+                &root,
+                catalog,
+            );
+            assert_eq!(performance(&session), performance(&imported));
+        }
     }
 
     #[test]
@@ -2426,7 +2490,7 @@ mix:
             exported.omissions
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        assert!(yaml.contains("number: 7"), "{yaml}");
+        assert!(yaml.contains("\"cc:7\""), "{yaml}");
         let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
@@ -2536,6 +2600,134 @@ mix:
             })
             .count();
         assert_eq!(controls, 0);
+    }
+
+    #[test]
+    fn built_in_parameter_controls_are_written_for_their_section() {
+        use riffra_core::InstrumentControlEvent;
+
+        let root = root("built-in-parameter");
+        plugin_catalog(&root);
+        let definition = r#"{"layers":[{"id":"main","trigger":{"event":"note_on","key_min":60,"key_max":60,"velocity_min":1,"velocity_max":127}}]}"#;
+        let catalog = built_in_catalog(&root, definition);
+        let mut session = crate::score_yaml::import::tests::session_from_score(
+            &CC_SCORE
+                .replace(
+                    r#""tonic":"C"}]"#,
+                    r#""tonic":"C"},{"section":"tail","bars":1,"tonic":"C"}]"#,
+                )
+                .replace(r#""sections":{"#, r#""sections":{"tail":{},"#),
+            &root.join("source"),
+            &root,
+            crate::test_support::empty_built_in_catalog(),
+        );
+        let instrument = TrackInstrument::built_in(
+            "device:test".try_into().unwrap(),
+            "Test".into(),
+            "TEST-001".into(),
+            definition.into(),
+        )
+        .unwrap();
+        add_played_track(&mut session, "test", instrument, &[60]);
+        let clip = session
+            .arrangement
+            .midi_clips
+            .last_mut()
+            .expect("the built-in track has a clip");
+        for (index, (tick, kind)) in [
+            (
+                0,
+                InstrumentControlEventKind::ParameterChange {
+                    parameter: "macro.tone".into(),
+                    native_value: 0.9,
+                },
+            ),
+            (
+                0,
+                InstrumentControlEventKind::ParameterChange {
+                    parameter: "macro.tone".into(),
+                    native_value: 0.0833,
+                },
+            ),
+            (
+                1920,
+                InstrumentControlEventKind::ParameterRamp {
+                    parameter: "macro.tone".into(),
+                    from_value: 0.25,
+                    to_value: 1.0,
+                    duration_ticks: 1920,
+                },
+            ),
+            (
+                1920,
+                InstrumentControlEventKind::ParameterRamp {
+                    parameter: "macro.wide".into(),
+                    from_value: 0.0,
+                    to_value: 1.0,
+                    duration_ticks: 3840,
+                },
+            ),
+            (
+                1920,
+                InstrumentControlEventKind::ParameterRamp {
+                    parameter: "macro.cut".into(),
+                    from_value: 0.0,
+                    to_value: 1.0,
+                    duration_ticks: 3840,
+                },
+            ),
+            (
+                4800,
+                InstrumentControlEventKind::ParameterChange {
+                    parameter: "macro.cut".into(),
+                    native_value: 0.5,
+                },
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            clip.instrument_control_events.push(InstrumentControlEvent {
+                id: format!("event:{index}"),
+                tick: TimelineTick(tick),
+                source_order: index as u32,
+                kind,
+            });
+        }
+
+        let exported = exported(&session, &root, &catalog);
+
+        assert_eq!(
+            exported
+                .omissions
+                .iter()
+                .map(|omission| (omission.subject.as_str(), omission.message.as_str()))
+                .collect::<Vec<_>>(),
+            [(
+                "track \"test\" / parameter macro.cut",
+                "another control replaces this ramp before it ends"
+            )]
+        );
+        let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
+        assert_eq!(
+            document["sections"]["verse"]["parts"]["test"]["automation"]["macro.tone"],
+            "0.0833:8 0.25->1:8"
+        );
+        assert_eq!(
+            document["sections"]["verse"]["events"],
+            serde_json::json!([{
+                "kind": "automation",
+                "instrument": "test",
+                "parameter": "macro.wide",
+                "at": {"bar": 1, "step": 9},
+                "from_value": 0.0,
+                "to_value": 1.0,
+                "duration_quarters": "4",
+            }])
+        );
     }
 
     #[test]
@@ -3516,6 +3708,7 @@ mix:
             "drums":"beat",
             "events":[
                 {"kind":"pitch_bend","instrument":"lead","value":-0.25,"at":{"bar":1,"step":3}},
+                {"kind":"mod_wheel","instrument":"lead","value":0.5,"at":{"bar":1,"step":1}},
                 {"kind":"mod_wheel","instrument":"drums","value":0.5,"at":{"bar":1,"step":5}},
                 {"kind":"sustain","instrument":"drums","down":true,"at":{"bar":1,"step":6}},
                 {"kind":"sustain","instrument":"drums","down":false,"at":{"bar":1,"step":9}}
@@ -3560,8 +3753,23 @@ mix:
             part["phrase"],
             json!(["(1 3 5):4 (5 7 1'):4 .:8", "(4 6 1'):8 .:8"])
         );
+        assert_eq!(part["automation"]["pitch_bend"], "-:2 -0.25:14 || -:16");
+        assert_eq!(part["automation"]["mod_wheel"], json!(0.5));
         // The two identical pedal bars compress to one repeating bar.
         assert_eq!(part["pedal"], json!("p---------------"));
+        let events = document["sections"]["verse"]["events"]
+            .as_array()
+            .expect("section events");
+        assert!(
+            events
+                .iter()
+                .any(|event| event["kind"] == "mod_wheel" && event["instrument"] == "drums"),
+            "{events:?}"
+        );
+        assert!(
+            events.iter().all(|event| event["instrument"] != "lead"),
+            "{events:?}"
+        );
         assert_eq!(document["drums"]["verse_drums"]["kick"], "x...............");
         assert!(document["drums"]["verse_drums"].get("parts").is_none());
         let time_changes = document["time_changes"].as_array().expect("time_changes");

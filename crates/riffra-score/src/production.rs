@@ -427,10 +427,14 @@ fn control_points(
         }
         match motion {
             Motion::Hold(value) => push(*tick, *value),
-            Motion::Ramp(ramp) if next.is_none_or(|next| ramp.end_tick < next) => {
-                push(ramp.end_tick, ramp.to);
+            Motion::Ramp(ramp) => {
+                if held.is_none_or(|held| held != ramp.from) {
+                    push(*tick, ramp.from);
+                }
+                if next.is_none_or(|next| ramp.end_tick < next) {
+                    push(ramp.end_tick, ramp.to);
+                }
             }
-            Motion::Ramp(_) => {}
         }
         held = next.map(|next| motion.value_at(*tick, next, timebase));
     }
@@ -607,10 +611,18 @@ mod tests {
         assert_line(wheel, &[(0.0, 0.0), (0.124, 0.0), (0.125, 0.5)]);
         let tone = find(controls, "/parameter", "macro.tone");
         assert_eq!(tone["interpolation"], "linear");
-        // The Score's `from_value` is not what plays: each ramp leaves the value in effect.
         assert_line(
             tone,
-            &[(0.9, 0.0), (2.0, 0.5), (3.0, 1.0), (4.0, 1.0), (6.5, 1.0)],
+            &[
+                (0.9, 0.0),
+                (1.0, 0.75),
+                (2.0, 0.875),
+                (3.0, 1.0),
+                (4.0, 1.0),
+                (5.5, 1.0),
+                (6.0, 0.75),
+                (6.5, 0.833_333_3),
+            ],
         );
         let cutoff = find(controls, "/parameter", "filter.cutoff");
         assert_eq!(cutoff["interpolation"], "log2");

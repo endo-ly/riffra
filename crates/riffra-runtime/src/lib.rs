@@ -25,11 +25,9 @@ pub(crate) mod test_support;
 pub use dispatcher::Dispatcher;
 pub use host::{DawHost, HostConfig, HostError};
 
-/// Returns the requested Score YAML specification topic.
-pub fn score_spec(
-    topic: Option<riffra_api::params::ScoreSpecTopic>,
-) -> riffra_api::output::ScoreSpec {
-    riffra_score::score::spec::get(topic)
+/// Returns the requested Score YAML specification topics as Markdown.
+pub fn score_spec(topics: &[riffra_api::params::ScoreSpecTopic]) -> riffra_api::output::ScoreSpec {
+    riffra_score::score::spec::get(topics)
 }
 
 pub(crate) use events::HostEventSubscription;

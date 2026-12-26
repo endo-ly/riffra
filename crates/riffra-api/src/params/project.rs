@@ -65,13 +65,13 @@ pub struct ScoreInspectParams {
     pub events: bool,
 }
 
-/// Returns the Score YAML language specification by topic.
+/// Returns the Score YAML language specification for the requested topics.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-#[ts(optional_fields = nullable)]
 pub struct ScoreSpecParams {
-    /// Topic to read; omit (or pass `overview`) for a minimal template and topic index.
-    pub topic: Option<ScoreSpecTopic>,
+    /// Topics to read; omit for a minimal template and the topic list.
+    #[serde(default)]
+    pub topics: Vec<ScoreSpecTopic>,
 }
 
 /// Synchronizes the active Project with its linked Score YAML file.

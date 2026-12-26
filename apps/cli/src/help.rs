@@ -47,7 +47,7 @@ RANGE is `--section NAME --occurrence N` or `--start 9:1 --end 17:1`; omit it fo
 Render and analysis return a Job; `--wait` returns the finished result instead.
 
 Score
-  score spec [--topic mix]                 language specification, by topic
+  score spec [--topic pitch,pattern]       language spec; omit --topic for a topic list
   score spec --topic effects               parameters, ranges, and defaults of the native effects
   score validate PATH                      check a file without a Project
   score inspect PATH [--events]            sections, instruments, and notes the file expands to
