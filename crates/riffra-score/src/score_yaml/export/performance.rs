@@ -1461,6 +1461,31 @@ fn events(
                         );
                         continue;
                     }
+                    let replaced = clips_for(session, &track.track.id)
+                        .filter(|clip| !clip.muted)
+                        .flat_map(|clip| {
+                            clip.instrument_control_events
+                                .iter()
+                                .map(|event| (clip.start_tick.0 + event.tick.0, event))
+                        })
+                        .any(|(next, event)| {
+                            (next, event.source_order) > (tick, order)
+                                && next < tick + duration_ticks
+                                && matches!(
+                                    &event.kind,
+                                    InstrumentControlEventKind::ParameterChange { parameter: other, .. }
+                                    | InstrumentControlEventKind::ParameterRamp { parameter: other, .. }
+                                        if *other == parameter
+                                )
+                        });
+                    if replaced {
+                        omit(
+                            omissions,
+                            format!("track \"{}\" / parameter {parameter}", track.track.name),
+                            "another control replaces this ramp before it ends",
+                        );
+                        continue;
+                    }
                     motions.push(ControlMotion {
                         tick,
                         order,

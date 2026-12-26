@@ -2660,6 +2660,22 @@ mix:
                     duration_ticks: 3840,
                 },
             ),
+            (
+                1920,
+                InstrumentControlEventKind::ParameterRamp {
+                    parameter: "macro.cut".into(),
+                    from_value: 0.0,
+                    to_value: 1.0,
+                    duration_ticks: 3840,
+                },
+            ),
+            (
+                4800,
+                InstrumentControlEventKind::ParameterChange {
+                    parameter: "macro.cut".into(),
+                    native_value: 0.5,
+                },
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -2674,7 +2690,17 @@ mix:
 
         let exported = exported(&session, &root, &catalog);
 
-        assert!(exported.omissions.is_empty(), "{:?}", exported.omissions);
+        assert_eq!(
+            exported
+                .omissions
+                .iter()
+                .map(|omission| (omission.subject.as_str(), omission.message.as_str()))
+                .collect::<Vec<_>>(),
+            [(
+                "track \"test\" / parameter macro.cut",
+                "another control replaces this ramp before it ends"
+            )]
+        );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
         let document = crate::score::compile_with_document(&yaml)
             .expect("the document parses")
