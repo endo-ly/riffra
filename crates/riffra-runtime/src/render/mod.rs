@@ -898,24 +898,37 @@ fn render_capture_pending(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let total = outputs.len();
+    progress(0.0, format!("measuring {total} captures"));
+    let capture_paths = outputs
+        .iter()
+        .map(|(_, _, path)| path.as_path())
+        .collect::<Vec<_>>();
+    let measured_outputs = match measurement::measure_outputs_parallel(
+        &capture_paths,
+        conditions.sample_rate,
+        &section_plan,
+        cancelled,
+    ) {
+        Ok(outputs) => outputs,
+        Err((_, error)) => {
+            ensure_render_not_cancelled(cancelled)?;
+            return Err(error);
+        }
+    };
     let mut captures = Vec::with_capacity(total);
-    for (index, (target, name, path)) in outputs.into_iter().enumerate() {
+    for (index, ((target, name, path), measured)) in
+        outputs.into_iter().zip(measured_outputs).enumerate()
+    {
         ensure_render_not_cancelled(cancelled)?;
         progress(
-            index as f32 / total as f32,
-            format!("measuring capture {}: {name}", index + 1),
+            (index + 1) as f32 / total as f32,
+            format!("measured capture {}/{total}: {name}", index + 1),
         );
         let measurement::MeasuredOutput {
             measurements,
             mut warnings,
             mastering: _,
-        } = measurement::measure_output(
-            &path,
-            conditions.sample_rate,
-            None,
-            &section_plan,
-            cancelled,
-        )?;
+        } = measured;
         warnings.extend(plan.dependency_warnings.iter().cloned());
         warnings.extend(automation_warnings.iter().cloned());
         let parameters = serde_json::Map::from_iter([
@@ -1203,7 +1216,7 @@ fn render_stems_pending(
         render_mode: plan.pacing.render_mode,
     })
     .map_err(|e| format!("stem rendering failed: {e}"))?;
-    for (index, track) in selected_tracks.into_iter().enumerate() {
+    for (index, track) in selected_tracks.iter().enumerate() {
         ensure_render_not_cancelled(cancelled)?;
         let output_path = &outputs[index].1;
         if !output_path.is_file() {
@@ -1232,9 +1245,7 @@ fn render_stems_pending(
             ));
         }
         frames = Some(stem_frames);
-        let section_plan = if let Some(plan) = section_plan.as_ref() {
-            plan
-        } else {
+        if section_plan.is_none() {
             let plan = sections::SectionPlan::new(
                 &work.markers,
                 session
@@ -1246,24 +1257,43 @@ fn render_stems_pending(
                 conditions.end_tick,
                 stem_frames as f64 / f64::from(sample_rate),
             )?;
-            section_plan.insert(plan)
-        };
-        progress(
-            index as f32 / total as f32,
-            format!(
-                "measuring stem {}/{}: {} ({})",
-                index + 1,
-                total,
-                track.name,
-                track.id
-            ),
-        );
+            section_plan = Some(plan);
+        }
+    }
+    let section_plan = section_plan.as_ref().ok_or("No stems were rendered.")?;
+    progress(0.0, format!("measuring {total} stems"));
+    let stem_paths = outputs
+        .iter()
+        .map(|(_, path)| path.as_path())
+        .collect::<Vec<_>>();
+    let measured_outputs = match measurement::measure_outputs_parallel(
+        &stem_paths,
+        conditions.sample_rate,
+        section_plan,
+        cancelled,
+    ) {
+        Ok(outputs) => outputs,
+        Err((index, error)) => {
+            ensure_render_not_cancelled(cancelled)?;
+            let track = selected_tracks[index];
+            return Err(format!(
+                "stem {} ({}) measurement failed: {error}",
+                track.name, track.id
+            ));
+        }
+    };
+    for (index, (track, measured)) in selected_tracks
+        .into_iter()
+        .zip(measured_outputs)
+        .enumerate()
+    {
+        ensure_render_not_cancelled(cancelled)?;
+        let output_path = &outputs[index].1;
         let measurement::MeasuredOutput {
             measurements,
             mut warnings,
             mastering: _,
-        } = measurement::measure_output(output_path, sample_rate, None, section_plan, cancelled)
-            .map_err(|e| format!("stem {} ({}) measurement failed: {e}", track.name, track.id))?;
+        } = measured;
         warnings.extend(plan.dependency_warnings.iter().cloned());
         warnings.extend(automation_warnings.iter().cloned());
         completed.push((
@@ -3113,9 +3143,16 @@ pub(super) mod tests {
                 .iter()
                 .any(|(_, message)| message == "rendering 3 stems")
         );
-        assert!(stages.iter().any(
-            |(_, message)| message.contains("measuring stem 3/3") && message.contains("other")
-        ));
+        assert!(
+            stages
+                .iter()
+                .any(|(_, message)| message == "measuring 3 stems")
+        );
+        assert!(
+            stages
+                .iter()
+                .any(|(_, message)| message == "completed 3/3 stems")
+        );
         assert_eq!(pending.result.start_tick, 0);
         assert_eq!(pending.result.end_tick, 3_840);
         assert_eq!(pending.result.sample_rate, 44_100);

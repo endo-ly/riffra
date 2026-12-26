@@ -297,8 +297,9 @@ public:
     void resetIdleSuspension() noexcept { idleSuspension.reset(); }
 
     [[nodiscard]] bool playbackInputActive(const int sampleCount) const noexcept {
-        if (effectChain->hasSidechainInput() || effectChain->hasPendingActivity() ||
-            !deviceAutomation.empty() || !instrumentAutomation.empty())
+        if (effectChain->hasActiveSidechainInput(sampleCount, IdleSuspension::silencePeak) ||
+            effectChain->hasPendingActivity() || !deviceAutomation.empty() ||
+            !instrumentAutomation.empty())
             return true;
         if (instrumentTrack) {
             if (!midiBuffer.isEmpty() || instrumentEventCount > 0 || liveMidiActive() ||

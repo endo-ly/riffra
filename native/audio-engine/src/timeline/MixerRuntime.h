@@ -53,18 +53,20 @@ struct MixerChannel final {
         idleSuspension.prepare(enabled, sampleRate, effects->tailSamples());
     }
 
-    [[nodiscard]] bool hasPendingActivity() const noexcept {
-        return effects->hasPendingActivity() || effects->hasSidechainInput() ||
+    [[nodiscard]] bool hasPendingActivity(const int sampleCount) const noexcept {
+        return effects->hasPendingActivity() ||
+               effects->hasActiveSidechainInput(sampleCount, IdleSuspension::silencePeak) ||
                !deviceAutomation.empty();
     }
 
     [[nodiscard]] bool requiresProcessing(const int sampleCount) const noexcept {
-        return idleSuspension.requiresProcessing(hasPendingActivity(), input, sampleCount);
+        return idleSuspension.requiresProcessing(hasPendingActivity(sampleCount), input,
+                                                 sampleCount);
     }
 
     void process(const int sampleCount, const std::int64_t rangeStart, const bool playing,
                  const PluginTransportPosition* transport = nullptr) noexcept {
-        const auto pending = hasPendingActivity();
+        const auto pending = hasPendingActivity(sampleCount);
         if (!idleSuspension.requiresProcessing(pending, input, sampleCount)) {
             // A suspended graph still advances the native effects it owns, so
             // resuming it matches an offline render of the same audio.

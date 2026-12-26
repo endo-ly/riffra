@@ -26,11 +26,21 @@ TimelineEngine::TimelineEngine(const bool offline)
     : offlineMode(offline),
       pool(std::make_unique<TrackProcessingPool>(
           std::max(0, static_cast<int>(std::thread::hardware_concurrency()) - (offline ? 1 : 2)),
-          offline ? std::chrono::microseconds{0} : TrackProcessingPool::realtimeStagePollBudget,
+          offline ? TrackProcessingPool::offlineStagePollBudget
+                  : TrackProcessingPool::realtimeStagePollBudget,
           !offline)),
       recordingCapture(std::make_unique<RecordingCaptureRuntime>()) {
     if (!offlineMode) readAheadThread.startThread();
     publishFrame(realtime);
+}
+
+TimelineEngine::ScopedBatchDispatch::ScopedBatchDispatch(TimelineEngine& owner) noexcept
+    : engine(owner) {
+    if (engine.batchDispatchDepth++ == 0) engine.pool->beginDispatch();
+}
+
+TimelineEngine::ScopedBatchDispatch::~ScopedBatchDispatch() noexcept {
+    if (--engine.batchDispatchDepth == 0) engine.pool->endDispatch();
 }
 
 TimelineEngine::~TimelineEngine() {

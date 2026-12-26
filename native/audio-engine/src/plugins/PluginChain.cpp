@@ -430,8 +430,11 @@ void PluginChain::allNotesOff() noexcept {
 
 void PluginChain::advanceSilence(const int numSamples) noexcept {
     if (numSamples <= 0) return;
-    for (auto& device : devices)
+    for (auto& device : devices) {
+        if (device.inputTap != nullptr) device.inputTap->clear(0, numSamples);
+        if (device.outputTap != nullptr) device.outputTap->clear(0, numSamples);
         if (device.effect->isInternal()) device.effect->advanceSilence(numSamples);
+    }
 }
 
 void PluginChain::notifyTransportStopped(const PluginTransportPosition& transport,
@@ -529,6 +532,23 @@ int PluginChain::tailSamples() const noexcept {
 }
 
 int PluginChain::size() const noexcept { return static_cast<int>(devices.size()); }
+
+bool PluginChain::hasActiveSidechainInput(const int sampleCount,
+                                          const float silencePeak) const noexcept {
+    if (sidechainTargets.empty() || sampleCount <= 0) return false;
+    for (const auto& device : devices) {
+        const auto channels = std::min(2, device.sidechainBuffer.getNumChannels());
+        if (channels <= 0) continue;
+        const auto count = std::min(sampleCount, device.sidechainBuffer.getNumSamples());
+        if (count <= 0) continue;
+        for (int channel = 0; channel < channels; ++channel) {
+            const auto range = juce::FloatVectorOperations::findMinAndMax(
+                device.sidechainBuffer.getReadPointer(channel), count);
+            if (std::max(-range.getStart(), range.getEnd()) > silencePeak) return true;
+        }
+    }
+    return false;
+}
 
 bool PluginChain::hasPendingActivity() const noexcept {
     for (const auto& device : devices)

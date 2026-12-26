@@ -1284,7 +1284,7 @@ TEST(TimelineEngineTest, StoppedBlocksProcessOnlyLiveTracks) {
     EXPECT_EQ(instrumentTrace.processBlockCount, 1);
 }
 
-TEST(TimelineEngineTest, RendersEveryIdleOfflineBlockWithoutSuspending) {
+TEST(TimelineEngineTest, SuspendsIdleOfflineBlocksAndResumesOnMidi) {
     // Arrange
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
@@ -1303,17 +1303,34 @@ TEST(TimelineEngineTest, RendersEveryIdleOfflineBlockWithoutSuspending) {
     std::array<float, kBlockSamples> right{};
     const std::array<float*, 2> outputChannels{left.data(), right.data()};
 
-    // Act: render silence past the realtime hold window.
+    // Act: render silence past the hold window.
     ASSERT_TRUE(engine.play());
     for (int block = 0; block < kBlocks; ++block) {
         left.fill(0.0f);
         right.fill(0.0f);
         engine.mix(outputChannels.data(), 2, kBlockSamples);
     }
+    const auto suspendedEffectBlocks = effectOrder.size();
+    const auto suspendedInstrumentBlocks = instrumentTrace.processBlockCount;
 
-    // Assert: an offline render keeps every block so its output stays reproducible.
-    EXPECT_EQ(effectOrder.size(), static_cast<std::size_t>(kBlocks));
-    EXPECT_EQ(instrumentTrace.processBlockCount, kBlocks);
+    // Assert: silent blocks after the hold window are skipped deterministically.
+    EXPECT_GE(suspendedEffectBlocks, static_cast<std::size_t>(kHoldBlocks));
+    EXPECT_LT(suspendedEffectBlocks, static_cast<std::size_t>(kBlocks));
+    EXPECT_EQ(suspendedInstrumentBlocks, static_cast<int>(suspendedEffectBlocks));
+
+    // Act: a note resumes the track immediately on the next block.
+    ASSERT_EQ(
+        engine.enqueueTargetedMidi("track:idle", juce::MidiMessage::noteOn(1, 60, 0.8f), error),
+        RealtimeRequest::accepted)
+        << error.toStdString();
+    left.fill(0.0f);
+    right.fill(0.0f);
+    engine.mix(outputChannels.data(), 2, kBlockSamples);
+
+    // Assert
+    EXPECT_EQ(effectOrder.size(), suspendedEffectBlocks + 1);
+    EXPECT_EQ(instrumentTrace.processBlockCount, suspendedInstrumentBlocks + 1);
+    EXPECT_GT(juce::FloatVectorOperations::findMaximum(left.data(), kBlockSamples), 0.01f);
 }
 
 }  // namespace riffra

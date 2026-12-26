@@ -1255,7 +1255,7 @@ TEST(MixerRoutingTest, SuspendsSilentBusAndMasterEffectsAndWakesOnActivity) {
     EXPECT_EQ(masterTrace.processBlockCount, resuspendedMasterBlocks);
 }
 
-TEST(MixerRoutingTest, KeepsBusAndMasterEffectsProcessingEveryOfflineBlock) {
+TEST(MixerRoutingTest, SuspendsIdleBusAndMasterEffectsOffline) {
     // Arrange
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
@@ -1295,9 +1295,11 @@ TEST(MixerRoutingTest, KeepsBusAndMasterEffectsProcessingEveryOfflineBlock) {
         engine.mix(outputChannels.data(), 2, kBlockSamples);
     }
 
-    // Assert: an offline render never suspends the mixer chains.
-    EXPECT_EQ(busTrace.processBlockCount, kBlocks);
-    EXPECT_EQ(masterTrace.processBlockCount, kBlocks);
+    // Assert: silent bus and master chains suspend deterministically after the hold window.
+    EXPECT_GE(busTrace.processBlockCount, kHoldBlocks);
+    EXPECT_LT(busTrace.processBlockCount, kBlocks);
+    EXPECT_GE(masterTrace.processBlockCount, kHoldBlocks);
+    EXPECT_LT(masterTrace.processBlockCount, kBlocks);
 }
 
 TEST(MixerRoutingTest, CapturesTheSignalAroundBusAndMasterEffects) {

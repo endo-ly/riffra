@@ -108,7 +108,7 @@ public:
         const juce::String& deviceId, const PluginChainAlignment& alignment) const noexcept;
     [[nodiscard]] int tailSamples() const noexcept;
     [[nodiscard]] int size() const noexcept;
-    [[nodiscard]] bool hasSidechainInput() const noexcept { return !sidechainTargets.empty(); }
+    [[nodiscard]] bool hasActiveSidechainInput(int sampleCount, float silencePeak) const noexcept;
     [[nodiscard]] bool hasPendingActivity() const noexcept;
     /// True when the enabled sidechain connections resolve to the same device targets as the
     /// prepared chain, so its auxiliary inputs stay valid.

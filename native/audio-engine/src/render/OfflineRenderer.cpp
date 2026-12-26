@@ -29,11 +29,13 @@ std::unique_ptr<juce::AudioFormatWriter> createWriter(const juce::File& file,
                                                       const double sampleRate,
                                                       juce::String& error) {
     file.deleteFile();
-    std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
-    if (stream == nullptr) {
+    constexpr std::size_t kWriteBufferBytes = 256 * 1024;
+    auto fileStream = std::make_unique<juce::FileOutputStream>(file, kWriteBufferBytes);
+    if (!fileStream->openedOk()) {
         error = "Offline Render output could not be opened.";
         return {};
     }
+    std::unique_ptr<juce::OutputStream> stream = std::move(fileStream);
     juce::WavAudioFormat wav;
     const auto options =
         juce::AudioFormatWriterOptions{}
@@ -99,12 +101,18 @@ std::optional<int> scanOutput(const juce::AudioBuffer<float>& buffer, const int 
     return std::nullopt;
 }
 
+bool hasVst3Effect(const std::vector<EffectDeviceSpec>& effects) noexcept {
+    return std::any_of(effects.begin(), effects.end(), [](const auto& effect) {
+        return std::holds_alternative<Vst3EffectSpec>(effect);
+    });
+}
+
 bool hostsPlugins(const ExecutionGraph& graph) noexcept {
-    return !graph.mixer.masterEffects.empty() ||
+    return hasVst3Effect(graph.mixer.masterEffects) ||
            std::any_of(graph.mixer.buses.begin(), graph.mixer.buses.end(),
-                       [](const auto& bus) { return !bus.effects.empty(); }) ||
+                       [](const auto& bus) { return hasVst3Effect(bus.effects); }) ||
            std::any_of(graph.tracks.begin(), graph.tracks.end(), [](const auto& track) {
-               return !track.effects.empty() ||
+               return hasVst3Effect(track.effects) ||
                       (track.instrument.has_value() &&
                        std::holds_alternative<Vst3InstrumentSpec>(*track.instrument));
            });
@@ -344,7 +352,7 @@ bool OfflineRenderer::waitForPacing(const PacingWaiter& waiter,
 
 bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
                              juce::String& error) {
-    if (plan.hostsPlugins) {
+    if (plan.hostsPlugins && plan.pluginWarmUpSeconds > 0.0) {
         if (!warmUpPlugins()) {
             error = "Offline Render was cancelled.";
             return false;
@@ -424,6 +432,10 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
         // plugin reset would otherwise count as render time and let the first blocks burst.
         const auto pacedStart = std::chrono::steady_clock::now();
         const PacingWaiter pacingWaiter{realtimePacing};
+        std::optional<TimelineEngine::ScopedBatchDispatch> batchDispatch;
+        if (!realtimePacing) batchDispatch.emplace(*engine);
+        constexpr std::uint64_t kLoadWindowBlocks = 64;
+        std::uint64_t renderedBlocks = 0;
         while (position < plan.processingEnd) {
             if (isCancelled()) {
                 error = "Offline Render was cancelled.";
@@ -433,6 +445,7 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
                 std::min<std::int64_t>(plan.blockSize, plan.processingEnd - position));
             buffer.clear();
             engine->mix(buffer.getArrayOfWritePointers(), 2, count);
+            if (++renderedBlocks % kLoadWindowBlocks == 0) engine->closeTrackLoadWindow();
             engine->applyMasterGain(buffer.getArrayOfWritePointers(), 2, count, plan.masterGainDb);
             const auto stop = std::min(writeEnd, position + count);
             const auto from = std::max(writeBegin, position);

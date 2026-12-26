@@ -37,6 +37,7 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept;
 class TrackProcessingPool final {
 public:
     static constexpr std::chrono::microseconds realtimeStagePollBudget{200};
+    static constexpr std::chrono::microseconds offlineStagePollBudget{1000};
     static constexpr std::size_t maximumDispatchOrder = 512;
 
     explicit TrackProcessingPool(int workerCount,

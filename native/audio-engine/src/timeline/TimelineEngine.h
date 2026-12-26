@@ -116,6 +116,19 @@ public:
     TimelineEngine(const TimelineEngine&) = delete;
     TimelineEngine& operator=(const TimelineEngine&) = delete;
 
+    /// Keeps track workers warm across consecutive offline `mix()` calls until destroyed.
+    class ScopedBatchDispatch final {
+    public:
+        explicit ScopedBatchDispatch(TimelineEngine& owner) noexcept;
+        ~ScopedBatchDispatch() noexcept;
+
+        ScopedBatchDispatch(const ScopedBatchDispatch&) = delete;
+        ScopedBatchDispatch& operator=(const ScopedBatchDispatch&) = delete;
+
+    private:
+        TimelineEngine& engine;
+    };
+
     /// Audio owner, after all track workers complete the callback.
     void closeTrackLoadWindow() noexcept;
 
@@ -451,6 +464,7 @@ private:
     };
     std::vector<std::unique_ptr<OutputCapture>> outputCaptures;
     std::unique_ptr<TrackProcessingPool> pool;
+    std::size_t batchDispatchDepth = 0;
     ControlGraphRegistry graphRegistry;
     ControlGraphRegistry::Retired retiredGraphs;
     RealtimeCommandQueue<RealtimeCommand, kRealtimeCommandCapacity> realtimeCommands;

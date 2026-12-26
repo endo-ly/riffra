@@ -253,12 +253,24 @@ impl DecodedWav {
             .read_exact(&mut self.byte_buffer[..bytes])
             .map_err(|error| format!("completed wav samples could not be read: {error}"))?;
         self.decoded.clear();
-        for sample in self.byte_buffer[..bytes].chunks_exact(self.width) {
-            self.decoded.push(crate::analysis::decode_sample(
-                sample,
-                self.metadata.format,
-                self.metadata.bits_per_sample,
-            )?);
+        if self.metadata.format == 3 && self.metadata.bits_per_sample == 32 {
+            let (chunks, _) = self.byte_buffer[..bytes].as_chunks::<4>();
+            self.decoded.reserve(chunks.len());
+            for &sample in chunks {
+                let value = f32::from_le_bytes(sample);
+                if !value.is_finite() {
+                    return Err("wav contains a non-finite sample".into());
+                }
+                self.decoded.push(f64::from(value));
+            }
+        } else {
+            for sample in self.byte_buffer[..bytes].chunks_exact(self.width) {
+                self.decoded.push(crate::analysis::decode_sample(
+                    sample,
+                    self.metadata.format,
+                    self.metadata.bits_per_sample,
+                )?);
+            }
         }
         self.remaining_frames -= frames as u64;
         Ok(Some(&self.decoded))
@@ -438,12 +450,8 @@ impl BandMeter {
         }
     }
 
-    fn push(&mut self, value: f64) {
-        if self.bounds.is_empty() {
-            return;
-        }
+    fn push_single(&mut self, value: f64) {
         let channel = self.sample as usize % self.filters.len();
-        self.capture_boundary();
         self.sample += 1;
         let [low, mid_high, mid_low, high] = &mut self.filters[channel];
         let values = [
@@ -453,6 +461,53 @@ impl BandMeter {
         ];
         for (sum, value) in self.totals.iter_mut().zip(values) {
             *sum += value * value;
+        }
+    }
+
+    fn push_chunk(&mut self, mut samples: &[f64]) {
+        if self.bounds.is_empty() || samples.is_empty() {
+            return;
+        }
+        while !samples.is_empty() {
+            self.capture_boundary();
+            let until_boundary =
+                self.boundaries
+                    .get(self.next_boundary)
+                    .map_or(samples.len(), |(boundary, _)| {
+                        boundary
+                            .saturating_sub(self.sample)
+                            .min(samples.len() as u64) as usize
+                    });
+            let count = until_boundary.max(1).min(samples.len());
+            let (segment, rest) = samples.split_at(count);
+            if self.filters.len() == 2 && self.sample.is_multiple_of(2) {
+                let (left_slice, right_slice) = self.filters.split_at_mut(1);
+                let [l_low, l_mid_high, l_mid_low, l_high] = &mut left_slice[0];
+                let [r_low, r_mid_high, r_mid_low, r_high] = &mut right_slice[0];
+                let (pairs, remainder) = segment.as_chunks::<2>();
+                let mut totals = self.totals;
+                for &[l, r] in pairs {
+                    let lv0 = l_low.process(l);
+                    let lv1 = l_mid_low.process(l_mid_high.process(l));
+                    let lv2 = l_high.process(l);
+                    let rv0 = r_low.process(r);
+                    let rv1 = r_mid_low.process(r_mid_high.process(r));
+                    let rv2 = r_high.process(r);
+                    totals[0] += lv0 * lv0 + rv0 * rv0;
+                    totals[1] += lv1 * lv1 + rv1 * rv1;
+                    totals[2] += lv2 * lv2 + rv2 * rv2;
+                }
+                self.totals = totals;
+                self.sample += (pairs.len() * 2) as u64;
+                for &value in remainder {
+                    self.push_single(value);
+                }
+            } else {
+                for &value in segment {
+                    self.push_single(value);
+                }
+            }
+            samples = rest;
         }
     }
 
@@ -546,8 +601,8 @@ pub(crate) fn measure(
     while let Some(samples) = reader.next_chunk(cancelled)? {
         for &value in samples {
             peak = peak.max(value.abs());
-            bands.push(value);
         }
+        bands.push_chunk(samples);
         let push_result = match meter_result.as_mut() {
             Ok(meter) => meter.push_frames(samples),
             Err(_) => Ok(()),
@@ -822,12 +877,16 @@ mod tests {
             ];
             let mut meter = BandMeter::new(48000, 2, &sections);
 
-            // Act
+            // Act: split across irregular chunk sizes so section boundaries fall mid-chunk.
+            let mut samples = Vec::with_capacity(96000 * 2);
             for i in 0..96000 {
                 let value =
                     (f64::from(i) * frequency * std::f64::consts::TAU / 48000.0).sin() * 0.5;
-                meter.push(value);
-                meter.push(0.0);
+                samples.push(value);
+                samples.push(0.0);
+            }
+            for chunk in samples.chunks(7919) {
+                meter.push_chunk(chunk);
             }
             meter.finish(&mut sections);
 

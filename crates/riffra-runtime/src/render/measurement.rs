@@ -6,7 +6,13 @@ use riffra_api::output::{
     SectionLoudness, SectionPeak,
 };
 use riffra_core::LoudnessMastering;
-use std::{path::Path, sync::atomic::AtomicBool};
+use std::{
+    path::Path,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
 
 /// Measurements of one completed WAV and the warnings they raise.
 pub(super) struct MeasuredOutput {
@@ -14,6 +20,75 @@ pub(super) struct MeasuredOutput {
     /// Absent without a target, or when the loudness could not be measured.
     pub(super) mastering: Option<Box<MasteringReport>>,
     pub(super) warnings: Vec<String>,
+}
+
+/// Measures multiple completed WAV files in parallel while preserving input order.
+pub(super) fn measure_outputs_parallel(
+    inputs: &[&Path],
+    sample_rate: u32,
+    section_plan: &SectionPlan<'_>,
+    cancelled: Option<&AtomicBool>,
+) -> Result<Vec<MeasuredOutput>, (usize, String)> {
+    if inputs.is_empty() {
+        return Ok(Vec::new());
+    }
+    if inputs.len() == 1 {
+        let measured = measure_output(inputs[0], sample_rate, None, section_plan, cancelled)
+            .map_err(|error| (0, error))?;
+        return Ok(vec![measured]);
+    }
+    let worker_count = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .min(inputs.len());
+    let next = AtomicUsize::new(0);
+    let aborted = AtomicBool::new(false);
+    let results: Vec<Mutex<Option<Result<MeasuredOutput, String>>>> =
+        (0..inputs.len()).map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(|| {
+                loop {
+                    if aborted.load(Ordering::Acquire)
+                        || cancelled.is_some_and(|flag| flag.load(Ordering::Acquire))
+                    {
+                        return;
+                    }
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= inputs.len() {
+                        return;
+                    }
+                    let outcome =
+                        measure_output(inputs[index], sample_rate, None, section_plan, cancelled);
+                    if outcome.is_err() {
+                        aborted.store(true, Ordering::Release);
+                    }
+                    *results[index]
+                        .lock()
+                        .expect("measurement slot lock poisoned") = Some(outcome);
+                }
+            });
+        }
+    });
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return Err((0, "render was cancelled".into()));
+    }
+    let mut measured = Vec::with_capacity(inputs.len());
+    let mut first_error = None;
+    for (index, slot) in results.into_iter().enumerate() {
+        match slot.into_inner().expect("measurement slot lock poisoned") {
+            Some(Ok(output)) => measured.push(output),
+            Some(Err(error)) if first_error.is_none() => first_error = Some((index, error)),
+            Some(Err(_)) | None => {}
+        }
+    }
+    if let Some(error) = first_error {
+        return Err(error);
+    }
+    if measured.len() != inputs.len() {
+        return Err((measured.len(), "audio measurement did not complete".into()));
+    }
+    Ok(measured)
 }
 
 pub(super) fn measure_output(
@@ -493,6 +568,71 @@ mod tests {
                 .tick_to_musical_position(timebase.seconds_to_ticks(peak.seconds))
                 .unwrap()
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parallel_measurement_preserves_order_and_reports_exact_failure_or_cancellation() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!(
+            "riffra-parallel-measure-{}",
+            riffra_core::new_instance_id()
+        ));
+        fs::create_dir(&root).unwrap();
+        let sample_rate = 48_000_u32;
+        let timebase = riffra_core::ProjectTimebase::default();
+        let sections = SectionPlan::new(&[], None, &timebase, 0, 1920, 1.0).unwrap();
+        let amplitudes = [0.1_f32, 0.25, 0.5];
+        let paths = amplitudes
+            .iter()
+            .enumerate()
+            .map(|(index, &amplitude)| {
+                let path = root.join(format!("stem-{index}.wav"));
+                let samples = (0..sample_rate)
+                    .flat_map(|frame| {
+                        let sample = (f64::from(frame) * 440.0 * std::f64::consts::TAU
+                            / f64::from(sample_rate))
+                        .sin() as f32
+                            * amplitude;
+                        [sample, sample]
+                    })
+                    .collect::<Vec<_>>();
+                write_float_wav(&path, sample_rate, 2, &samples);
+                path
+            })
+            .collect::<Vec<_>>();
+        let refs = paths
+            .iter()
+            .map(std::path::PathBuf::as_path)
+            .collect::<Vec<_>>();
+
+        // Act
+        let measured = measure_outputs_parallel(&refs, sample_rate, &sections, None).unwrap();
+
+        // Assert: outputs keep the caller's order.
+        assert_eq!(measured.len(), amplitudes.len());
+        for (output, &amplitude) in measured.iter().zip(&amplitudes) {
+            let expected = 20.0 * f64::from(amplitude).log10();
+            assert!((output.measurements.sample_peak_dbfs.unwrap() - expected).abs() < 0.01);
+        }
+
+        // Act: a missing file in the middle reports its exact index rather than a skipped slot.
+        let missing = root.join("missing.wav");
+        let with_failure = [refs[0], missing.as_path(), refs[2]];
+        let (failed_index, _) =
+            measure_outputs_parallel(&with_failure, sample_rate, &sections, None)
+                .err()
+                .expect("missing file must fail");
+        assert_eq!(failed_index, 1);
+
+        // Act: cancellation stops before measuring.
+        let cancelled = AtomicBool::new(true);
+        let (_, cancel_message) =
+            measure_outputs_parallel(&refs, sample_rate, &sections, Some(&cancelled))
+                .err()
+                .expect("cancelled measurement must fail");
+        assert_eq!(cancel_message, "render was cancelled");
+
         fs::remove_dir_all(root).unwrap();
     }
 }

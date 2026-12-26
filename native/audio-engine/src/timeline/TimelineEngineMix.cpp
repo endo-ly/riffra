@@ -343,7 +343,7 @@ void TimelineEngine::processTracks(PreparedTimeline& prepared,
     for (std::size_t stageIndex = 0; stageIndex < prepared.processingStages.size(); ++stageIndex) {
         pool->run(prepared.processingStages[stageIndex],
                   {TrackStageKind::playback, &prepared, rangeStart, destinationStart, sampleCount,
-                   transportGainStart, transportGainStep, true, !offlineMode, !offlineMode});
+                   transportGainStart, transportGainStep, true, true, true});
         mixSidechainStage(prepared, static_cast<int>(stageIndex), rangeStart, sampleCount, true);
     }
     mixProductionOutput(prepared, outputChannels, channelCount, rangeStart, destinationStart,
@@ -687,9 +687,10 @@ void TimelineEngine::mixProductionOutput(PreparedTimeline& prepared, float* cons
     for (auto& route : mixer.trackRoutes) route->mix(sampleCount, rangeStart, playing);
     pool->runMixer(mixer.parallelChannels, sampleCount, rangeStart, playing, prepared);
     for (auto& route : mixer.busRoutes) route->mix(sampleCount, rangeStart, playing);
-    const auto masterPending = mixer.masterEffects->hasPendingActivity() ||
-                               mixer.masterEffects->hasSidechainInput() ||
-                               !mixer.masterDeviceAutomation.empty();
+    const auto masterPending =
+        mixer.masterEffects->hasPendingActivity() ||
+        mixer.masterEffects->hasActiveSidechainInput(sampleCount, IdleSuspension::silencePeak) ||
+        !mixer.masterDeviceAutomation.empty();
     if (mixer.masterIdleSuspension.requiresProcessing(masterPending, mixer.masterInput,
                                                       sampleCount)) {
         const auto position = prepared.transportAt(rangeStart - mixer.masterInputLatency, playing);
@@ -840,9 +841,9 @@ void TimelineEngine::mix(const float* const* inputChannels, const int inputChann
                          float* const* outputChannels, const int channelCount,
                          const int sampleCount) noexcept {
     for (auto& capture : outputCaptures) capture->output.clear(0, sampleCount);
-    pool->beginDispatch();
+    if (batchDispatchDepth == 0) pool->beginDispatch();
     mixActiveGraph(inputChannels, inputChannelCount, outputChannels, channelCount, sampleCount);
-    pool->endDispatch();
+    if (batchDispatchDepth == 0) pool->endDispatch();
     publishFrame(realtime);
 }
 

@@ -1130,7 +1130,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
                                 mode, error, spec.id + "/bus-effect", deviceObserver(spec.id),
                                 pluginSteps, cancellation, {previousChain.get()}))
             return false;
-        bus->prepareIdleSuspension(mode == PluginProcessingMode::realtime, sampleRate);
+        bus->prepareIdleSuspension(true, sampleRate);
         prepared.summary.pluginCount += static_cast<std::uint64_t>(bus->effects->size());
         mixer.parallelChannels.push_back(bus.get());
         mixer.buses.push_back(std::move(bus));
@@ -1150,8 +1150,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
                                    deviceObserver("master"), pluginSteps, cancellation,
                                    {previousMasterChain.get()}))
         return false;
-    mixer.masterIdleSuspension.prepare(mode == PluginProcessingMode::realtime, sampleRate,
-                                       mixer.masterEffects->tailSamples());
+    mixer.masterIdleSuspension.prepare(true, sampleRate, mixer.masterEffects->tailSamples());
     prepared.summary.pluginCount += static_cast<std::uint64_t>(mixer.masterEffects->size());
     const auto hasPreparedSidechainTarget = [&](const juce::String& deviceId) {
         for (const auto& track : prepared.tracks)
