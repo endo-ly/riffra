@@ -12,7 +12,7 @@
 
 ### リポジトリの地図
 
-- `apps/` — `desktop`（React UI + Tauri シェル）、`cli`（Standalone / `serve` / `mcp` / `--attach`）
+- `apps/` — `desktop`（PC 用画面 `app`・スマホ用画面 `mobile`・ブラウザの入り口 `web` を持つ React UI と Tauri シェル）、`cli`（Standalone / `serve` / `mcp` / `web` / `--attach`）
 - `crates/` — Rust Host 群。`riffra-core`（ドメイン・正準状態）、`riffra-host`（永続化・素材）、`riffra-api` / `riffra-control`（命令契約・接続）、`riffra-catalog`（音源・プラグイン）、`riffra-score`（楽譜言語）、`riffra-engine`（実行・音声監督）、`riffra-runtime`（合成ルート）
 - `riffra-runtime/src/` — `host` が合成とライフサイクル、`dispatcher` / `session` が編集実行、`render` / `recording` / `jobs` / `analysis` が制作処理、`control` / `events` / `protocol` が Host 境界
 - `packages/visual-renderer/` — Showcase と動画書き出しで共有する描画クエリ・テーマ
@@ -21,7 +21,7 @@
 - `scripts/` — `lib/`（共通実行）、`gen/`（型・契約生成）、`verify/`（検証）、`dev/`・`release/`（開発・リリース補助）
 - `docs/` — 確定した全体仕様（`architecture.md` 起点）。`design/` — 領域別の設計メモ
 - Rust のクレート層は `riffra-core` / `riffra-control` を最下層とし、`riffra-runtime` が composition root。許可依存の正本は `scripts/verify/crate-deps.mjs`
-- フロントエンドは `app` → `features` → `session` → `native` → `model` の片方向依存で、`companion`（端末向けの操作面）は `app` と並ぶ入り口として `session` 以下と `shared`・`styles` にだけ依存する。`shared` は `model`・`styles` のみ、`model` は葉に依存する。層制約は `eslint.config.js` の `no-restricted-imports` で強制し、CI の `npm run verify:fast` / `npm run verify:node` で検証する
+- フロントエンドは `app` → `features` → `session` → `native` → `model` の片方向依存とし、ブラウザの入り口 `web` は `app`・`mobile`・`session`・`native`・`shared`・`styles` にだけ依存する（`features` と `model` は直接参照しない）。`app` と `mobile` は互いに参照せず、それぞれ `features`・`session` 以下・`shared`・`styles` に依存する（`mobile` が `features` から使えるのは `showcase`、`timeline/content`、`timeline/model`、`timeline/hooks/useWaveformAnalyses` に限る）。`features` 以下から `web`・`app`・`mobile` は参照できない。`shared` は `model`・`styles` のみ、`model` は葉に依存し、`styles` は `model`・`session` から参照できない。`session` の内部実装は `@/session` 経由でのみ参照し、`features` 同士の直接依存も禁止する。層制約は `eslint.config.js` の `no-restricted-imports` で強制し、CI の `npm run verify:fast` / `npm run verify:node` で検証する
 - C++ 音声エンジンは 5 層（L0 `contract`・`concurrency`・`automation`、L1 `protocol`・`recording`、L2 `effects`・`plugins`・`instruments`・`rig`・`preview`、L3 `timeline`・`pipeline`・`render`・`device`、L4 `app`）の自層以下へのみ `#include` できる。層制約は `scripts/verify/cpp-deps.mjs` で強制し、CI の `npm run verify:fast` / `npm run verify:cpp` で検証する
 - 詳細は `docs/architecture.md`を参照する
 
@@ -45,10 +45,12 @@
 - Desktop / Runtime
   - `npm run dev:tauri`（不足・古いruntimeを準備してTauriを起動）
   - `npm run ensure:desktop-runtime`（Desktop用sidecarとresourceを準備）
+  - `npm run build:web --workspace @riffra/desktop`（`riffra web` が配る静的ファイルを `apps/desktop/build/web` に作る）
 - CLI / MCP
   - `cargo run -p riffra-cli -- --data-root ./riffra-data serve`
   - `cargo run -p riffra-cli -- mcp --host <instance-id>`
-  - リポジトリからCLI・Headless Hostを起動する場合、resourceには `RIFFRA_BUILTIN_INSTRUMENTS_ROOT` / `RIFFRA_SHOWCASE_RESOURCES_ROOT` を指定する
+  - `cargo run -p riffra-cli -- web --origin <URL> --allow-user <LOGIN>`
+  - リポジトリからCLI・Headless Hostを起動する場合、resourceには `RIFFRA_BUILTIN_INSTRUMENTS_ROOT` / `RIFFRA_SHOWCASE_RESOURCES_ROOT` / `RIFFRA_WEB_ROOT` を指定する
 - 作業中の高速反復
   - TypeScript / Frontend: 個別テスト `npm run test -- src/<test-file>`（パスは`apps/desktop`基準）、`npm run typecheck --workspace @riffra/desktop`、`npm run build --workspace @riffra/desktop`、`npx eslint <changed TypeScript files>`、`npx prettier --check <changed TypeScript, CSS, JSON, or Markdown files>`
   - Rust: `cargo fmt --manifest-path Cargo.toml --all --check`、`cargo clippy --manifest-path Cargo.toml -p <crate> --all-targets -- -D warnings`、`cargo test --manifest-path Cargo.toml -p <crate>`

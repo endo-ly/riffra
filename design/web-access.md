@@ -467,16 +467,20 @@ PC 用の枠の選択とクリーン表示は `app` の `ShowcaseWorkspace` に�
 
 ### 5.1 一覧
 
-`packages/visual-renderer/src/themes/index.ts` を、テーマの唯一の一覧とする。
+テーマの一覧は `packages/visual-renderer/src/themes/index.ts` に置く。`VisualThemeEntry` の型は `packages/visual-renderer/src/types.ts` に置く。
 
 ```ts
+// packages/visual-renderer/src/types.ts
 export interface VisualThemeEntry {
   readonly id: string;
   readonly name: string;
   readonly description: string;
   create(): VisualTheme;
 }
+```
 
+```ts
+// packages/visual-renderer/src/themes/index.ts
 /** Every Showcase theme, in the order the pickers show them. The first is the default. */
 export const VISUAL_THEMES: readonly [VisualThemeEntry, ...VisualThemeEntry[]] = [studioConsole];
 

@@ -65,7 +65,7 @@ MCPクライアントの設定例は [README.md](../../../README.md) を参照�
 
 ### Safe Mode の範囲
 
-正準状態の編集はSafe Modeでもそのまま使える。transport、`audition start`、live MIDI送信、`audio probe` 系、`audio driver set`、`plugin scan`、`record start`、`asset preview` は `runtimeUnavailable` になる一方で、`render`、`audition render` とjob管理、`asset`、`analysis`、`plugin catalog list`、`missing list`、`record list` などの管理系は使える。
+正準状態の編集はSafe Modeでもそのまま使える。transport、`audition start`、live MIDI送信、`audio probe` 系、`audio driver set`、`plugin scan`、`record start`、`asset preview` は `runtimeUnavailable` になる一方で、`render` とjob管理、`asset`、`analysis`、`plugin catalog list`、`missing list`、`record list` などの管理系は使える。
 
 ## 2. 要求と応答
 
@@ -427,13 +427,12 @@ Processed Variantに必要な制御信号を録音から再利用できない場
 
 ### 版の試聴
 
-`audition start` は版を確定せずに鳴らし、`audition stop` は今の版へ戻し、`audition render` は版を試聴ファイルへ書き出す。いずれも Live Host(`--attach`)で使う。`audition start` は録音中と加工音の生成中は始められず、Safe Modeでは開始を拒否する。
+`audition start` は版を確定せずに鳴らし、`audition stop` は今の版へ戻す。いずれも Live Host(`--attach`)で使う。`audition start` は録音中と加工音の生成中は始められず、Safe Modeでは開始を拒否する。
 
 ```powershell
 riffra --attach audition start --revision 44 --start 5:1 --end 13:1
 riffra --attach audition start --revision score-base --start 9:1 --end 17:1
 riffra --attach audition stop
-riffra --attach audition render --revision 44
 ```
 
 - `--revision` は版の番号か `head`・`score-base`。`--start` / `--end` は他のコマンドと同じ音楽座標で、今の版のテンポ・拍子からティックへ換算される
@@ -441,7 +440,6 @@ riffra --attach audition render --revision 44
 - 試聴の状態は `idle`・`live`・`preparing`・`rendered` のいずれかである。`live` はVST3の音源とエフェクトを読み込み直さずに鳴らす試聴、`rendered` は範囲を書き出した音声の試聴で、範囲の外は無音になる
 - 書き出す方式では準備のあいだ `preparing` と `jobId` を返す。`job wait` で書き出しの完了を待てる
 - 試聴は1つだけである。版を積む確定、`history undo`・`history redo`、録音の開始、Projectの切り替え、音声環境の変更、音声エンジンの再起動、`audio projection retry` で終わり、ミュート・ソロ・ループ範囲の変更では続く
-- `audition render` は版の曲全体を試聴ファイル(WAV)へ書き出し、再生せずに完了まで待つ。今の作業状態(ミュート・ソロ・書き出しの条件)を反映し、再生・ループ範囲・動いている試聴は変えない。Safe Mode と録音中でも使え、同じ内容のファイルが既にあればすぐ完了し、作成中なら同じジョブを返す。完了したジョブの `result` は書き出したファイルのパスで、MCP のツールには含まれない
 
 ### 書き出しと測定
 

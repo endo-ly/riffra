@@ -20,7 +20,7 @@ Riffra は TypeScript・Rust・C++ の 3 言語で構成し、UI の応答性・
 
 | 言語       | 担当領域                                          | 役割                                                                                      |
 | ---------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| TypeScript | Desktop UI・Companion・可視化レンダラー           | 正準状態の写しを描画し、利用者の操作を命令へ変換する。音声処理や永続化は直接扱わない      |
+| TypeScript | PC・スマホ用 UI・可視化レンダラー                 | 正準状態の写しを描画し、利用者の操作を命令へ変換する。音声処理や永続化は直接扱わない      |
 | Rust       | Host・ドメイン・Score・CLI・MCP・Web ゲートウェイ | 正準状態の所有、検証・正準化、永続化、履歴管理、実行グラフの投影、子プロセス監督を担う    |
 | C++        | 音声エンジン・レンダラー・スキャナ                | 実時間音声コールバック、VST3 ホスティング、録音、オフライン書き出しを投影に従って実行する |
 
@@ -29,7 +29,7 @@ Riffra は TypeScript・Rust・C++ の 3 言語で構成し、UI の応答性・
 | 原則                       | 意味                                                                                                                   |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | 単一正本と一方向の投影     | 正準状態は Rust だけが所有し、TypeScript と C++ はその投影を受け取る。C++ 側で起きた変更も正準コミットを経て状態になる |
-| クライアント共通の命令契約 | Desktop GUI・Companion・CLI・MCP はすべて同一の Control Command を同じ Host へ送り、同じ正準状態と履歴を共有する       |
+| クライアント共通の命令契約 | Desktop GUI・ブラウザ・CLI・MCP はすべて同一の Control Command を同じ Host へ送り、同じ正準状態と履歴を共有する        |
 | プロセス分離による障害隔離 | 実時間音声とサードパーティ VST3 を別プロセスへ隔離し、プラグインの異常や再構築から制作状態と再生を守る                 |
 | 厳格な境界と保存先行       | 境界データは型生成と契約フィクスチャで検証し、ディスクへの永続化が成功した後でのみ正準状態を進める                     |
 | ローカル完結               | セッション・素材・ライブラリ・履歴はすべて手元のディスクに置き、ネットワーク接続なしで制作を完結させる                 |
@@ -48,7 +48,7 @@ flowchart TB
     SHELL -->|"Attached: Pipe / Socket"| SERVE["riffra serve / Host (riffra)"]
     CLI["riffra CLI"] -->|"Attached"| SERVE
     MCP["riffra mcp (stdio)"] -->|"Attached"| SERVE
-    PHONE["Companion (端末のブラウザ)"] <-->|"HTTPS / WSS"| TS["Tailscale Serve"]
+    BROWSER["ブラウザ (PC・スマホ)"] <-->|"HTTPS / WSS"| TS["Tailscale Serve"]
     TS <-->|"HTTP / WS"| WEBGW["riffra web"]
     WEBGW -->|"Attached"| SERVE
     SERVE -->|"JSON Lines"| ENGINE["riffra-engine --serve (C++/JUCE)"]
@@ -62,7 +62,7 @@ flowchart TB
 | `riffra-engine`       | リアルタイム音声、オフラインレンダリング、プローブ、VST3 の列挙と検証 | `--serve` は投影された準備済み実行状態のみを保持し、単発モードは要求ごとに完了とともに終了する |
 | `riffra` (CLI)        | Standalone 編集、`serve`、Attached 接続                               | Standalone 時のみ DataRootLease と Core を保持                                                 |
 | `riffra mcp`          | stdio 経由で稼働中 Host を操作する MCP サーバー                       | 接続先 Host へのクライアント状態のみ                                                           |
-| `riffra web`          | 稼働中 Host を HTTP / WebSocket で Companion へ公開する               | 接続先 Host へのクライアント状態のみ(制作状態を持たない)                                       |
+| `riffra web`          | 稼働中 Host を HTTP / WebSocket でブラウザへ公開する                  | 接続先 Host へのクライアント状態のみ(制作状態を持たない)                                       |
 
 #### 起動と終了
 
@@ -77,7 +77,8 @@ flowchart TB
 - Desktop はユーザーごとに 1 つ。2 回目の起動は既存のウィンドウを前面に出す。
 - 録音・書き出しを中断する終了は、閉じる前に確認する。
 - 起動・停止・失敗の記録先は `<data_root>/logs/` の `desktop.log` と `host.log`。
-- `riffra web` は Host を起動しない。Desktop が起動した Host は Desktop を閉じると終了するため、Desktop なしで Companion を使うときは `riffra serve` を先に起動し、Desktop はそこへ接続する。
+- Desktop と `riffra web` は同じ Host につながる対等なクライアントであり、曲の状態を持つのは Host だけである。`riffra web` は中継だけを行い、Host を起動も停止もしない。待ち受けは `127.0.0.1` に限り、暗号化と利用者の確認は Tailscale Serve に委ねる。
+- `riffra web` は接続する Host がなければ起動しない。Desktop が起動した Host は Desktop を閉じると終了するため、Desktop なしでブラウザを使うときは `riffra serve` を先に起動し、Desktop はそこへ接続する。
 
 #### Host の状態と Desktop の動作
 
@@ -142,7 +143,7 @@ flowchart TD
 
 | パス                        | 役割                                                                                       |
 | --------------------------- | ------------------------------------------------------------------------------------------ |
-| `apps/desktop/`             | React フロントエンド（Desktop・Companion）と Tauri バックエンド                            |
+| `apps/desktop/`             | React フロントエンド（PC 用画面・スマホ用画面とブラウザの入り口）と Tauri バックエンド     |
 | `apps/cli/`                 | Standalone 編集、`riffra serve`、`riffra mcp`、`riffra web`、`--attach` 接続を提供する CLI |
 | `packages/visual-renderer/` | Showcase と書き出し動画で共有する `VisualSnapshot` クエリと描画テーマ                      |
 | `native/audio-engine/`      | リアルタイム音声・オフラインレンダー・スキャンの C++/JUCE 実装                             |
@@ -162,21 +163,23 @@ flowchart TD
 
 ### 3.3 フロントエンドの構造
 
-フロントエンド(`apps/desktop/src/`)は、Desktop と Companion の 2 つの入り口を持ち、画面骨格・機能別モジュール・共有セッション・純粋ドメイン関数・Host への通り道を分離し、表示状態と正準状態を混ぜない設計とする。
+フロントエンド(`apps/desktop/src/`)は、Desktop アプリとブラウザの 2 つの入り口を持ち、画面骨格・機能別モジュール・共有セッション・純粋ドメイン関数・Host への通り道を分離し、表示状態と正準状態を混ぜない設計とする。ブラウザでは PC 用の `app` とスマホ用の `mobile` を 1 つの URL から切り替える。
 
-| 層          | 責務                                                                                              |
-| ----------- | ------------------------------------------------------------------------------------------------- |
-| `app`       | Desktop の起動処理、画面骨格、Workspace の組み立てと全体ショートカット                            |
-| `companion` | Companion の起動処理と、端末で聴く・ミックスする・版を比べる画面                                  |
-| `features`  | 機能ごとの画面と固有状態(timeline / midi-editor / mixer / devices 等)                             |
-| `session`   | Host の写し・ローカル UI 状態・オンデマンド取得・コマンド送信（mirror / view / query / commands） |
-| `native`    | Host への通り道(`HostChannel`)と capability インターフェースの境界                                |
-| `model`     | Rust から生成した型と純粋な計算関数(React・Tauri 非依存)                                          |
-| `shared`    | ドメイン非依存の共通 UI 部品・汎用 hook・定数                                                     |
+| 層         | 責務                                                                                              |
+| ---------- | ------------------------------------------------------------------------------------------------- |
+| `web`      | ブラウザの入り口と、端末の大きさで `app` と `mobile` を選ぶ画面の切り替え                         |
+| `app`      | PC 用の画面骨格、Workspace の組み立てと全体ショートカット。Desktop とブラウザの両方で使う         |
+| `mobile`   | スマホ用の画面。ブラウザでだけ使う                                                                |
+| `features` | 機能ごとの画面と固有状態(timeline / midi-editor / mixer / devices 等)                             |
+| `session`  | Host の写し・ローカル UI 状態・オンデマンド取得・コマンド送信（mirror / view / query / commands） |
+| `native`   | Host への通り道(`HostChannel`)と capability インターフェースの境界                                |
+| `model`    | Rust から生成した型と純粋な計算関数(React・Tauri 非依存)                                          |
+| `shared`   | ドメイン非依存の共通 UI 部品・汎用 hook・定数                                                     |
+| `styles`   | 共通のデザイントークンと基本スタイル                                                              |
 
-依存方向は `app` → `features` → `session` → `native` → `model` の一方向とし、`companion` は `app` と並ぶ入り口として `session` 以下と `shared`・`styles` にだけ依存する。Desktop の画面部品は Companion へ流用せず、共有は `session` 以下で行う。`shared` は `model` と `styles` にのみ依存する。`styles` は `app`・`features`・`companion`・`shared` から参照できる。`session` の内部実装は `@/session` 経由でのみ参照し、`features` 同士の直接依存も禁止する。この層制約は `eslint.config.js` の `no-restricted-imports` で強制され、CI の `npm run verify:fast` / `npm run verify:node` で検証する。
+依存方向は `app` → `features` → `session` → `native` → `model` の一方向とし、`web` は `app`・`mobile`・`session`・`native`・`shared`・`styles` にだけ依存する(`features` と `model` は直接参照しない)。`app` と `mobile` は別々に作り、互いに参照しない。`features` 以下から `web`・`app`・`mobile` は参照できず、`mobile` が `features` から使えるのは `showcase`、`timeline/content`、`timeline/model`、`timeline/hooks/useWaveformAnalyses` に限る。共有は `session` 以下と `shared` で行う。`shared` は `model` と `styles` にのみ依存し、`model` は葉に依存し、`styles` は `model`・`session` から参照できない。`session` の内部実装は `@/session` 経由でのみ参照し、`features` 同士の直接依存も禁止する。この層制約は `eslint.config.js` の `no-restricted-imports` で強制され、CI の `npm run verify:fast` / `npm run verify:node` で検証する。
 
-Host との通り道は `native` の `HostChannel` が表し、Tauri の命令名を外へ出さない。Desktop は Tauri IPC、Companion は `riffra web` の HTTP / WebSocket を使う実装を入り口で選び、`session` 以下は経路の違いを知らない。
+Host との通り道は `native` の `HostChannel` が表し、Tauri の命令名を外へ出さない。Desktop は Tauri IPC、ブラウザは `riffra web` の HTTP / WebSocket を使う実装を入り口で選び、`session` 以下は経路の違いを知らない。`HostChannel` は、端末で鳴らす音の口(`output`)と、PC の前で使われているかを示す `atComputer` も持つ。
 
 ### 3.4 C++ 音声エンジンの層
 
@@ -228,7 +231,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    A["命令の受付(Desktop / Companion / CLI / MCP)"] --> B["検証と正準化(riffra-core)"]
+    A["命令の受付(Desktop / ブラウザ / CLI / MCP)"] --> B["検証と正準化(riffra-core)"]
     B --> C["ディスクへ永続化"]
     C --> D["正準状態と履歴を原子的に交換"]
     D --> E["ライブラリ索引の更新"]
@@ -310,4 +313,4 @@ flowchart TD
 
 ### 7.3 バックグラウンドジョブ
 
-VST3 スキャン、オフラインレンダリング、版の試聴ファイルの書き出しはジョブとして非同期に監督し、進捗と完了状態を通知する。状態遷移は [data-model.md](data-model.md)「バックグラウンドジョブ」、実行詳細は [audio-engine.md](audio-engine.md)「オフラインレンダリング」「カタログと解決」「版の試聴」を参照。
+VST3 スキャン、オフラインレンダリング、版の試聴の書き出しはジョブとして非同期に監督し、進捗と完了状態を通知する。状態遷移は [data-model.md](data-model.md)「バックグラウンドジョブ」、実行詳細は [audio-engine.md](audio-engine.md)「オフラインレンダリング」「カタログと解決」「版の試聴」を参照。
