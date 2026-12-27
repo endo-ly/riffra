@@ -225,13 +225,14 @@ public:
 
     void retractOffer() noexcept {
         auto expected = State::ready;
-        state.compare_exchange_strong(expected, State::idle, std::memory_order_relaxed);
+        state.compare_exchange_strong(expected, State::idle, std::memory_order_acq_rel,
+                                      std::memory_order_acquire);
     }
 
     void finishStage() noexcept {
         for (auto pauses = std::size_t{0};; ++pauses) {
             const auto current = state.load(std::memory_order_acquire);
-            if (current != State::running && current != State::runningNotified) return;
+            if (current == State::idle || current == State::stopping) return;
             cpuRelax();
             if (pauses % kPausesPerYield == kPausesPerYield - 1) std::this_thread::yield();
         }
