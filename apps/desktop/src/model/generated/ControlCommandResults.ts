@@ -155,6 +155,7 @@ export type ControlCommandResults = {
   'host.shutdown': OutputValue<'ok'>;
   'audition.start': OutputValue<'auditionStatus'>;
   'audition.stop': OutputValue<'auditionStatus'>;
+  'audition.render': OutputValue<'job'>;
   'audio.projection.get': OutputValue<'runtimeProjection'>;
   'audio.projection.retry': OutputValue<'runtimeProjection'>;
   'transport.play': OutputValue<'ok'>;

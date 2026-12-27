@@ -34,3 +34,11 @@ pub struct MusicalAuditionRange {
     /// Arrangement-absolute end in bar:beat notation.
     pub end: String,
 }
+
+/// Selects the revision written to an audition file.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AuditionRenderParams {
+    /// Revision of the song written to the audition file.
+    pub revision: RevisionRef,
+}

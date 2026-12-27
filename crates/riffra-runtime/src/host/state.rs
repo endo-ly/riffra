@@ -13,6 +13,7 @@ use riffra_engine::SharedHostEventSink;
 use riffra_engine::audio::AudioSupervisor;
 use riffra_engine::runtime::RuntimeReconciler;
 use riffra_host::{DataRootLease, LibraryDb, ProjectStore};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, Weak};
@@ -50,6 +51,7 @@ pub(crate) struct HostState {
     pub(super) rig: Mutex<super::rig::RigHost>,
     pub(crate) plugin_observations: Arc<super::observations::PluginObservations>,
     pub(super) audition: Mutex<Option<super::audition::Audition>>,
+    pub(super) audition_renders: Mutex<HashMap<PathBuf, String>>,
     pub(super) audition_epoch: AtomicU64,
     pub(super) audition_rebuild: AtomicU64,
     /// The Arc that owns this state, taken weakly so background work can report
@@ -262,6 +264,7 @@ mod tests {
                     super::super::observations::PluginObservations::default(),
                 ),
                 audition: Mutex::new(None),
+                audition_renders: Mutex::new(HashMap::new()),
                 audition_epoch: AtomicU64::new(0),
                 audition_rebuild: AtomicU64::new(0),
             })

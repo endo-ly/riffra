@@ -184,6 +184,9 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         Some(CliCommand::Analysis {
             command: args::AnalysisCommand::Levels(args),
         }) => args.wait,
+        Some(CliCommand::Audition {
+            command: args::AuditionCommand::Render(_),
+        }) => true,
         _ => false,
     };
     if job_auto_wait && !attach {

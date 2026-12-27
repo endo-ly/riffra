@@ -1196,6 +1196,7 @@ mod tests {
         assert_eq!(
             unused,
             [
+                "audition.render",
                 "audition.start",
                 "audition.stop",
                 "clip.midi.note.add",

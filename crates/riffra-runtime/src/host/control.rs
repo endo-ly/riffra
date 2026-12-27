@@ -699,6 +699,16 @@ impl HostState {
                 self.end_audition();
                 ControlOutput::AuditionStatus(self.audition_status())
             }
+            RuntimeCommand::AuditionRender(params) => {
+                let writer = writer.as_ref().ok_or_else(|| {
+                    command_error("the audition render requires the Project writer")
+                })?;
+                ControlOutput::Job(Some(self.start_audition_file_render(
+                    params,
+                    current.clone(),
+                    writer,
+                )?))
+            }
 
             RuntimeCommand::RuntimeProjectionGet(_) => {
                 ControlOutput::RuntimeProjection(self.runtime.status())

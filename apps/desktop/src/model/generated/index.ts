@@ -49,6 +49,7 @@ export type { AudioStatus } from './AudioStatus';
 export type { AudioTakeVariant } from './AudioTakeVariant';
 export type { AudioTrackLoad } from './AudioTrackLoad';
 export type { AuditionRange } from './AuditionRange';
+export type { AuditionRenderParams } from './AuditionRenderParams';
 export type { AuditionStartParams } from './AuditionStartParams';
 export type { AuditionState } from './AuditionState';
 export type { AuditionStatus } from './AuditionStatus';
