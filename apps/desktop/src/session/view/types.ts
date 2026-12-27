@@ -25,6 +25,7 @@ export interface WorkspaceState {
   readonly viewMode: WorkspaceViewMode;
   readonly showcaseColorMode: ColorMode;
   readonly showcaseFrame: ShowcaseFrame;
+  readonly showcaseThemeId: string | null;
   readonly computerSpeakers: boolean;
   /** Hides everything but Showcase so the screen can be recorded. */
   readonly showcaseClean: boolean;
@@ -81,6 +82,7 @@ export function initialViewState(): ViewState {
       viewMode: 'edit',
       showcaseColorMode: 'track',
       showcaseFrame: 'free',
+      showcaseThemeId: readDevicePreference('riffra.showcaseTheme'),
       computerSpeakers: readDevicePreference('riffra.computerSpeakers') === 'true',
       showcaseClean: false,
     },

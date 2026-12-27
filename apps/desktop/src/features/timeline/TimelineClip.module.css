@@ -60,11 +60,6 @@
   pointer-events: none;
 }
 
-.clip.midiClip .waveform path {
-  fill: var(--clip-content);
-  stroke: none;
-}
-
 .clipHeader {
   position: relative;
   z-index: 3;
@@ -96,33 +91,6 @@
   color: color-mix(in srgb, var(--color-text-primary) 63%, transparent);
   font: var(--font-size-micro) var(--font-family-mono);
   white-space: nowrap;
-}
-
-.waveform {
-  position: absolute;
-  z-index: 1;
-  inset: 20px 5px 3px;
-  width: calc(100% - 10px);
-  height: calc(100% - 23px);
-  opacity: 0.94;
-  pointer-events: none;
-}
-
-.waveform path {
-  fill: none;
-  stroke: var(--clip-content);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
-}
-
-.waveformPending {
-  position: absolute;
-  z-index: 2;
-  left: 7px;
-  bottom: 7px;
-  color: color-mix(in srgb, var(--color-text-primary) 40%, transparent);
-  font: var(--font-size-micro) var(--font-family-mono);
-  letter-spacing: 0.08em;
 }
 
 .clipGainLine {

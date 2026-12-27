@@ -1,4 +1,4 @@
-type DevicePreferenceKey = 'riffra.computerSpeakers';
+type DevicePreferenceKey = 'riffra.computerSpeakers' | 'riffra.showcaseTheme';
 
 /** A choice kept on the device that shows the screen, outside the Host and the Project. */
 export function readDevicePreference(key: DevicePreferenceKey): string | null {

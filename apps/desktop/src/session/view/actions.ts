@@ -134,6 +134,10 @@ export function createWorkspaceActions(update: UpdateView, output: HostOutput | 
       ),
     setShowcaseColorMode: (showcaseColorMode: ColorMode) => patch({ showcaseColorMode }),
     setShowcaseFrame: (showcaseFrame: ShowcaseFrame) => patch({ showcaseFrame }),
+    setShowcaseThemeId(showcaseThemeId: string) {
+      saveDevicePreference('riffra.showcaseTheme', showcaseThemeId);
+      patch({ showcaseThemeId });
+    },
     setShowcaseClean: (showcaseClean: boolean) => patch({ showcaseClean }),
     setComputerSpeakers(computerSpeakers: boolean) {
       saveDevicePreference('riffra.computerSpeakers', String(computerSpeakers));

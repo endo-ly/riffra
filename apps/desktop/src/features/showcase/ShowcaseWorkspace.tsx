@@ -19,6 +19,7 @@ export function ShowcaseWorkspace() {
   const { snapshot, loading } = useVisualSnapshot();
   const colorMode = useView((view) => view.workspace.showcaseColorMode);
   const setColorMode = useSessionActions().workspace.setShowcaseColorMode;
+  const frame = useView((view) => view.workspace.showcaseFrame);
   const clean = useView(selectShowcaseClean);
 
   return (
@@ -29,6 +30,9 @@ export function ShowcaseWorkspace() {
             snapshot={snapshot}
             colorMode={colorMode}
             onColorModeChange={setColorMode}
+            frame={frame}
+            // Video frames and clean display show the legend alone, so no select can hold focus there.
+            allowColorModeChange={frame === 'free' && !clean}
           />
         </Suspense>
       ) : loading ? (

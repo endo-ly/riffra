@@ -16,10 +16,6 @@ export interface ViewState {
 
 /** A self-contained renderer for one snapshot contract. */
 export interface VisualTheme {
-  readonly id: string;
-  readonly name: string;
-  readonly description: string;
-  readonly supportedLayouts: readonly VisualLayout[];
   /**
    * Builds the theme inside `container`. The promise resolves once the fonts
    * are loaded and the timeline has been measured, so the next `render` draws
@@ -29,4 +25,12 @@ export interface VisualTheme {
   updateSnapshot?(snapshot: VisualSnapshot): void;
   render(snapshot: VisualSnapshot, timeSec: number, state: ViewState): void;
   unmount(): void;
+}
+
+/** One theme as the pickers list it. */
+export interface VisualThemeEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  create(): VisualTheme;
 }

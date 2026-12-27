@@ -185,7 +185,7 @@ describe('Showcase integration', () => {
     // Assert
     await waitFor(() => expect(snapshotCalls(api)).toBe(1));
     await waitFor(() =>
-      expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument(),
+      expect(document.querySelector('[data-showcase-workspace] [data-theme]')).toBeInTheDocument(),
     );
 
     // Act
@@ -196,7 +196,9 @@ describe('Showcase integration', () => {
       expect(document.querySelector('[data-showcase-workspace]')).not.toBeInTheDocument(),
     );
     expect(snapshotCalls(api)).toBe(1);
-    expect(document.querySelector('[data-theme="studio-console"]')).not.toBeInTheDocument();
+    expect(
+      document.querySelector('[data-showcase-workspace] [data-theme]'),
+    ).not.toBeInTheDocument();
   });
 
   it('keeps the previous snapshot while a newer one is loading', async () => {
@@ -220,7 +222,7 @@ describe('Showcase integration', () => {
     await waitForShell();
     fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
     await waitFor(() =>
-      expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument(),
+      expect(document.querySelector('[data-showcase-workspace] [data-theme]')).toBeInTheDocument(),
     );
 
     // Act
@@ -231,11 +233,11 @@ describe('Showcase integration', () => {
 
     // Assert: the previous snapshot stays visible while the newer one loads.
     await waitFor(() => expect(calls).toBe(2));
-    expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-showcase-workspace] [data-theme]')).toBeInTheDocument();
     expect(screen.queryByText('Preparing Showcase…')).not.toBeInTheDocument();
     resolveSecond(first);
     await waitFor(() =>
-      expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument(),
+      expect(document.querySelector('[data-showcase-workspace] [data-theme]')).toBeInTheDocument(),
     );
   });
 
@@ -286,7 +288,9 @@ describe('Showcase integration', () => {
     // Assert
     await waitFor(() => expect(snapshotCalls(api)).toBe(1));
     expect(await screen.findByText('Nothing to visualize yet')).toBeInTheDocument();
-    expect(document.querySelector('[data-theme="studio-console"]')).not.toBeInTheDocument();
+    expect(
+      document.querySelector('[data-showcase-workspace] [data-theme]'),
+    ).not.toBeInTheDocument();
   });
 
   it('replaces the history buttons with the frame, clean display, and export controls', async () => {
