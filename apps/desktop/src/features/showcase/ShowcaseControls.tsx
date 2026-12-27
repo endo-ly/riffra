@@ -9,7 +9,6 @@ import {
 import controls from '@/shared/ui/controls.module.css';
 import { Icon } from '@/shared/ui/Icon';
 import { useVisualExport } from './hooks/useVisualExport';
-import { ThemeMenu } from './ThemeMenu';
 
 const FRAMES: readonly { frame: ShowcaseFrame; label: string; title: string }[] = [
   { frame: 'free', label: 'Fit', title: 'Fit the window' },
@@ -17,7 +16,7 @@ const FRAMES: readonly { frame: ShowcaseFrame; label: string; title: string }[] 
   { frame: '9:16', label: '9:16', title: '9:16 frame' },
 ];
 
-/** The top bar's Showcase controls (styled by the bar through `className`): the theme, the screen frame, clean display, and the video export. */
+/** The top bar's Showcase controls (styled by the bar through `className`): the screen frame, clean display, and the video export. */
 export function ShowcaseControls({ className }: { className: string | undefined }) {
   const showcaseFrame = useView((view) => view.workspace.showcaseFrame);
   const { setShowcaseFrame, setShowcaseClean } = useSessionActions().workspace;
@@ -39,7 +38,6 @@ export function ShowcaseControls({ className }: { className: string | undefined 
           </button>
         ))}
       </div>
-      <ThemeMenu />
       <button
         type="button"
         aria-label="Clean display"

@@ -497,7 +497,7 @@ export function visualThemeEntry(id: string | null): VisualThemeEntry;
 
 `session` の `WorkspaceState` に `showcaseThemeId: string | null` を足し、`localStorage` の `riffra.showcaseTheme` に保存する。見る端末の好みであり、曲の内容ではないので、Host にも Project にも保存しない。
 
-- `mobile` は Menu の `Visual`、`app` は `ShowcaseControls` のメニューで選ぶ。どちらも `features/showcase/ThemePicker.tsx` を使う
+- `mobile` の Menu の `Visual` で、`features/showcase/ThemePicker.tsx` を使って選ぶ。`app` には選ぶボタンを置かない
 - `ShowcaseStage` は `showcaseThemeId` が変わったら、今のテーマを `unmount` し、新しいテーマを `mount` する。再生は止めない
 - `mount` の完了を待つあいだに別のテーマが選ばれたら、古いテーマの完了を無視する
 
