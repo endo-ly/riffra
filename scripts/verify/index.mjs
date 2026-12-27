@@ -21,6 +21,12 @@ function runCargoMachete() {
   run('cargo', ['machete']);
 }
 
+/** Advisories with no fix to take yet. The audit fails again after `until`, to look once more. */
+const DEFERRED_ADVISORIES = [
+  // zbus 5, which tauri-plugin-single-instance requires on Linux. Fixed in zbus 6.9.0.
+  { id: 'RUSTSEC-2026-0724', until: '2027-03-31' },
+];
+
 function runCargoAudit() {
   const probe = tryRun('cargo-audit', ['--version'], { stdio: 'ignore' });
   if (probe.error?.code === 'ENOENT') {
@@ -34,7 +40,9 @@ function runCargoAudit() {
   if (probe.status !== 0) {
     throw new Error(`cargo-audit --version exited with status ${probe.status ?? 'unknown'}`);
   }
-  run('cargo', ['audit']);
+  const today = new Date().toISOString().slice(0, 10);
+  const deferred = DEFERRED_ADVISORIES.filter(({ until }) => today <= until);
+  run('cargo', ['audit', ...deferred.flatMap(({ id }) => ['--ignore', id])]);
 }
 
 function verifyContracts() {
