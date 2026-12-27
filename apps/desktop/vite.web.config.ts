@@ -11,13 +11,13 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
-  publicDir: 'public-companion',
+  publicDir: 'public-web',
   build: {
-    outDir: 'build/companion',
+    outDir: 'build/web',
     emptyOutDir: true,
     assetsInlineLimit: 0,
     rollupOptions: {
-      input: fileURLToPath(new URL('./companion.html', import.meta.url)),
+      input: fileURLToPath(new URL('./web.html', import.meta.url)),
     },
   },
   server: {

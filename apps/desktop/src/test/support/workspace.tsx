@@ -1,8 +1,7 @@
 import { ProjectBoundRegion } from '@/app/layout/ProjectBoundRegion';
-import type { ReactNode } from 'react';
 import type { CreativeSession, TrackId, WorkState } from '@/model/generated';
 import { defaultSession } from '@/native/preview/fixtures';
-import { useSessionRuntime } from '@/session/runtime';
+import { SessionRuntime } from '@/session';
 import { EditorWorkspace } from '@/app/workspace/EditorWorkspace';
 import { WorkspaceWait } from '@/app/status/WorkspaceWait';
 import { PlaybackNotice } from '@/app/status/PlaybackNotice';
@@ -10,11 +9,6 @@ import { ToastStack } from '@/shared/ui/message/ToastStack';
 import { asAssetId, asClipId, asTrackId } from '@/model/ids';
 import type { FakeNativeApi } from './fake-native-api';
 import { renderWithSession } from './session-provider';
-
-function RuntimeBinding() {
-  useSessionRuntime();
-  return null;
-}
 
 interface WorkspaceRenderOptions {
   session?: CreativeSession;
@@ -25,17 +19,14 @@ interface WorkspaceRenderOptions {
 /** Renders the Arrange workspace under a session store wired to the fake Host. */
 export function renderWorkspace(api: FakeNativeApi, options: WorkspaceRenderOptions = {}) {
   return renderWithSession(
-    (
-      <>
-        <RuntimeBinding />
-        <WorkspaceWait />
-        <PlaybackNotice />
-        <ProjectBoundRegion>
-          <EditorWorkspace onOpenMixdown={() => undefined} />
-        </ProjectBoundRegion>
-        <ToastStack />
-      </>
-    ) as ReactNode,
+    <SessionRuntime>
+      <WorkspaceWait />
+      <PlaybackNotice />
+      <ProjectBoundRegion>
+        <EditorWorkspace onOpenMixdown={() => undefined} />
+      </ProjectBoundRegion>
+      <ToastStack />
+    </SessionRuntime>,
     {
       api,
       seed: {

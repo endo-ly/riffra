@@ -9,7 +9,6 @@ import {
   useMirror,
   useSessionActions,
   useSessionCommand,
-  useSessionRuntime,
   useView,
   useWorkstationStartup,
 } from '@/session';
@@ -32,8 +31,7 @@ import { CommandPalette } from '@/app/layout/CommandPalette';
 import { ShowcaseWorkspace } from '@/features/showcase/ShowcaseWorkspace';
 import shellStyles from './AppShell.module.css';
 
-export function AppShell() {
-  useSessionRuntime();
+export function AppShell({ onOpenMobileView }: { onOpenMobileView?: () => void }) {
   useWorkstationStartup();
   const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -63,6 +61,7 @@ export function AppShell() {
         onCommandOpenChange={setCommandOpen}
         mixdownSessionId={mixdownSessionId}
         onMixdownSessionIdChange={setMixdownSessionId}
+        onOpenMobileView={onOpenMobileView}
       />
     </ActiveSessionBoundary>
   );
@@ -95,6 +94,7 @@ interface SessionShellProps {
   onCommandOpenChange: (open: boolean) => void;
   mixdownSessionId: string | null;
   onMixdownSessionIdChange: (sessionId: string | null) => void;
+  onOpenMobileView?: () => void;
 }
 
 function SessionShell({
@@ -104,6 +104,7 @@ function SessionShell({
   onCommandOpenChange,
   mixdownSessionId,
   onMixdownSessionIdChange,
+  onOpenMobileView,
 }: SessionShellProps) {
   const session = useActiveSession((active) => active.session);
   const work = useActiveSession((active) => active.canonical.work);
@@ -130,6 +131,16 @@ function SessionShell({
             label: 'Clean display',
             description: 'Hide everything but the Showcase',
             run: () => workspace.setShowcaseClean(true),
+          },
+        ]
+      : []),
+    ...(onOpenMobileView
+      ? [
+          {
+            section: 'VIEW',
+            label: 'Mobile view',
+            description: 'Open the phone-sized view for this session',
+            run: onOpenMobileView,
           },
         ]
       : []),
@@ -164,6 +175,7 @@ function SessionShell({
         <GlobalControlBar
           onOpenCommand={() => onCommandOpenChange(true)}
           onOpenAudioSettings={() => onAudioSettingsOpenChange(true)}
+          onOpenMobileView={onOpenMobileView}
           audioSettingsOpen={audioSettingsOpen}
         />
       )}

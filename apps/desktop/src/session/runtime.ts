@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { shallow } from 'zustand/vanilla/shallow';
 import { isOutputOverloadActive } from '@/model/audio-status';
 import type { AudioStatus } from '@/model/generated';
@@ -8,7 +7,7 @@ import { notify } from '@/shared/notify';
 import { bindHostInitialLoad } from './host-initial-load';
 import { selectActiveProjectId, selectCanonical, selectHostReady } from './mirror/selectors';
 import { recordingsQuery } from './query/keys';
-import { useSessionContext, type Session } from './session-context';
+import type { Session } from './session-context';
 
 /** Changes of these reach the UI at once; the rest of the audio status is debounced. */
 function audioNeedsImmediateUpdate(previous: AudioStatus, next: AudioStatus): boolean {
@@ -255,10 +254,4 @@ export function bindSessionRuntime({
     hostUnlisten?.();
     startupUnlisten?.();
   };
-}
-
-/** Binds the Native events and timers of the session for the app's lifetime. */
-export function useSessionRuntime() {
-  const session = useSessionContext();
-  useEffect(() => bindSessionRuntime(session), [session]);
 }

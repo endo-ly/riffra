@@ -14,5 +14,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["vite.config.ts", "vite.companion.config.ts"]
+  "include": ["vite.config.ts", "vite.web.config.ts"]
 }

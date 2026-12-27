@@ -27,6 +27,7 @@ import styles from './GlobalControlBar.module.css';
 interface GlobalControlBarProps {
   onOpenCommand: () => void;
   onOpenAudioSettings: () => void;
+  onOpenMobileView?: () => void;
   audioSettingsOpen: boolean;
 }
 
@@ -143,6 +144,17 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
             </button>
           ))}
         </div>
+        {props.onOpenMobileView && (
+          <button
+            type="button"
+            className={styles.mobileViewButton}
+            aria-label="Mobile view"
+            title="Switch to the mobile view"
+            onClick={props.onOpenMobileView}
+          >
+            <Icon name="mobile" />
+          </button>
+        )}
       </div>
 
       <fieldset

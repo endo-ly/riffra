@@ -6,5 +6,5 @@
   ],
   "ignore": ["apps/desktop/src/model/generated/**", "packages/visual-renderer/src/generated/**"],
   "vitest": true,
-  "entry": ["apps/desktop/src/companion/main.tsx"]
+  "entry": ["apps/desktop/src/web/main.tsx"]
 }

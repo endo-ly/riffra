@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import App from '@/app/App';
 import { asDeviceId, asTrackId } from '@/model/ids';
 import { canonicalState, defaultSession } from '@/native/preview/fixtures';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
+import { renderDesktopApp } from '@/test/support/desktop-app';
 
 const COMPUTER_ONLY_CALLS = [
   'probeAudioDevices',
@@ -61,7 +61,7 @@ describe('app opened from a browser', () => {
       atComputer: false,
       bootstrapState: { canonical: canonicalState(session) },
     });
-    const { container } = render(<App api={api} />);
+    const { container } = renderDesktopApp(api);
     await waitFor(() => expect(screen.getByRole('main')).toBeInTheDocument());
     await waitFor(() => expect(api.calls).toContain('onAudioStatus'));
     await new Promise((resolve) => setTimeout(resolve, 200));

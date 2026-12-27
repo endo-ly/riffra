@@ -25,7 +25,7 @@ export { historyDiffTarget } from './query/keys';
 export { useInstrumentMidiInspection } from './query/useInstrumentMidiInspection';
 export { useMissingDeviceIds } from './query/useMissingDeviceIds';
 export { useSessionQuery } from './query/useSessionQuery';
-export { useSessionRuntime } from './runtime';
+export { SessionRuntime } from './SessionRuntime';
 export { useWorkstationStartup } from './workstation-startup';
 export { usePlaybackFrame } from './usePlaybackFrame';
 export {
@@ -37,6 +37,7 @@ export {
   useView,
 } from './session-context';
 export { SessionProvider } from './session-provider';
+export { readDevicePreference, saveDevicePreference } from './view/device-preferences';
 export {
   selectShowcaseClean,
   type LowerPanelView,

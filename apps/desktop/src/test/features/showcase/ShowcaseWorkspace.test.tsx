@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VisualSnapshot } from '@riffra/visual-renderer';
-import App from '@/app/App';
 import type * as Dialog from '@/native/dialog';
 import { saveVisualExportFolder } from '@/native/dialog';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
+import { renderDesktopApp } from '@/test/support/desktop-app';
 
 vi.mock('@/native/dialog', async (importOriginal) => ({
   ...(await importOriginal<typeof Dialog>()),
@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 function renderApp(api: FakeNativeApi) {
-  render(<App api={api} />);
+  renderDesktopApp(api);
 }
 
 async function waitForShell() {

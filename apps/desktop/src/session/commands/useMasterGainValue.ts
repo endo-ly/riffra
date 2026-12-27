@@ -7,8 +7,6 @@ export function useMasterGainValue(
   session: CreativeSession,
   options: {
     disabled?: boolean;
-    /** Sends Runtime previews while dragging; off for clients that only commit. */
-    preview?: boolean;
     onError?: (message: string) => void;
   } = {},
 ) {
@@ -23,7 +21,7 @@ export function useMasterGainValue(
     target: 'master:gainDb',
     read,
     submit: (value) => api.setMasterGainDb(value),
-    preview: options.preview === false ? undefined : (value) => api.previewMasterGainDb(value),
+    preview: (value) => api.previewMasterGainDb(value),
     disabled: options.disabled,
     onError: options.onError,
   });

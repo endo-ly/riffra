@@ -84,17 +84,17 @@ function stageShowcaseResources() {
 }
 
 /**
- * Builds the Companion and stages its static files as the
- * "riffra-resources/companion" resource the web gateway serves.
+ * Builds the web app and stages its static files as the
+ * "riffra-resources/web" resource the web gateway serves.
  */
-function stageCompanionResources() {
-  execSync('npm run build:companion --workspace @riffra/desktop', {
+function stageWebResources() {
+  execSync('npm run build:web --workspace @riffra/desktop', {
     cwd: repositoryRoot,
     stdio: 'inherit',
   });
-  const companionRoot = join(resourcesRoot, 'companion');
-  rmSync(companionRoot, { recursive: true, force: true });
-  cpSync(join(repositoryRoot, 'apps/desktop/build/companion'), companionRoot, {
+  const webRoot = join(resourcesRoot, 'web');
+  rmSync(webRoot, { recursive: true, force: true });
+  cpSync(join(repositoryRoot, 'apps/desktop/build/web'), webRoot, {
     recursive: true,
   });
 }
@@ -345,7 +345,7 @@ function main() {
   const targetTriple = getRustHostTriple();
   stageRiffraCli({ configuration: 'dev' });
   stageShowcaseResources();
-  stageCompanionResources();
+  stageWebResources();
   const inputFingerprint = nativeInputFingerprint();
   const resources = inspectResources();
   const sidecars = inspectSidecars({ targetTriple, inputFingerprint });

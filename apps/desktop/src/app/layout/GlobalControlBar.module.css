@@ -87,6 +87,7 @@
 
 .historyControls button,
 .viewModeControls button,
+.mobileViewButton,
 .showcaseControls > button,
 .commandTrigger {
   width: var(--size-control-dense);
@@ -101,6 +102,7 @@
 
 .historyControls button:hover:not(:disabled),
 .viewModeControls button:hover:not(:disabled),
+.mobileViewButton:hover:not(:disabled),
 .showcaseControls > button:hover:not(:disabled),
 .commandTrigger:hover:not(:disabled) {
   color: var(--color-text-primary);

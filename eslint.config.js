@@ -27,13 +27,14 @@ const TAURI_RESTRICTED_PATHS = [
 ];
 
 const LAYER_FORBIDDEN_IMPORTS = {
-  app: ['companion'],
-  companion: ['app', 'features'],
-  features: ['app', 'companion'],
-  session: ['app', 'features', 'styles', 'companion'],
-  native: ['app', 'features', 'session', 'shared', 'companion'],
-  shared: ['app', 'features', 'session', 'native', 'companion'],
-  model: ['app', 'features', 'session', 'native', 'shared', 'styles', 'companion'],
+  web: ['features', 'model'],
+  app: ['web', 'mobile'],
+  mobile: ['web', 'app'],
+  features: ['web', 'app', 'mobile'],
+  session: ['web', 'app', 'mobile', 'features', 'styles'],
+  native: ['web', 'app', 'mobile', 'features', 'session', 'shared'],
+  shared: ['web', 'app', 'mobile', 'features', 'session', 'native'],
+  model: ['web', 'app', 'mobile', 'features', 'session', 'native', 'shared', 'styles'],
 };
 
 function layerImportPatterns(fromLayer, forbiddenLayers) {
@@ -82,6 +83,15 @@ function crossFeaturePattern(feature) {
       `**/../${name}/**`,
     ]),
     message: `the ${feature} feature must not import another feature.`,
+  };
+}
+
+const MOBILE_FEATURE_IMPORT_REGEX = String.raw`^(?:@/features|(?:\.\./)+features)(?:/|$)(?!(?:showcase|timeline/(?:content|model|hooks/useWaveformAnalyses))(?:/|$))`;
+
+function mobileFeaturePattern() {
+  return {
+    regex: MOBILE_FEATURE_IMPORT_REGEX,
+    message: 'mobile may only import the shared Showcase and Timeline parts of features.',
   };
 }
 
@@ -161,8 +171,9 @@ export default tseslint.config(
       ],
     },
   },
+  desktopLayerConfig('web', [SESSION_INTERNAL_PATTERN]),
   desktopLayerConfig('app', [SESSION_INTERNAL_PATTERN]),
-  desktopLayerConfig('companion', [SESSION_INTERNAL_PATTERN]),
+  desktopLayerConfig('mobile', [SESSION_INTERNAL_PATTERN, mobileFeaturePattern()]),
   ...FEATURE_NAMES.map((feature) =>
     desktopLayerConfig(
       'features',

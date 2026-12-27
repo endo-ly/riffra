@@ -17,7 +17,6 @@ import type { HostChannel } from './host-channel';
 
 const COMMANDS_PATH = '/api/commands';
 const EVENTS_PATH = '/api/events';
-const AUDITIONS_PATH = '/api/auditions';
 
 const DRAG_PREVIEW_COMMANDS: ReadonlySet<ControlCommand['command']> = new Set([
   'audio.master-gain.preview',
@@ -89,11 +88,6 @@ function isErrorPayload(value: unknown): value is NativeCommandErrorPayload & { 
   );
 }
 
-/** Address of the audition file the web gateway serves for one render job. */
-export function auditionAudioUrl(jobId: string): string {
-  return `${AUDITIONS_PATH}/${encodeURIComponent(jobId)}/audio`;
-}
-
 function closeReason(event: CloseEvent): string {
   return event.reason || `Host connection closed (${event.code})`;
 }
@@ -153,7 +147,7 @@ export class WebHostChannel implements HostChannel {
   async importMidiBytes(_name: string, _bytes: number[]): Promise<AssetId> {
     throw new NativeCommandError({
       code: 'unsupported',
-      message: 'MIDI import is not available through the Companion.',
+      message: 'MIDI import is not available in this browser.',
     });
   }
 
