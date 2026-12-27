@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DeviceId, EffectOwner, Track, TrackId } from '@/model/generated';
+import { currentInstrumentItem } from '@/model/instrument-library';
 import {
   selectCanonical,
   selectSession,
@@ -11,7 +12,7 @@ import {
 } from '@/session';
 import { notify } from '@/shared/notify';
 import { Icon } from '@/shared/ui/Icon';
-import { currentInstrumentItem, instrumentOptionsForTrack } from './model/sound';
+import { instrumentOptionsForTrack } from './model/sound';
 import styles from './SoundSheet.module.css';
 
 interface SoundSheetProps {
