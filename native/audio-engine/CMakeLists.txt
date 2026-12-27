@@ -35,7 +35,7 @@ endif()
 option(RIFFRA_BUILTIN_RESOURCE_STAGE_ONLY
   "Configure only the built-in resource staging target." OFF)
 
-set(RIFFRA_SONALLOY_VERSION "2026.12.26")
+set(RIFFRA_SONALLOY_VERSION "2026.12.27")
 set(RIFFRA_SONALLOY_SOURCE_RELEASE "v${RIFFRA_SONALLOY_VERSION}")
 
 FetchContent_Declare(
