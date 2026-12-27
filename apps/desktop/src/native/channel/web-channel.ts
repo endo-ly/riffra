@@ -19,6 +19,16 @@ const COMMANDS_PATH = '/api/commands';
 const EVENTS_PATH = '/api/events';
 const AUDITIONS_PATH = '/api/auditions';
 
+const DRAG_PREVIEW_COMMANDS: ReadonlySet<ControlCommand['command']> = new Set([
+  'audio.master-gain.preview',
+  'mixer.send.preview',
+  'mixer.sidechain.preview',
+  'mixer.channel.preview',
+  'automation.preview',
+  'effect.native.preview',
+  'device.parameter.preview',
+]);
+
 interface HostEventFrame {
   readonly event: string;
   readonly payload: unknown;
@@ -90,6 +100,7 @@ function closeReason(event: CloseEvent): string {
 
 /** Host channel through the HTTP command and event routes served by `riffra web`. */
 export class WebHostChannel implements HostChannel {
+  readonly atComputer = false;
   readonly output: WebHostOutput;
   private state = disconnectedState(0);
   private projectId: string | null = null;
@@ -115,6 +126,7 @@ export class WebHostChannel implements HostChannel {
   }
 
   async dispatch(command: ControlCommand): Promise<unknown> {
+    if (DRAG_PREVIEW_COMMANDS.has(command.command)) return undefined;
     if (command.command === 'transport.seek' || command.command === 'transport.go-to-start') {
       this.heard.noteSeekCommand();
     }

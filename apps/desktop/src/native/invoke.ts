@@ -87,6 +87,10 @@ export class HostBridge {
     this.channel = channel;
   }
 
+  get atComputer(): boolean {
+    return this.channel.atComputer;
+  }
+
   get output(): HostOutput | null {
     return this.channel.output;
   }

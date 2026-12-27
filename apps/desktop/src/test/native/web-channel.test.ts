@@ -262,4 +262,49 @@ describe('WebHostChannel', () => {
       message: 'state moved',
     });
   });
+
+  it('does not send drag previews while allowing asset and instrument previews', async () => {
+    // Arrange
+    const events: HostConnectionChangedEvent[] = [];
+    const bootstrap = deferred<HostBootstrap>();
+    const channel = await startChannel([bootstrap], events);
+    const socket = FakeWebSocket.instances[0]!;
+    socket.open();
+    await flush();
+    bootstrap.resolve(hostBootstrap('project-1'));
+    await flush();
+    const before = fetchMock.mock.calls.length;
+
+    // Act: every drag-time preview resolves without a request.
+    for (const [command, params] of [
+      ['audio.master-gain.preview', { gainDb: -3 }],
+      ['mixer.send.preview', {}],
+      ['mixer.sidechain.preview', {}],
+      ['mixer.channel.preview', {}],
+      ['automation.preview', {}],
+      ['effect.native.preview', {}],
+      ['device.parameter.preview', {}],
+    ] as const) {
+      await expect(channel.dispatch({ command, params } as never)).resolves.toBeUndefined();
+    }
+    expect(fetchMock.mock.calls).toHaveLength(before);
+
+    // Act: material previews still reach the Host.
+    await channel.dispatch({
+      command: 'asset.preview',
+      params: { assetId: 'asset:1', startMs: 0, looped: false, gain: 0 },
+    });
+    await channel.dispatch({
+      command: 'instrument.preview',
+      params: { instrumentId: 'builtin:bass' },
+    });
+
+    // Assert
+    expect(
+      calls()
+        .slice(-2)
+        .map((call) => call.command),
+    ).toEqual(['asset.preview', 'instrument.preview']);
+    expect(channel.atComputer).toBe(false);
+  });
 });

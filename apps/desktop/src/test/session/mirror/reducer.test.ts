@@ -261,7 +261,7 @@ describe('host mirror', () => {
     (scope) => {
       const api = createFakeNativeApi();
       const store = createSessionStore();
-      const workspace = createWorkspaceActions(store.updateView);
+      const workspace = createWorkspaceActions(store.updateView, null);
       const mirror = () => store.getState().mirror;
       store.dispatchHostEvent({ type: 'bootstrapped', boot: structuredClone(api.bootstrapState) });
       const original = mirror();
@@ -378,7 +378,7 @@ describe('host mirror', () => {
 
     const deleted = structuredClone(reordered);
     deleted.arrangement.midiClips.splice(0, 1);
-    createWorkspaceActions(store.updateView).openMidiEditor(asClipId('b'));
+    createWorkspaceActions(store.updateView, null).openMidiEditor(asClipId('b'));
     accept(deleted);
     expect(readModel().midiClipsById.has(asClipId('b'))).toBe(false);
     expect(readModel().clipsByTrack.has(asTrackId('b'))).toBe(false);

@@ -16,6 +16,7 @@ const hostConnection = {
 type BrowserPreviewReads = Pick<
   NativeApi,
   | 'bootstrap'
+  | 'atComputer'
   | 'output'
   | 'listHistory'
   | 'diffHistory'
@@ -51,6 +52,7 @@ const reads: BrowserPreviewReads = {
     scoreSync: { state: 'unlinked', projectId: defaultProjectState().activeProjectId },
     hostConnection,
   }),
+  atComputer: true,
   output: null,
   listHistory: async () => {
     const history = defaultHistory();

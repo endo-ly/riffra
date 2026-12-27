@@ -1,7 +1,9 @@
 import { automationOwner } from '@/model/automation';
 import type { EditorSelection } from '@/model/editor-selection';
 import type { AutomationTarget, ClipId, HistoryList, TrackId } from '@/model/generated';
+import type { HostOutput } from '@/native/output/host-output';
 import { buildHistoryRows } from '@/model/revision-rows';
+import { saveDevicePreference } from './device-preferences';
 import { selectSession } from '../mirror/selectors';
 import type { HostMirrorState } from '../mirror/types';
 import {
@@ -91,7 +93,7 @@ function withoutTrackTarget(
   return next;
 }
 
-export function createWorkspaceActions(update: UpdateView) {
+export function createWorkspaceActions(update: UpdateView, output: HostOutput | null) {
   const patch = (next: Partial<WorkspaceState>) => update((view) => withWorkspace(view, next));
   const lower = (next: Partial<LowerAreaState>) => update((view) => withLower(view, next));
   const setViewMode = (viewMode: WorkspaceViewMode) =>
@@ -133,6 +135,11 @@ export function createWorkspaceActions(update: UpdateView) {
     setShowcaseColorMode: (showcaseColorMode: ColorMode) => patch({ showcaseColorMode }),
     setShowcaseFrame: (showcaseFrame: ShowcaseFrame) => patch({ showcaseFrame }),
     setShowcaseClean: (showcaseClean: boolean) => patch({ showcaseClean }),
+    setComputerSpeakers(computerSpeakers: boolean) {
+      saveDevicePreference('riffra.computerSpeakers', String(computerSpeakers));
+      output?.setDeviceSilenced(!computerSpeakers);
+      patch({ computerSpeakers });
+    },
     openMidiEditor(id: ClipId) {
       update((view) =>
         withLower(withWorkspace(view, { selection: { kind: 'clips', clipIds: [id] } }), {

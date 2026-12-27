@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { TrackId, Track } from '@/model/generated';
-import { useSessionApi } from '@/session';
+import { useAtComputer, useSessionApi } from '@/session';
 import { HostConnectionChangedError, logNativeError } from '@/native/invoke';
 import { errorText } from '@/shared/errors';
 import {
@@ -69,6 +69,7 @@ export function useLivePlay({
   surfaceOpen,
 }: UseLivePlayOptions) {
   const api = useSessionApi();
+  const atComputer = useAtComputer();
   const [computerKeyboard, setComputerKeyboard] = useState(false);
   const [settingsByTrack, setSettingsByTrack] = useState<Record<string, LivePlaySettings>>({});
   const [message, setMessage] = useState<string | null>(null);
@@ -86,25 +87,26 @@ export function useLivePlay({
           : !runtimeReady
             ? 'runtimeUnavailable'
             : 'ready';
-  const canPlay = availability === 'ready';
+  const canPlay = atComputer && availability === 'ready';
+  const targetsTrack = atComputer && hostConnected;
 
   // The runtime monitors the played track with low latency while anything can play it.
   const liveTarget = canPlay && (computerKeyboard || surfaceOpen) ? targetTrackId : null;
   useEffect(() => {
-    if (hostConnected)
+    if (targetsTrack)
       void api.setLiveMidiTarget(liveTarget).catch((error: unknown) => {
         if (!(error instanceof HostConnectionChangedError)) setMessage(errorText(error));
       });
-  }, [api, hostConnected, liveTarget]);
+  }, [api, targetsTrack, liveTarget]);
   useEffect(
     () => () => {
-      if (hostConnected)
+      if (targetsTrack)
         void api.setLiveMidiTarget(null).catch((error: unknown) => {
           if (!(error instanceof HostConnectionChangedError))
             logNativeError('setLiveMidiTarget')(error);
         });
     },
-    [api, hostConnected],
+    [api, targetsTrack],
   );
 
   const updateSettings = useCallback(

@@ -22,7 +22,7 @@ export function useInbox() {
   const hostGeneration = useMirror((mirror) => mirror.hostScope.hostGeneration);
   const projectId = useMirror(selectActiveProjectId);
   const recordings = useSessionQuery('recordings').data ?? NO_RECORDINGS;
-  const { recording, missing } = useSessionActions();
+  const { recording, missing, listening } = useSessionActions();
   const { reload } = recording;
   const onRelocate = missing.clearRelocated;
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -120,13 +120,13 @@ export function useInbox() {
       try {
         const assetId = recording.processedAssetId ?? recording.rawAssetId;
         if (!assetId) throw new Error('Recording has no canonical audio Asset ID.');
-        await api.previewAsset(assetId, {});
+        await listening.withListening(() => api.previewAsset(assetId, {}));
       } catch (cause) {
         notify.error('Preview failed', { cause });
         throw cause;
       }
     },
-    [api],
+    [api, listening],
   );
 
   const detectDuplicates = useCallback(async () => {

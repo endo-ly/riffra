@@ -10,6 +10,7 @@ export type { SessionCommit } from './commands/commit';
 export { useChannelMixValue } from './commands/useChannelMixValue';
 export { useMasterGainValue } from './commands/useMasterGainValue';
 export { usePreviewedValue, type PreviewedValue } from './commands/usePreviewedValue';
+export { usePlaybackControl, type PlaybackControl } from './commands/usePlaybackControl';
 export { useSessionCommand } from './commands/useSessionCommand';
 export { useSidechainSendControl } from './commands/useSidechainSendControl';
 export {
@@ -28,6 +29,7 @@ export { useSessionRuntime } from './runtime';
 export { useWorkstationStartup } from './workstation-startup';
 export { usePlaybackFrame } from './usePlaybackFrame';
 export {
+  useAtComputer,
   useMirror,
   useSessionActions,
   useSessionApi,

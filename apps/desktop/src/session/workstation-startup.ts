@@ -34,16 +34,19 @@ export function bindWorkstationStartup({ api, store, queries, actions }: Session
   );
   const stopInitialLoad = bindHostInitialLoad(store, () => {
     queries.ensure(mirror(), recordingsQuery(api));
+    if (!api.atComputer) return;
     queries.ensure(mirror(), audioDeviceProbeQuery(api));
     void actions.audio.enableMidi().catch(logNativeError('enableMidi'));
   });
-  const stopRestore = store.subscribe(
-    ({ mirror: state }) => selectStartupRestoreReady(state),
-    (ready) => {
-      if (ready) void actions.runtime.tryStartupRestore();
-    },
-    { fireImmediately: true },
-  );
+  const stopRestore = api.atComputer
+    ? store.subscribe(
+        ({ mirror: state }) => selectStartupRestoreReady(state),
+        (ready) => {
+          if (ready) void actions.runtime.tryStartupRestore();
+        },
+        { fireImmediately: true },
+      )
+    : () => undefined;
 
   return () => {
     stopRigLoad();

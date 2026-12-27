@@ -16,3 +16,11 @@ export interface HostOutput {
   setDeviceSilenced(silenceDevice: boolean): void;
   stop(): void;
 }
+
+/** Rejection of a pending start because the listener stopped the connection. */
+export class HostOutputStoppedError extends Error {
+  constructor() {
+    super('Host output was stopped.');
+    this.name = 'HostOutputStoppedError';
+  }
+}

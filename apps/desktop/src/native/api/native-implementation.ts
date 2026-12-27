@@ -28,6 +28,7 @@ import { updaterApi } from './updater';
 
 export function createNativeApi(bridge: HostBridge): NativeApi {
   return {
+    atComputer: bridge.atComputer,
     output: bridge.output,
     ...createClipApi(bridge),
     ...createTrackApi(bridge),

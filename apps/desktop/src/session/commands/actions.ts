@@ -15,6 +15,7 @@ import type {
   TickRange,
 } from '@/model/generated';
 import { UNREFLECTED_ROW_ID } from '@/model/revision-rows';
+import { tickToMusicalPosition } from '@/model/time-format';
 import { logNativeError } from '@/native/invoke';
 import type { EffectAddSource } from '@/native/api/devices';
 import type {
@@ -45,6 +46,7 @@ import {
 import type { SessionCommit } from './commit';
 import { createAuditionFileActions } from './audition-files';
 import { createJobRunner } from './jobs';
+import { createListening } from './listening';
 import { createProjectActions } from './project';
 import { createTransportActions } from './transport';
 
@@ -72,7 +74,8 @@ export function createSessionActions(
 
   const jobs = createJobRunner(api, store);
   const auditionFiles = createAuditionFileActions(api, store);
-  const transport = createTransportActions(api, store);
+  const listening = createListening(api, store);
+  const transport = createTransportActions(api, store, listening);
   const project = createProjectActions(api, store, commit);
 
   const reloadRecordings = () => queries.fetch(mirror(), recordingsQuery(api));
@@ -374,9 +377,27 @@ export function createSessionActions(
     },
     /** Auditions a revision's range; a rejected start is reported as a toast. */
     startAudition: (revision: number, range: TickRange) =>
-      projectCommand('Audition failed', () => api.startAudition({ revision, range })),
+      projectCommand('Audition failed', () =>
+        listening.withListening(() => api.startAudition({ revision, range })),
+      ),
     /** Ends the audition and returns playback to the head revision. */
     stopAudition: () => projectCommand('Could not stop the audition', () => api.stopAudition()),
+    /** Loops a range and plays it from its start. */
+    playRange: (range: TickRange) =>
+      projectCommand('Playback could not start', () =>
+        listening.withListening(async () => {
+          if (mirror().audition.state !== 'idle') await history.stopAudition();
+          const canonical = selectCanonical(mirror());
+          if (!canonical) return;
+          const timebase = canonical.session.arrangement.timebase;
+          const start = tickToMusicalPosition(range.startTick, timebase);
+          const end = tickToMusicalPosition(range.endTick, timebase);
+          const updated = await commit(api.updateTimelineLoopRange(true, start, end));
+          if (!updated) return;
+          await transport.seek(range.startTick);
+          await transport.play();
+        }),
+      ),
     async restore(revision: number) {
       if (mirror().historyRestoring) return false;
       const { projectScope } = mirror();
@@ -516,6 +537,7 @@ export function createSessionActions(
   // condition; the manual check reports failures instead of "up to date".
   const appUpdate = {
     async checkOnStartup() {
+      if (!api.atComputer) return;
       try {
         updateApp({ availableVersion: await api.checkForAppUpdate() });
       } catch (error) {
@@ -584,6 +606,7 @@ export function createSessionActions(
 
   return {
     project,
+    listening,
     transport,
     recording,
     catalog,
@@ -596,7 +619,7 @@ export function createSessionActions(
     runtime,
     jobs,
     auditionFiles,
-    workspace: createWorkspaceActions(store.updateView),
+    workspace: createWorkspaceActions(store.updateView, api.output),
   };
 }
 

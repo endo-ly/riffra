@@ -45,7 +45,7 @@ describe('workspace', () => {
   it('switches between the Mixer and MIDI editor while keeping resize state coherent', () => {
     const api = createFakeNativeApi();
     const store = createSessionStore();
-    const workspace = createWorkspaceActions(store.updateView);
+    const workspace = createWorkspaceActions(store.updateView, null);
     const lower = () => store.getState().view.workspace.lower;
     const session = {
       ...api.bootstrapState.canonical.session,
@@ -95,7 +95,7 @@ describe('workspace', () => {
     // Arrange
     const api = createFakeNativeApi();
     const store = createSessionStore();
-    const workspace = createWorkspaceActions(store.updateView);
+    const workspace = createWorkspaceActions(store.updateView, null);
     const { canonical } = api.bootstrapState;
     const { arrangement } = canonical.session;
     const accept = (step: number, tracks: Track[], buses: MixBus[]) =>
@@ -138,7 +138,7 @@ describe('workspace', () => {
     // Arrange
     const api = createFakeNativeApi();
     const store = createSessionStore();
-    const workspace = createWorkspaceActions(store.updateView);
+    const workspace = createWorkspaceActions(store.updateView, null);
     store.dispatchHostEvent({ type: 'bootstrapped', boot: api.bootstrapState });
     workspace.focusTrack(track.id);
     workspace.openMidiEditor(clip.id);
@@ -183,7 +183,7 @@ describe('workspace', () => {
     // Arrange
     const api = createFakeNativeApi();
     const store = createSessionStore();
-    const workspace = createWorkspaceActions(store.updateView);
+    const workspace = createWorkspaceActions(store.updateView, null);
     const base = structuredClone(api.bootstrapState.canonical.session);
     base.arrangement.tracks = [{ ...track }];
     base.arrangement.midiClips = [{ ...clip }];

@@ -1,6 +1,7 @@
 import type { EditorSelection } from '@/model/editor-selection';
 import type { AutomationTarget, ClipId, TrackId } from '@/model/generated';
 import type { ColorMode } from '@riffra/visual-renderer';
+import { readDevicePreference } from './device-preferences';
 
 export type LowerPanelView = 'midiEditor' | 'devices' | 'mixer' | 'playSurface' | 'history';
 export type WorkspaceLowerView = 'closed' | LowerPanelView;
@@ -24,6 +25,7 @@ export interface WorkspaceState {
   readonly viewMode: WorkspaceViewMode;
   readonly showcaseColorMode: ColorMode;
   readonly showcaseFrame: ShowcaseFrame;
+  readonly computerSpeakers: boolean;
   /** Hides everything but Showcase so the screen can be recorded. */
   readonly showcaseClean: boolean;
   readonly lower: LowerAreaState;
@@ -79,6 +81,7 @@ export function initialViewState(): ViewState {
       viewMode: 'edit',
       showcaseColorMode: 'track',
       showcaseFrame: 'free',
+      computerSpeakers: readDevicePreference('riffra.computerSpeakers') === 'true',
       showcaseClean: false,
     },
     historyUi: initialHistoryUi(),

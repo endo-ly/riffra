@@ -15,6 +15,7 @@ import { errorText } from '@/shared/errors';
 import {
   selectHostReady,
   useMirror,
+  useSessionActions,
   useSessionApi,
   useSessionCommand,
   useSessionSnapshot,
@@ -129,6 +130,7 @@ function RecordingTakes({
   onSelectRecordingSession: (id: RecordingSessionId) => void;
 }) {
   const api = useSessionApi();
+  const { withListening } = useSessionActions().listening;
   const sessionCommit = useSessionCommand();
   const snapshot = useSessionSnapshot();
   const previewing = useMirror((mirror) => mirror.audioStatus.previewing);
@@ -199,14 +201,12 @@ function RecordingTakes({
 
     resetAudition();
     const requestId = auditionRequest.current;
-    const operation = stopNativeAudition().then(() => {
+    const operation = withListening(async () => {
+      await stopNativeAudition();
       if (auditionRequest.current !== requestId) return null;
       if (take.rawAudio && take.processedAudio) {
-        return api
-          .startTakeComparison(take.id)
-          .then((status) =>
-            variant === 'processed' ? api.switchTakeComparisonVariant('processed') : status,
-          );
+        const status = await api.startTakeComparison(take.id);
+        return variant === 'processed' ? api.switchTakeComparisonVariant('processed') : status;
       }
       return api.previewAsset(source.assetId, {
         startMs: (source.sourceStartSample / source.sampleRate) * 1000,

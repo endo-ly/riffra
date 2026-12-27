@@ -1,6 +1,6 @@
 import { deferred, ReconnectTimer, webSocketUrl, type Deferred } from '@/native/connection';
 import { logNativeError } from '@/native/invoke';
-import type { HostOutput, HostOutputState } from './host-output';
+import { HostOutputStoppedError, type HostOutput, type HostOutputState } from './host-output';
 import type { PlaybackFromWorkletMessage, PlaybackToWorkletMessage } from './playout-messages';
 import workletUrl from './playout.worklet.ts?worker&url';
 
@@ -103,8 +103,7 @@ export class WebHostOutput implements HostOutput {
   stop(): void {
     this.retry.reset();
     this.established = false;
-    const error = new Error('Host output was stopped.');
-    this.rejectWaiters(error);
+    this.rejectWaiters(new HostOutputStoppedError());
 
     const connection = this.connection;
     this.connection = null;

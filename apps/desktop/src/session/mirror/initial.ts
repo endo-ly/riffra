@@ -57,6 +57,7 @@ function offlineAudioStatus(message = 'Native audio sidecar is not connected.'):
     previewing: false,
     instrumentPreviewing: false,
     muteReasons: 0,
+    deviceSilenced: false,
     diagnostics: {
       realtime: {
         callbackCount: 0,

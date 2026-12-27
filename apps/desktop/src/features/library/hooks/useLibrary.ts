@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LibraryAsset } from '@/model/generated';
 import { asAssetId } from '@/model/ids';
-import { selectActiveProjectId, useMirror, useSessionApi, useSessionQuery } from '@/session';
+import {
+  selectActiveProjectId,
+  useMirror,
+  useSessionActions,
+  useSessionApi,
+  useSessionQuery,
+} from '@/session';
 import { openMidiFile } from '@/native/dialog';
 import { notify } from '@/shared/notify';
 
@@ -15,6 +21,7 @@ const SEARCH_DEBOUNCE_MS = 150;
 
 export function useLibrary({ query: requestedQuery, onSearchRequested }: UseLibraryOptions) {
   const api = useSessionApi();
+  const { withListening } = useSessionActions().listening;
   const projectId = useMirror(selectActiveProjectId);
   const { searchLibrary, updateLibraryAsset: updateAssetMetadata, previewAsset } = api;
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -67,12 +74,12 @@ export function useLibrary({ query: requestedQuery, onSearchRequested }: UseLibr
     async (asset: LibraryAsset) => {
       if (asset.kind !== 'audio') return;
       try {
-        await previewAsset(asAssetId(asset.id), {});
+        await withListening(() => previewAsset(asAssetId(asset.id), {}));
       } catch (error) {
         notify.error('Preview failed', { cause: error });
       }
     },
-    [previewAsset],
+    [previewAsset, withListening],
   );
   const importMidi = useCallback(async () => {
     let selected: string | null;

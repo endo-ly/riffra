@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InstrumentLibraryItem } from '@/model/generated';
 import { logNativeError } from '@/native/invoke';
 import { notify } from '@/shared/notify';
-import { selectBoot, useMirror, useSessionApi } from '@/session';
+import { selectBoot, useMirror, useSessionActions, useSessionApi } from '@/session';
 
 export function useInstrumentPreview() {
   const api = useSessionApi();
+  const { withListening } = useSessionActions().listening;
   const hostGeneration = useMirror((mirror) => mirror.hostScope.hostGeneration);
   const safeMode = useMirror((mirror) => selectBoot(mirror)?.safeMode ?? false);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
@@ -40,8 +41,8 @@ export function useInstrumentPreview() {
       try {
         const status = await (stopping
           ? api.stopInstrumentPreview()
-          : api.previewInstrument(item.id));
-        if (request.current !== id) return;
+          : withListening(() => api.previewInstrument(item.id)));
+        if (!status || request.current !== id) return;
         nativePreviewing.current = status.instrumentPreviewing;
         setPreviewingId(status.instrumentPreviewing ? item.id : null);
       } catch (cause) {
@@ -59,7 +60,7 @@ export function useInstrumentPreview() {
         }
       }
     },
-    [api, previewingId, safeMode],
+    [api, previewingId, safeMode, withListening],
   );
   return { previewingId, previewPendingId, preview };
 }
