@@ -12,7 +12,7 @@
 
 ### リポジトリの地図
 
-- `apps/` — `desktop`（PC 用画面 `app`・スマホ用画面 `mobile`・ブラウザの入り口 `web` を持つ React UI と Tauri シェル）、`cli`（Standalone / `serve` / `mcp` / `web` / `--attach`）
+- `apps/` — `desktop`（React UI + Tauri シェル。UI はブラウザにも配る）、`cli`（Standalone / `serve` / `mcp` / `web` / `--attach`）
 - `crates/` — Rust Host 群。`riffra-core`（ドメイン・正準状態）、`riffra-host`（永続化・素材）、`riffra-api` / `riffra-control`（命令契約・接続）、`riffra-catalog`（音源・プラグイン）、`riffra-score`（楽譜言語）、`riffra-engine`（実行・音声監督）、`riffra-runtime`（合成ルート）
 - `riffra-runtime/src/` — `host` が合成とライフサイクル、`dispatcher` / `session` が編集実行、`render` / `recording` / `jobs` / `analysis` が制作処理、`control` / `events` / `protocol` が Host 境界
 - `packages/visual-renderer/` — Showcase と動画書き出しで共有する描画クエリ・テーマ
@@ -21,7 +21,7 @@
 - `scripts/` — `lib/`（共通実行）、`gen/`（型・契約生成）、`verify/`（検証）、`dev/`・`release/`（開発・リリース補助）
 - `docs/` — 確定した全体仕様（`architecture.md` 起点）。`design/` — 領域別の設計メモ
 - Rust のクレート層は `riffra-core` / `riffra-control` を最下層とし、`riffra-runtime` が composition root。許可依存の正本は `scripts/verify/crate-deps.mjs`
-- フロントエンドは `app` → `features` → `session` → `native` → `model` の片方向依存とし、ブラウザの入り口 `web` は `app`・`mobile`・`session`・`native`・`shared`・`styles` にだけ依存する（`features` と `model` は直接参照しない）。`app` と `mobile` は互いに参照せず、それぞれ `features`・`session` 以下・`shared`・`styles` に依存する（`mobile` が `features` から使えるのは `showcase`、`timeline/content`、`timeline/model`、`timeline/hooks/useWaveformAnalyses` に限る）。`features` 以下から `web`・`app`・`mobile` は参照できない。`shared` は `model`・`styles` のみ、`model` は葉に依存し、`styles` は `model`・`session` から参照できない。`session` の内部実装は `@/session` 経由でのみ参照し、`features` 同士の直接依存も禁止する。層制約は `eslint.config.js` の `no-restricted-imports` で強制し、CI の `npm run verify:fast` / `npm run verify:node` で検証する
+- フロントエンドは `app` → `features` → `session` → `native` → `model` の片方向依存で、`shared` は `model`・`styles` のみ、`model` は葉に依存する。スマホ用の画面 `mobile` は `app` と並び、互いに参照しない。`web` はブラウザの入り口で、両者を切り替える。層制約は `eslint.config.js` の `no-restricted-imports` で強制し、CI の `npm run verify:fast` / `npm run verify:node` で検証する
 - C++ 音声エンジンは 5 層（L0 `contract`・`concurrency`・`automation`、L1 `protocol`・`recording`、L2 `effects`・`plugins`・`instruments`・`rig`・`preview`、L3 `timeline`・`pipeline`・`render`・`device`、L4 `app`）の自層以下へのみ `#include` できる。層制約は `scripts/verify/cpp-deps.mjs` で強制し、CI の `npm run verify:fast` / `npm run verify:cpp` で検証する
 - 詳細は `docs/architecture.md`を参照する
 

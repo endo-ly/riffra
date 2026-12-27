@@ -77,8 +77,7 @@ flowchart TB
 - Desktop はユーザーごとに 1 つ。2 回目の起動は既存のウィンドウを前面に出す。
 - 録音・書き出しを中断する終了は、閉じる前に確認する。
 - 起動・停止・失敗の記録先は `<data_root>/logs/` の `desktop.log` と `host.log`。
-- Desktop と `riffra web` は同じ Host につながる対等なクライアントであり、曲の状態を持つのは Host だけである。`riffra web` は中継だけを行い、Host を起動も停止もしない。待ち受けは `127.0.0.1` に限り、暗号化と利用者の確認は Tailscale Serve に委ねる。
-- `riffra web` は接続する Host がなければ起動しない。Desktop が起動した Host は Desktop を閉じると終了するため、Desktop なしでブラウザを使うときは `riffra serve` を先に起動し、Desktop はそこへ接続する。
+- `riffra web` は既にある Host へつなぐだけで、Host を起動も停止もしない。Desktop が起動した Host は Desktop と一緒に終わるため、Desktop なしでブラウザを使うときは `riffra serve` を先に起動する。
 
 #### Host の状態と Desktop の動作
 
@@ -163,23 +162,20 @@ flowchart TD
 
 ### 3.3 フロントエンドの構造
 
-フロントエンド(`apps/desktop/src/`)は、Desktop アプリとブラウザの 2 つの入り口を持ち、画面骨格・機能別モジュール・共有セッション・純粋ドメイン関数・Host への通り道を分離し、表示状態と正準状態を混ぜない設計とする。ブラウザでは PC 用の `app` とスマホ用の `mobile` を 1 つの URL から切り替える。
+フロントエンド(`apps/desktop/src/`)は、画面骨格・機能別モジュール・共有セッション・純粋ドメイン関数・Host への通り道を分離し、表示状態と正準状態を混ぜない設計とする。
 
-| 層         | 責務                                                                                              |
-| ---------- | ------------------------------------------------------------------------------------------------- |
-| `web`      | ブラウザの入り口と、端末の大きさで `app` と `mobile` を選ぶ画面の切り替え                         |
-| `app`      | PC 用の画面骨格、Workspace の組み立てと全体ショートカット。Desktop とブラウザの両方で使う         |
-| `mobile`   | スマホ用の画面。ブラウザでだけ使う                                                                |
-| `features` | 機能ごとの画面と固有状態(timeline / midi-editor / mixer / devices 等)                             |
-| `session`  | Host の写し・ローカル UI 状態・オンデマンド取得・コマンド送信（mirror / view / query / commands） |
-| `native`   | Host への通り道(`HostChannel`)と capability インターフェースの境界                                |
-| `model`    | Rust から生成した型と純粋な計算関数(React・Tauri 非依存)                                          |
-| `shared`   | ドメイン非依存の共通 UI 部品・汎用 hook・定数                                                     |
-| `styles`   | 共通のデザイントークンと基本スタイル                                                              |
+| 層         | 責務                                                                                              | 依存してよい層                                                              |
+| ---------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `web`      | ブラウザの入り口と、PC 用・スマホ用の画面の切り替え                                               | `app`、`mobile`、`session`、`native`、`shared`、`styles`                    |
+| `app`      | PC 用の画面骨格、Workspace の組み立てと全体ショートカット。Desktop とブラウザで使う               | `features` 以下、`shared`、`styles`                                         |
+| `mobile`   | スマホ用の画面                                                                                    | `features` の Showcase とクリップの描画、`session` 以下、`shared`、`styles` |
+| `features` | 機能ごとの画面と固有状態(timeline / midi-editor / mixer / devices 等)                             | `session` 以下、`shared`、`styles`。`features` 同士は不可                   |
+| `session`  | Host の写し・ローカル UI 状態・オンデマンド取得・コマンド送信（mirror / view / query / commands） | `native`、`model`、`shared`                                                 |
+| `native`   | Host への通り道。Desktop は Tauri IPC、ブラウザは `riffra web` を使い、上の層には違いを見せない   | `model`                                                                     |
+| `model`    | Rust から生成した型と純粋な計算関数(React・Tauri 非依存)                                          | なし                                                                        |
+| `shared`   | ドメイン非依存の共通 UI 部品・汎用 hook・定数                                                     | `model`、`styles`                                                           |
 
-依存方向は `app` → `features` → `session` → `native` → `model` の一方向とし、`web` は `app`・`mobile`・`session`・`native`・`shared`・`styles` にだけ依存する(`features` と `model` は直接参照しない)。`app` と `mobile` は別々に作り、互いに参照しない。`features` 以下から `web`・`app`・`mobile` は参照できず、`mobile` が `features` から使えるのは `showcase`、`timeline/content`、`timeline/model`、`timeline/hooks/useWaveformAnalyses` に限る。共有は `session` 以下と `shared` で行う。`shared` は `model` と `styles` にのみ依存し、`model` は葉に依存し、`styles` は `model`・`session` から参照できない。`session` の内部実装は `@/session` 経由でのみ参照し、`features` 同士の直接依存も禁止する。この層制約は `eslint.config.js` の `no-restricted-imports` で強制され、CI の `npm run verify:fast` / `npm run verify:node` で検証する。
-
-Host との通り道は `native` の `HostChannel` が表し、Tauri の命令名を外へ出さない。Desktop は Tauri IPC、ブラウザは `riffra web` の HTTP / WebSocket を使う実装を入り口で選び、`session` 以下は経路の違いを知らない。`HostChannel` は、端末で鳴らす音の口(`output`)と、PC の前で使われているかを示す `atComputer` も持つ。
+`app` と `mobile` は触り方も一度に見せる量も違うため、別々に作り、互いに参照しない。`session` の内部実装は `@/session` 経由でのみ参照する。この層制約は `eslint.config.js` の `no-restricted-imports` で強制され、CI の `npm run verify:fast` / `npm run verify:node` で検証する。
 
 ### 3.4 C++ 音声エンジンの層
 
@@ -313,4 +309,4 @@ flowchart TD
 
 ### 7.3 バックグラウンドジョブ
 
-VST3 スキャン、オフラインレンダリング、版の試聴の書き出しはジョブとして非同期に監督し、進捗と完了状態を通知する。状態遷移は [data-model.md](data-model.md)「バックグラウンドジョブ」、実行詳細は [audio-engine.md](audio-engine.md)「オフラインレンダリング」「カタログと解決」「版の試聴」を参照。
+VST3 スキャンとオフラインレンダリングはジョブとして非同期に監督し、進捗と完了状態を通知する。状態遷移は [data-model.md](data-model.md)「バックグラウンドジョブ」、実行詳細は [audio-engine.md](audio-engine.md)「オフラインレンダリング」「カタログと解決」を参照。

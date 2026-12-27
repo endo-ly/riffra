@@ -137,17 +137,18 @@ MCP クライアントからはインストール済みの `riffra.exe` を指�
 
 ### ブラウザから聴く
 
-手元のスマートフォンなどから同じ Host の曲を聴くときは、PC で Host を起動し、`riffra web` と Tailscale Serve を経由して、ブラウザで 1 つの URL を開きます。待ち受けは `127.0.0.1` の 1 ポート(既定 `4820`)だけで、画面ごとの URL はありません。
+スマートフォンや別の PC のブラウザから、[Tailscale](https://tailscale.com/) を通じて同じ曲を開けます。音は手元の端末で鳴ります。
+
+1. Tailscale で HTTPS を有効にし、使う端末を同じ tailnet につなぐ
+2. PC で Host を起動する(Desktop アプリを開いていれば不要)
+3. `riffra web` を起動し、Tailscale Serve で公開する
+4. 端末のブラウザで `--origin` に渡した URL を開く
 
 ```powershell
-# PC で Host を起動する(Desktop アプリを開いてもよい)
 riffra --data-root ./riffra-data serve
-# 別のターミナルで中継を起動する
 riffra web --origin https://<machine>.<tailnet>.ts.net --allow-user <login>
 tailscale serve --bg --https=443 http://127.0.0.1:4820
 ```
-
-`riffra web` は起動中の Host に接続し、Host を自分では起動しません。`--origin` には端末で開く URL、`--allow-user` には接続を許す Tailscale のログイン名を渡します。`--port` で待ち受けるポートを変えられ、複数の Host があるときは `--host <instance-id>` で選びます。Tailscale の HTTPS を有効にしてから、端末を Tailscale に接続し、ブラウザで `--origin` の URL を開きます。
 
 - PC がスリープするとブラウザから使えなくなります
 - Desktop が起動した Host は Desktop を閉じると終わります。Desktop を閉じた後もブラウザから聴くときは、`riffra serve` を先に起動し、Desktop はそこへ接続します

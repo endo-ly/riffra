@@ -149,7 +149,7 @@ Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で
 - `ephemeral` の一時値は現役グラフへの適用に留め、正準状態は変えない([audio-engine.md](audio-engine.md)「ミキサーの一時値」)。リアルタイムの一時値はキューを待たず即座に適用する
 - Transport の受け付けは `transportAccepted` の `commandSequence` で返し、実適用は `transportStatus.appliedCommandSequence` で照合する([audio-engine.md](audio-engine.md)「トランスポート」)
 - `setLiveMidiTarget` はライブ演奏先トラックを Runtime 状態に設定し、対象トラックの補償遅延だけを迂回する
-- `openOutputTap` は `{ silenceDevice: bool }` を受け取り、応答は `audioStatus` を返す。`closeOutputTap` は引数なしで、応答は `audioStatus` を返す。`audioStatus.deviceSilenced` は消音指定の値である。`outputBlock` イベントは `sampleRate`・`clockGeneration`・`audioClockSample`・`samples`(16-bit リトルエンディアン・ステレオ交互配置の Base64)を持ち、入力音の扱いは [audio-engine.md](audio-engine.md)「出力タップと消音」を参照する
+- `openOutputTap` のあいだ、最終出力が `outputBlock` イベントで届く。ブロックは末尾の時計を持ち、`transport-status` と突き合わせられる。聴き手と消音の規則は [audio-engine.md](audio-engine.md)「ブラウザへの出力」を参照
 - `getPluginState` は捕捉した状態とその時点の編集トークン(`editToken`)を返す。表示文字列の数値化(`nearest` で最も近い到達可能値)はプラグインへの問い合わせだけで行う
 - 録音停止の応答は受理を示し、適用後の状態は `audioStatus`、確定結果は `recordingComplete` で届く([audio-engine.md](audio-engine.md)「録音の実行」)
 
@@ -162,7 +162,7 @@ C++ からの出力は配信特性に応じて 4 レーンへ分かれる(`respo
 | レーン      | 配送保証                                | 主なイベント                                                                             |
 | ----------- | --------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `control`   | 順序保証バリア(滞留 `telemetry` を破棄) | `ready`、`fault`、`recordingComplete`                                                    |
-| `output`    | 上限 10 個で古いものを破棄              | `outputBlock`(`control` を積んでも消えず、`telemetry` の破棄の対象にならない)            |
+| `output`    | 上限 10 個で古いものを破棄              | `outputBlock`                                                                            |
 | `state`     | キーごとに最新 1 件へ合流               | `audioStatus`、`pluginStateObserved`(エディタを閉じたときの最終観測は合流せず順序を保つ) |
 | `telemetry` | 損失を許容する高頻度配信                | `audioMeters`、`transportStatus`                                                         |
 
@@ -210,17 +210,13 @@ Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)、`riff
 {"type":"hello","role":"output","silenceDevice":true}
 ```
 
-`output` 接続は挨拶のあと、長さ付きフレームで生のバイト列を送る。数値はすべてリトルエンディアンとする。
+`output` 接続だけは、`hello` のあとを JSON ではなくバイト列で送る。数値はリトルエンディアンとする。
 
-| 位置    | 内容                                     |
-| ------- | ---------------------------------------- |
-| 0〜3    | サンプルレート(`u32`)                    |
-| 4〜7    | `clockGeneration`(`u32`。上位は落とす)   |
-| 8〜15   | `audioClockSample`(`u64`)                |
-| 16 以降 | 16-bit 整数、ステレオ交互配置のサンプル  |
-| 空      | 接続の確認。1 秒間ブロックがなければ送る |
-
-長さが 1 のフレームは終わりの知らせで、値 `1` は「別の聴き手に置き換えられた」を表す。Host はこれを送ってから接続を閉じる。クライアントは `LocalHostOutputStream` が `OutputFrame::Block` か `OutputFrame::Replaced` を返し、空のフレームは読み飛ばす。挨拶の代わりに失敗の応答が返ったら、その `ProtocolError` を返す。Host が受け付ける聴き手は 1 つだけで、置き換えや退出の扱いは [audio-engine.md](audio-engine.md)「出力タップと消音」を参照する。
+| フレームの長さ | 内容                                                                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0              | 接続の確認                                                                                                                                              |
+| 1              | 終わりの知らせ。値 `1` は別の聴き手に置き換えられたことを表す                                                                                           |
+| 16 以上        | サンプルレート(`u32`)、`clockGeneration` の下位(`u32`)、`audioClockSample`(`u64`)、続けて 16-bit ステレオ交互配置のサンプル。時計はブロックの末尾の位置 |
 
 | 項目               | 契約                                                                                                                                                                                                                                                                                            |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -248,44 +244,42 @@ Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)、`riff
 
 ## 9. 境界G: ブラウザと `riffra web`
 
-`riffra web` は、稼働中の Host をブラウザに公開する Host クライアントである。制作状態を持たず、Host を起動しない。待ち受けは loopback に限り、公開 URL は HTTPS だけを受け付ける(開発時は localhost の HTTP を許す)。通信の暗号化・証明書・利用者の確認は Tailscale Serve に委ねる。操作は既存の Control Command をそのまま転送し、ブラウザ専用の編集命令は持たない。送信元は人(`person`)として扱う。配る静的ファイルは `resources/web`(既定は実行ファイル隣の `riffra-resources/web`、`RIFFRA_WEB_ROOT` で上書き)にあり、`GET /` は `web.html` を返す。
+`riffra web` は稼働中の Host を 1 つの URL でブラウザに公開する。制作状態もブラウザ専用の編集命令も持たず、操作は人(`person`)の Control Command として転送する。
 
-| 経路                                                          | 内容                                                           |
-| ------------------------------------------------------------- | -------------------------------------------------------------- |
-| `GET /`                                                       | `web.html`                                                     |
-| `GET /assets/*`                                               | 画面のファイル                                                 |
-| `GET /manifest.webmanifest`、`/icon-192.png`、`/icon-512.png` | ホーム画面向けの manifest とアイコン                           |
-| `POST /api/commands`                                          | 命令                                                           |
-| `GET /api/events`                                             | 通知の WebSocket                                               |
-| `GET /api/output`                                             | 音の WebSocket。`?silenceDevice=<bool>` で PC の消音を指定する |
-
-すべての要求に、`WebGuard`(公開 URL と Tailscale のログイン名の確認)を通す。`Host` は全要求で照合し、`Origin` は書き込み(`POST`)と WebSocket の接続要求で照合する。
+| 経路                                | 内容                                                              |
+| ----------------------------------- | ----------------------------------------------------------------- |
+| `GET /`、`/assets/*`、manifest など | 画面。`RIFFRA_WEB_ROOT`、または実行ファイル隣の resource から配る |
+| `POST /api/commands`                | 命令                                                              |
+| `GET /api/events`                   | 通知の WebSocket                                                  |
+| `GET /api/output`                   | 音の WebSocket。`?silenceDevice=<bool>` で PC の消音を指定する    |
 
 ### 9.1 公開する範囲
 
-公開する命令は `apps/cli/src/web/commands.rs` の `web_access(&ControlCommand) -> WebAccess` が決める。`WebAccess` は `Allowed` と `ComputerOnly` で、すべての命令を `_` なしの `match` で分けるため、命令を足したときの決め忘れはコンパイルエラーになる。
+すべての命令を `web_access`(`apps/cli/src/web/commands.rs`)で `Allowed` と `ComputerOnly` に分け、`ComputerOnly` は拒否する。画面も同じ範囲の操作を隠す([ui-ux.md](ui-ux.md)「PC の前でだけ使う操作」)。
 
-`ComputerOnly` にするのは、ファイルのパスを受け取る命令、PC の再生や機材を動かす命令、Host を止める命令、ドラッグ中の一時値、PC 上で開くプラグインの画面や走査、録音の開始、書き出しと解析、Rig の操作である。引数で分けるのは `analysis.inspect`(`path` がないときだけ通す)と `project.rebuild-score`(`path` と `bindings` がないときだけ通す)である。`effect.add` の `pluginPath` は登録済みプラグインを指す値なので通し、登録の有無は Host が確かめる。
-
-ドラッグ中の一時値(`*.preview`)はブラウザから送らず、`WebHostChannel.dispatch` が送信せずに完了とする。一時値は確定か復元の命令が届くまで現役グラフに残るため、通信が切れると PC で確定値と違う音が鳴り続ける。素材の試聴(`asset.preview`・`instrument.preview`)は通す。
-
-Project に属する命令は、端末が見ている Project ID を必須とし、Host の今の Project では補わない。端末の表示と違う曲を編集することを防ぐ。画面で隠す操作([ui-ux.md](ui-ux.md)「PC の前でだけ使う操作」)とこの分類は対になり、片方だけでは守りにならない。
+| 規則                               | 理由                                                      |
+| ---------------------------------- | --------------------------------------------------------- |
+| PC のファイルのパスを受けない      | 離れた場所から PC のファイルを読み書きさせない            |
+| PC の機材・設定・Host を動かさない | PC の前の人に断りなく、録音・走査・停止などを始めさせない |
+| ドラッグ中の一時値を受けない       | 確定の前に通信が切れると、保存した値と違う音が残る        |
+| Project ID を必須とする            | 端末の表示と違う曲を編集させない                          |
 
 ### 9.2 要求の確認
 
-静的ファイルを含むすべての要求に、経路を問わず同じ確認を行う。外れた要求には、理由を区別できない同じ拒否を返す。
+待ち受けは loopback だけとし、暗号化と証明書は Tailscale Serve に委ねる。静的ファイルを含むすべての要求に次を確かめ、外れた要求には理由を区別できない同じ拒否を返す。
 
-- `Host` と、書き込みと WebSocket では `Origin` が、公開 URL と一致すること。PC や端末のブラウザで開いた無関係なページが、loopback や DNS の付け替えを通じて要求を送ることを防ぐ
-- Tailscale のログイン名が、許可した利用者と一致すること。ログイン名のヘッダーは Tailscale Serve が付け、外から来た同名のヘッダーは取り除かれる。タグ付きの端末には付かないため拒否される
+| 確かめるもの                                   | 防ぐこと                                                           |
+| ---------------------------------------------- | ------------------------------------------------------------------ |
+| `Host`、書き込みと WebSocket の `Origin`       | 無関係なページが、loopback や DNS の付け替えを通じて要求を送ること |
+| Tailscale Serve が付ける、許可した利用者の名前 | 許可していない利用者の接続。名前の付かないタグ付きの端末も拒否する |
 
 ### 9.3 通知と音
 
-通知は、接続ごとに Host の購読を 1 本開いて WebSocket へ流す。Host は `transport-status` と `audio-meters` も含めてすべての通知を送り、高頻度の値は購読の中で最新 1 件へ合流する。WebSocket が開いていることは Host とつながっていることを意味し、購読を開けなければ確立せず、切れたら閉じる。受け取りの遅い端末の詰まりは Host の購読へ伝わり、追いつけない購読を切る規則がそのまま働く。ブラウザは、つなぎ直すたびに全体の状態を取り直す。
+どちらの WebSocket も Host への接続を 1 本ずつ持ち、開いていることが Host とつながっていることを表す。応答のない端末は 15 秒以内に切る。
 
-音は `GET /api/output?silenceDevice=<bool>` の WebSocket で、通知とは別の Host `output` 接続から流す。Host の `output` 接続を開けてから WebSocket を確立し、開けなければ `503` と Host の失敗理由を返す。ブロックは中身を変えず 1 つのバイナリメッセージで送り、端末が追いつかない分は古いものから捨てる。別の端末に置き換えられたときは WebSocket を `4001` で閉じ、ブラウザはつなぎ直さずに停止する。疎通の確認、時間切れ、閉じ方は通知と同じ値を使い、応答のない端末は 15 秒以内に切れて Host の一時停止の規則へつながる。
+| 項目           | 通知                              | 音                                           |
+| -------------- | --------------------------------- | -------------------------------------------- |
+| 端末が遅いとき | Host の購読が切れ、全体を取り直す | 古いブロックから捨てる                       |
+| 切れたあと     | つなぎ直し、全体の状態を取り直す  | 別の端末に置き換えられた(`4001`)ときは止まる |
 
-### 9.4 再生位置の合わせ方
-
-端末の音は PC より遅れるため、ブラウザは届いた `transport-status` をすぐ画面へ伝えず、その状態が指す音を実際に鳴らし終えるまで待つ。音のブロックと `transport-status` が持つ `clockGeneration` と `audioClockSample` を突き合わせ、ワークレットがブロックを鳴らし終えた時計と `AudioContext.outputLatency` が示す時刻を過ぎた状態のうち最も新しいものを伝える。聴いていないとき、ためた音がなく状態が `playing` でないとき、受け取って 1 秒たったときは待たせずに伝える。メーターは待たせない。
-
-`transport.seek` と `transport.go-to-start` を送ったら、その時点までに受け取った最も新しい `appliedCommandSequence` 以下の `transport-status` は捨て、触った位置へ動いた再生線が移動前の音に引き戻されないようにする。それより新しい状態が届くか、1 秒たつか、`clockGeneration` が変わったらこの扱いを終える。この処理は `WebHostChannel` の中で終わり、`session` と画面は Desktop と同じ形の `transport-status` を受け取る。
+端末の音は PC より遅れて鳴るため、ブラウザは音の時計と突き合わせ、その音が実際に鳴る時刻まで `transport-status` を待たせる。位置を動かした直後は、移動前の状態を捨てる。

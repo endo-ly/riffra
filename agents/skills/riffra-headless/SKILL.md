@@ -16,7 +16,7 @@ description: >-
 
 ## 目次
 
-1. **実行のしかた** — 実行モード / Host の起動と接続 / MCPクライアントからの操作 / Safe Mode の範囲
+1. **実行のしかた** — 実行モード / Host の起動と接続 / ブラウザへの公開 / MCPクライアントからの操作 / Safe Mode の範囲
 2. **要求と応答** — 要求の形式 / 応答の読み方 / エラーコード
 3. **楽曲を組み立てる** — Session の照会と履歴 / 一括適用(session apply) / Score YAML を正本にする / Track・Clip・Region / 楽曲の入力 / 和声・フレーズ・リズム
 4. **音とミックス** — Device・Plugin / Instrument / ミックス / Automation
@@ -54,6 +54,19 @@ riffra --data-root ./riffra-data serve --safe-mode # Safe Mode(音声・MIDI・�
 Linuxの通常モードはALSA入出力デバイスを必要とする。デバイスを開けない場合は、Hostの起動後もRuntimeがReadyにならない(`riffra --attach audio status` で確認)。
 
 Attachedは current-user registry から稼働中のHostを発見し、DataRootは開かない。候補が1件なら自動選択、複数件なら `--host <instance-id>` が必要である。Host一覧は `riffra host list` で確認する。
+
+### ブラウザへの公開
+
+```powershell
+riffra host list                                                                 # 公開するHostを確認する
+riffra web --origin https://<machine>.<tailnet>.ts.net --allow-user <login>      # 常駐するためバックグラウンドで起動する
+tailscale serve --bg --https=443 http://127.0.0.1:4820                           # 端末から --origin のURLで開けるようにする
+```
+
+- `--origin` は端末が開く URL と一致させる。`<login>` は `tailscale status --json` の `User` にある `LoginName`。どちらかが違うと、すべての要求が 403 になる
+- Host を起動しない。Host が無ければ先に `serve` する。複数あれば `--host <instance-id>` を付ける
+- 利用者がブラウザで聴いているあいだ、PC の音は既定で消える。`riffra --attach audio status` の `deviceSilenced` が `true` なら故障ではないので、復旧操作をしない
+- 聴き手が離れると再生は一時停止する
 
 ### MCPクライアントからの操作
 
@@ -427,7 +440,7 @@ Processed Variantに必要な制御信号を録音から再利用できない場
 
 ### 版の試聴
 
-`audition start` は版を確定せずに鳴らし、`audition stop` は今の版へ戻す。いずれも Live Host(`--attach`)で使う。`audition start` は録音中と加工音の生成中は始められず、Safe Modeでは開始を拒否する。
+`audition start` は版を確定せずに鳴らし、`audition stop` は今の版へ戻す。どちらも Live Host(`--attach`)で使う。録音中と加工音の生成中は始められず、Safe Modeでは開始を拒否する。
 
 ```powershell
 riffra --attach audition start --revision 44 --start 5:1 --end 13:1
