@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AudioStatus, RuntimeProjectionStatus } from '@/model/generated';
 import { selectBoot } from '@/session/mirror/selectors';
 import { bindSessionRuntime } from '@/session/runtime';
+import { bindWorkstationStartup } from '@/session/workstation-startup';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import { createTestSession } from '@/test/support/session-provider';
 
@@ -28,11 +29,29 @@ it('probes audio devices without forcing a refresh during the initial load', asy
     probes.push(arguments_);
     return { drivers: [], refreshedAtMs: 1, message: 'fake' };
   });
-  unbind = bindSessionRuntime(session);
+  unbind = bindWorkstationStartup(session);
 
   await vi.advanceTimersByTimeAsync(200);
 
   expect(probes).toEqual([[false]]);
+});
+
+it('leaves plugin scanning, MIDI listening, rig loading and device probing to workstation startup', async () => {
+  const api = createFakeNativeApi({
+    bootstrapState: { runtimeStartupFinished: false, safeMode: false },
+  });
+  const session = createTestSession(api);
+  unbind = bindSessionRuntime(session);
+
+  api.emitRuntimeStartupFinished(true);
+  await vi.advanceTimersByTimeAsync(200);
+
+  expect(api.calls).toContain('getAudioStatus');
+  expect(api.calls).not.toContain('startScanJob');
+  expect(api.calls).not.toContain('enableMidiListening');
+  expect(api.calls).not.toContain('getRigState');
+  expect(api.calls).not.toContain('probeAudioDevices');
+  expect(api.calls).not.toContain('listRecordings');
 });
 
 it('runs the playhead clock only during playback and stops it on pause or disposal', async () => {
@@ -168,7 +187,12 @@ it('reloads the initial Host state after reconnecting on the same Host', async (
     audioReads += 1;
     return api.audio;
   });
-  unbind = bindSessionRuntime(session);
+  const stopSession = bindSessionRuntime(session);
+  const stopWorkstation = bindWorkstationStartup(session);
+  unbind = () => {
+    stopSession();
+    stopWorkstation();
+  };
   await vi.advanceTimersByTimeAsync(200);
   expect(enableMidi).toHaveBeenCalledTimes(1);
   const initialReads = audioReads;

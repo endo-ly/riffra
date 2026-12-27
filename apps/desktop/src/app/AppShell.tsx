@@ -11,6 +11,7 @@ import {
   useSessionCommand,
   useSessionRuntime,
   useView,
+  useWorkstationStartup,
 } from '@/session';
 import { useAppShortcuts } from '@/app/hooks/useAppShortcuts';
 import { usePlaceBrowserItem } from '@/features/timeline/hooks/usePlaceBrowserItem';
@@ -33,6 +34,7 @@ import shellStyles from './AppShell.module.css';
 
 export function AppShell() {
   useSessionRuntime();
+  useWorkstationStartup();
   const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [mixdownSessionId, setMixdownSessionId] = useState<string | null>(null);

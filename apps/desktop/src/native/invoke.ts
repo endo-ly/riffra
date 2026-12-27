@@ -1,6 +1,10 @@
-import { invoke as tauriInvoke } from '@tauri-apps/api/core';
-import type { ControlCommand, ControlCommandResults } from '@/model/generated';
-import type { HostConnectionState } from '@/model/generated';
+import type {
+  ControlCommand,
+  ControlCommandResults,
+  HostConnectionBootstrap,
+  HostConnectionState,
+} from '@/model/generated';
+import type { HostChannel } from '@/native/channel/host-channel';
 
 export interface NativeCommandErrorPayload {
   code?: unknown;
@@ -31,17 +35,6 @@ export class NativeCommandError extends Error {
   }
 }
 
-export async function invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
-  try {
-    return await tauriInvoke<T>(command, args);
-  } catch (error) {
-    if (error instanceof HostConnectionChangedError || error instanceof NativeCommandError) {
-      throw error;
-    }
-    throw new NativeCommandError(error);
-  }
-}
-
 /** Rejection used when a Host-bound response belongs to a previous connection. */
 export class HostConnectionChangedError extends Error {
   constructor() {
@@ -66,7 +59,7 @@ interface LatestWaiter<T> {
 
 interface LatestQueue<T> {
   generation: number;
-  pendingArgs: Record<string, unknown> | null;
+  pending: ControlCommand | null;
   waiters: LatestWaiter<T>[];
   running: boolean;
   timer: ReturnType<typeof setTimeout> | null;
@@ -76,12 +69,8 @@ interface LatestQueue<T> {
 export type ControlResult<C extends ControlCommand> = ControlCommandResults[C['command'] &
   keyof ControlCommandResults];
 
-function controlArgs(command: ControlCommand): Record<string, unknown> {
-  return { command: command.command, params: command.params };
-}
-
 /**
- * Thin bridge to the Host connected through Tauri, bound to one connection
+ * Thin bridge to the Host through one channel, bound to one connection
  * history. Ordering that affects Session or Runtime correctness is owned by the
  * Rust Core and Runtime Reconciler; the bridge only rejects responses that
  * crossed a Host switch and coalesces high-frequency UI updates.
@@ -90,6 +79,12 @@ export class HostBridge {
   private generation = 0;
   private connected = true;
   private readonly latestQueues = new Map<string, LatestQueue<unknown>>();
+
+  private readonly channel: HostChannel;
+
+  constructor(channel: HostChannel) {
+    this.channel = channel;
+  }
 
   /** Takes a connection state the Host reported, unless it is older than the adopted one. */
   adoptHostConnection(state: HostConnectionState): boolean {
@@ -107,18 +102,18 @@ export class HostBridge {
     for (const queue of this.latestQueues.values()) {
       if (queue.timer !== null) clearTimeout(queue.timer);
       queue.timer = null;
-      queue.pendingArgs = null;
+      queue.pending = null;
       for (const waiter of queue.waiters.splice(0)) waiter.reject(error);
     }
     this.latestQueues.clear();
   }
 
-  /** Invokes a command and rejects a response that crossed a Host switch. */
-  async invokeHost<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+  /** Runs a Host operation and rejects a response that crossed a Host switch. */
+  async run<T>(operation: (channel: HostChannel) => Promise<T>): Promise<T> {
     if (!this.connected) throw new HostConnectionChangedError();
     const generation = this.generation;
     try {
-      const value = await invoke<T>(command, args);
+      const value = await operation(this.channel);
       if (generation !== this.generation) throw new HostConnectionChangedError();
       return value;
     } catch (error) {
@@ -127,9 +122,24 @@ export class HostBridge {
     }
   }
 
+  /** Observes a Host connection state without the availability guard. */
+  connectionState(): Promise<HostConnectionState> {
+    return this.channel.connectionState();
+  }
+
+  /** Requests a reconnect without the availability guard. */
+  reconnect(): Promise<HostConnectionBootstrap> {
+    return this.channel.reconnect();
+  }
+
+  /** Subscribes to a Host event through the channel. */
+  listen<T>(event: string, callback: (payload: T) => void): Promise<() => void> {
+    return this.channel.listen(event, callback);
+  }
+
   /** Runs one Control Command through the connected Host. */
   dispatchControl<C extends ControlCommand>(command: C): Promise<ControlResult<C>> {
-    return this.invokeHost<ControlResult<C>>('dispatch_control', controlArgs(command));
+    return this.run(async (channel) => (await channel.dispatch(command)) as ControlResult<C>);
   }
 
   /** Runs the latest of the Control Commands queued under `key`. */
@@ -137,46 +147,33 @@ export class HostBridge {
     command: C,
     key: string,
   ): Promise<ControlResult<C>> {
-    return this.invokeLatestHost<ControlResult<C>>('dispatch_control', controlArgs(command), key);
-  }
-
-  /** Coalesces Host-owned high-frequency updates with a Host connection guard. */
-  private invokeLatestHost<T>(
-    command: string,
-    args: Record<string, unknown>,
-    key: string,
-  ): Promise<T> {
     const generation = this.generation;
     const queueKey = `host:${generation}:${key}`;
-    let queue = this.latestQueues.get(queueKey) as LatestQueue<T> | undefined;
+    let queue = this.latestQueues.get(queueKey) as LatestQueue<ControlResult<C>> | undefined;
     if (!queue) {
-      queue = { generation, pendingArgs: null, waiters: [], running: false, timer: null };
+      queue = { generation, pending: null, waiters: [], running: false, timer: null };
       this.latestQueues.set(queueKey, queue as LatestQueue<unknown>);
     }
     const target = queue;
-    const promise = new Promise<T>((resolve, reject) => {
-      target.pendingArgs = args;
+    const promise = new Promise<ControlResult<C>>((resolve, reject) => {
+      target.pending = command;
       target.waiters.push({ resolve, reject });
     });
     if (!target.running && target.timer === null) {
       target.timer = setTimeout(() => {
         target.timer = null;
-        void this.drainLatestQueue(command, queueKey, target);
+        void this.drainLatestQueue(queueKey, target);
       }, 16);
     }
     return promise;
   }
 
-  private async drainLatestQueue<T>(
-    command: string,
-    key: string,
-    queue: LatestQueue<T>,
-  ): Promise<void> {
+  private async drainLatestQueue<T>(key: string, queue: LatestQueue<T>): Promise<void> {
     queue.running = true;
     try {
-      while (queue.pendingArgs !== null) {
-        const args = queue.pendingArgs;
-        queue.pendingArgs = null;
+      while (queue.pending !== null) {
+        const command = queue.pending;
+        queue.pending = null;
         const waiters = queue.waiters.splice(0);
         if (queue.generation !== this.generation) {
           const error = new HostConnectionChangedError();
@@ -184,7 +181,7 @@ export class HostBridge {
           continue;
         }
         try {
-          const result = await this.invokeHost<T>(command, args);
+          const result = (await this.dispatchControl(command)) as T;
           waiters.forEach(({ resolve }) => resolve(result));
         } catch (error) {
           waiters.forEach(({ reject }) => reject(error));
@@ -192,7 +189,7 @@ export class HostBridge {
       }
     } finally {
       queue.running = false;
-      if (queue.pendingArgs === null && queue.waiters.length === 0 && queue.timer === null) {
+      if (queue.pending === null && queue.waiters.length === 0 && queue.timer === null) {
         this.latestQueues.delete(key);
       }
     }

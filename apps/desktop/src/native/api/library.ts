@@ -69,7 +69,7 @@ export function createLibraryApi(bridge: HostBridge): LibraryApi {
   }
 
   async function importMidiBytes(name: string, bytes: number[]): Promise<AssetId> {
-    return bridge.invokeHost<AssetId>('import_midi_bytes', { name, bytes });
+    return bridge.run((channel) => channel.importMidiBytes(name, bytes));
   }
 
   return {

@@ -5,14 +5,9 @@ import type { AudioStatus } from '@/model/generated';
 import { logNativeError } from '@/native/invoke';
 import { errorText } from '@/shared/errors';
 import { notify } from '@/shared/notify';
-import {
-  selectActiveProjectId,
-  selectCanonical,
-  selectHostReady,
-  selectStartupRestoreReady,
-} from './mirror/selectors';
-import type { HostScope } from './mirror/types';
-import { recordingsQuery, audioDeviceProbeQuery } from './query/keys';
+import { bindHostInitialLoad } from './host-initial-load';
+import { selectActiveProjectId, selectCanonical, selectHostReady } from './mirror/selectors';
+import { recordingsQuery } from './query/keys';
 import { useSessionContext, type Session } from './session-context';
 
 /** Changes of these reach the UI at once; the rest of the audio status is debounced. */
@@ -44,9 +39,6 @@ export function bindSessionRuntime({
   let projectionEvent = 0;
   let transportRequest = 0;
   let frame = 0;
-  let initialLoadTimer: ReturnType<typeof setTimeout> | null = null;
-  let initiallyLoaded: HostScope | null = null;
-  let rigLoaded: HostScope | null = null;
   let audioTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingAudio: AudioStatus | null = null;
   const mirror = () => store.getState().mirror;
@@ -69,10 +61,6 @@ export function bindSessionRuntime({
     const next = pendingAudio;
     clearPendingAudio();
     if (next) applyAudioStatus(next);
-  };
-  const cancelInitialLoad = () => {
-    if (initialLoadTimer !== null) clearTimeout(initialLoadTimer);
-    initialLoadTimer = null;
   };
   const loadTransportPosition = () => {
     const request = ++transportRequest;
@@ -100,33 +88,6 @@ export function bindSessionRuntime({
           store.dispatchHostEvent({ type: 'runtimeProjectionChanged', status });
       })
       .catch(logNativeError('getRuntimeProjectionStatus'));
-  };
-  /** Loads what a connected Host is asked once, after its first Project is shown. */
-  const scheduleInitialLoad = () => {
-    const { hostScope, projectScope } = mirror();
-    if (initiallyLoaded === hostScope || mirror().bootstrap.kind !== 'ready') return;
-    const { generation } = projectScope;
-    initialLoadTimer = setTimeout(() => {
-      initialLoadTimer = null;
-      if (mirror().projectScope.generation !== generation || !selectHostReady(mirror())) return;
-      initiallyLoaded = hostScope;
-      queries.ensure(mirror(), recordingsQuery(api));
-      queries.ensure(mirror(), audioDeviceProbeQuery(api));
-      void actions.audio.enableMidi().catch(logNativeError('enableMidi'));
-      const before = mirror().audioStatus;
-      void api
-        .getAudioStatus()
-        .then((status) => {
-          if (
-            !disposed &&
-            !pendingAudio &&
-            mirror().hostScope === hostScope &&
-            mirror().audioStatus === before
-          )
-            applyAudioStatus(status);
-        })
-        .catch(logNativeError('getAudioStatus'));
-    }, 150);
   };
 
   const clockRunning = () =>
@@ -157,7 +118,6 @@ export function bindSessionRuntime({
           projectId !== previous[1] ||
           sessionId !== previous[2];
         observedScope = true;
-        cancelInitialLoad();
         projectionRequest += 1;
         transportRequest += 1;
         if (changed) {
@@ -167,24 +127,33 @@ export function bindSessionRuntime({
         if (!ready) {
           meters.markUnavailable();
           clearPendingAudio();
-          rigLoaded = null;
-          initiallyLoaded = null;
           return;
         }
         if (projectId !== null) {
           loadTransportPosition();
           loadProjection();
         }
-        const { hostScope, bootstrap } = mirror();
+        const { bootstrap } = mirror();
         if (bootstrap.kind === 'idle') void actions.project.bootstrap();
-        if (rigLoaded !== hostScope) {
-          rigLoaded = hostScope;
-          void actions.rig.load();
-        }
-        scheduleInitialLoad();
       },
       { equalityFn: shallow, fireImmediately: true },
     ),
+    bindHostInitialLoad(store, () => {
+      const hostScope = mirror().hostScope;
+      const before = mirror().audioStatus;
+      void api
+        .getAudioStatus()
+        .then((status) => {
+          if (
+            !disposed &&
+            !pendingAudio &&
+            mirror().hostScope === hostScope &&
+            mirror().audioStatus === before
+          )
+            applyAudioStatus(status);
+        })
+        .catch(logNativeError('getAudioStatus'));
+    }),
     store.subscribe(
       ({ mirror: state }) =>
         [
@@ -201,13 +170,6 @@ export function bindSessionRuntime({
         }
       },
       { equalityFn: shallow, fireImmediately: true },
-    ),
-    store.subscribe(
-      ({ mirror: state }) => selectStartupRestoreReady(state),
-      (ready) => {
-        if (ready) void actions.runtime.tryStartupRestore();
-      },
-      { fireImmediately: true },
     ),
   ];
   const stops = [
@@ -288,7 +250,6 @@ export function bindSessionRuntime({
     disposed = true;
     subscriptions.forEach((stop) => stop());
     cancelAnimationFrame(frame);
-    cancelInitialLoad();
     clearPendingAudio();
     stops.forEach((stop) => stop());
     hostUnlisten?.();

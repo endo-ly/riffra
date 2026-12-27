@@ -1,10 +1,6 @@
 import { asTrackId, asDeviceId } from '@/model/ids';
 import { describe, expect, it } from 'vitest';
-import {
-  formatBarRange,
-  formatGroupSubject,
-  formatGroupSummary,
-} from '@/features/history/model/change-label';
+import { formatBarRange, formatGroupSubject, formatGroupSummary } from '@/model/change-label';
 import type { ChangeGroup, HistoryDiff, LocatedChange } from '@/model/generated';
 import { defaultSession } from '@/native/preview/fixtures';
 

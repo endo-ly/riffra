@@ -1,4 +1,4 @@
-import { invoke } from '@/native/invoke';
+import { invokeTauri } from '@/native/channel/tauri-channel';
 
 export interface UpdaterApi {
   checkForAppUpdate(): Promise<string | null>;
@@ -6,11 +6,11 @@ export interface UpdaterApi {
 }
 
 async function checkForAppUpdate(): Promise<string | null> {
-  return invoke<string | null>('check_for_app_update');
+  return invokeTauri<string | null>('check_for_app_update');
 }
 
 async function installAppUpdate(): Promise<void> {
-  await invoke('install_app_update');
+  await invokeTauri('install_app_update');
 }
 
 export const updaterApi: UpdaterApi = {

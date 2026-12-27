@@ -4,7 +4,7 @@ import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import styles from './History.module.css';
-import { formatBarRange, formatGroupSubject, formatGroupSummary } from './model/change-label';
+import { formatBarRange, formatGroupSubject, formatGroupSummary } from '@/model/change-label';
 import type { HistoryRow } from '@/model/revision-rows';
 
 interface ChangeListProps {
