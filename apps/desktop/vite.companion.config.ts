@@ -15,6 +15,7 @@ export default defineConfig({
   build: {
     outDir: 'build/companion',
     emptyOutDir: true,
+    assetsInlineLimit: 0,
     rollupOptions: {
       input: fileURLToPath(new URL('./companion.html', import.meta.url)),
     },

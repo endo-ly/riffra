@@ -28,6 +28,7 @@ import { updaterApi } from './updater';
 
 export function createNativeApi(bridge: HostBridge): NativeApi {
   return {
+    output: bridge.output,
     ...createClipApi(bridge),
     ...createTrackApi(bridge),
     ...createTimelineApi(bridge),
@@ -55,6 +56,8 @@ export function createNativeApi(bridge: HostBridge): NativeApi {
   };
 }
 
-export const nativeApiMethodNames = Object.keys(
+export const nativeApiMethodNames = Object.entries(
   createNativeApi(new HostBridge(tauriHostChannel)),
-) as (keyof NativeApi)[];
+)
+  .filter(([, value]) => typeof value === 'function')
+  .map(([name]) => name) as (keyof NativeApi)[];

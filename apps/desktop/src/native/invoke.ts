@@ -5,6 +5,7 @@ import type {
   HostConnectionState,
 } from '@/model/generated';
 import type { HostChannel } from '@/native/channel/host-channel';
+import type { HostOutput } from '@/native/output/host-output';
 
 export interface NativeCommandErrorPayload {
   code?: unknown;
@@ -84,6 +85,10 @@ export class HostBridge {
 
   constructor(channel: HostChannel) {
     this.channel = channel;
+  }
+
+  get output(): HostOutput | null {
+    return this.channel.output;
   }
 
   /** Takes a connection state the Host reported, unless it is older than the adopted one. */

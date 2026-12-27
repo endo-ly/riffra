@@ -5,9 +5,12 @@ import type {
   HostConnectionBootstrap,
   HostConnectionState,
 } from '@/model/generated';
+import type { HostOutput } from '@/native/output/host-output';
 
 /** One way of reaching a Host: through the Desktop shell, or through `riffra web`. */
 export interface HostChannel {
+  /** The Host's sound played on this device, or `null` when the shell uses the local audio devices. */
+  readonly output: HostOutput | null;
   dispatch(command: ControlCommand): Promise<unknown>;
   bootstrap(): Promise<BootstrapState>;
   connectionState(): Promise<HostConnectionState>;

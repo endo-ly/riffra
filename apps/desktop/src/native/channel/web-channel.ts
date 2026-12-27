@@ -7,15 +7,17 @@ import type {
   HostConnectionChangedEvent,
   HostConnectionState,
   ProjectActivationResult,
+  TransportStatus,
 } from '@/model/generated';
 import { NativeCommandError, type NativeCommandErrorPayload } from '@/native/invoke';
+import { deferred, ReconnectTimer, webSocketUrl, type Deferred } from '@/native/connection';
+import { HeardTransport } from '@/native/output/heard-transport';
+import { WebHostOutput } from '@/native/output/web-host-output';
 import type { HostChannel } from './host-channel';
 
 const COMMANDS_PATH = '/api/commands';
 const EVENTS_PATH = '/api/events';
 const AUDITIONS_PATH = '/api/auditions';
-
-const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 10_000];
 
 interface HostEventFrame {
   readonly event: string;
@@ -23,22 +25,6 @@ interface HostEventFrame {
 }
 
 type Listener = (payload: unknown) => void;
-
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  resolve(value: T): void;
-  reject(error: unknown): void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
 
 interface ConnectionAttempt {
   readonly socket: WebSocket;
@@ -98,32 +84,40 @@ export function auditionAudioUrl(jobId: string): string {
   return `${AUDITIONS_PATH}/${encodeURIComponent(jobId)}/audio`;
 }
 
-function eventsUrl(): string {
-  const url = new URL(EVENTS_PATH, window.location.href);
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  return url.toString();
-}
-
 function closeReason(event: CloseEvent): string {
   return event.reason || `Host connection closed (${event.code})`;
 }
 
 /** Host channel through the HTTP command and event routes served by `riffra web`. */
 export class WebHostChannel implements HostChannel {
+  readonly output: WebHostOutput;
   private state = disconnectedState(0);
   private projectId: string | null = null;
   private attempt: ConnectionAttempt | null = null;
-  private retryTimer: ReturnType<typeof setTimeout> | null = null;
-  private retryIndex = 0;
+  private readonly retry = new ReconnectTimer();
   private readonly listeners = new Map<string, Set<Listener>>();
+  private readonly heard: HeardTransport;
 
   constructor() {
+    this.heard = new HeardTransport((status) => this.deliverTransport(status));
+    this.output = new WebHostOutput({
+      blockHeard: (clockGeneration, audioClockSample, outputLatencySeconds) => {
+        this.heard.heard(clockGeneration, audioClockSample, outputLatencySeconds);
+      },
+      bufferedChanged: (buffered) => this.heard.setBuffered(buffered),
+    });
+    this.output.subscribe(() => {
+      this.heard.setListening(this.output.state.kind === 'listening');
+    });
     window.addEventListener('online', this.handleOnline);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     void this.startAttempt();
   }
 
   async dispatch(command: ControlCommand): Promise<unknown> {
+    if (command.command === 'transport.seek' || command.command === 'transport.go-to-start') {
+      this.heard.noteSeekCommand();
+    }
     return this.command(command.command, command.params);
   }
 
@@ -140,7 +134,7 @@ export class WebHostChannel implements HostChannel {
 
   reconnect(): Promise<HostConnectionBootstrap> {
     if (this.attempt) return this.attempt.result.promise;
-    this.clearRetryTimer();
+    this.retry.clear();
     return this.startAttempt();
   }
 
@@ -177,13 +171,13 @@ export class WebHostChannel implements HostChannel {
 
   private connectIfDisconnected(): void {
     if (this.state.mode === 'attached' || this.attempt) return;
-    this.clearRetryTimer();
+    this.retry.clear();
     void this.startAttempt();
   }
 
   private startAttempt(): Promise<HostConnectionBootstrap> {
     if (this.attempt) return this.attempt.result.promise;
-    const socket = new WebSocket(eventsUrl());
+    const socket = new WebSocket(webSocketUrl(EVENTS_PATH).toString());
     const attempt: ConnectionAttempt = {
       socket,
       buffered: [],
@@ -230,7 +224,7 @@ export class WebHostChannel implements HostChannel {
       const bootstrap = bootstrapState(host, state);
       this.state = state;
       this.projectId = bootstrap.projectState.activeProjectId;
-      this.retryIndex = 0;
+      this.retry.reset();
       attempt.live = true;
       this.emitConnectionChanged({ state, bootstrap });
       attempt.result.resolve({ state, bootstrap });
@@ -275,14 +269,27 @@ export class WebHostChannel implements HostChannel {
   }
 
   private deliverFrame(frame: HostEventFrame): void {
-    if (frame.event === 'project-activated') {
-      const payload = frame.payload as Partial<ProjectActivationResult> | null;
-      const projectId = payload?.projectState?.activeProjectId;
+    if (frame.event === 'transport-status') {
+      this.heard.accept(frame.payload as TransportStatus);
+      return;
+    }
+    this.deliverPayload(frame.event, frame.payload);
+  }
+
+  private deliverTransport(status: TransportStatus): void {
+    this.output.setTransportPlaying(status.state === 'playing');
+    this.deliverPayload('transport-status', status);
+  }
+
+  private deliverPayload(event: string, payload: unknown): void {
+    if (event === 'project-activated') {
+      const activation = payload as Partial<ProjectActivationResult> | null;
+      const projectId = activation?.projectState?.activeProjectId;
       if (typeof projectId === 'string') this.projectId = projectId;
     }
-    const callbacks = this.listeners.get(frame.event);
+    const callbacks = this.listeners.get(event);
     if (!callbacks) return;
-    for (const callback of [...callbacks]) callback(frame.payload);
+    for (const callback of [...callbacks]) callback(payload);
   }
 
   private failAttempt(attempt: ConnectionAttempt, error: unknown, immediate = false): void {
@@ -299,7 +306,7 @@ export class WebHostChannel implements HostChannel {
       this.emitConnectionChanged({ state: this.state, bootstrap: null });
     }
     if (immediate) {
-      this.clearRetryTimer();
+      this.retry.clear();
       void this.startAttempt();
     } else {
       this.scheduleRetry();
@@ -307,20 +314,11 @@ export class WebHostChannel implements HostChannel {
   }
 
   private scheduleRetry(): void {
-    if (this.state.mode === 'attached' || this.attempt || this.retryTimer !== null) return;
-    const delay = RETRY_DELAYS_MS[Math.min(this.retryIndex, RETRY_DELAYS_MS.length - 1)]!;
-    this.retryIndex += 1;
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null;
+    if (this.state.mode === 'attached' || this.attempt || this.retry.active) return;
+    this.retry.schedule(() => {
       if (this.state.mode === 'attached' || this.attempt) return;
       void this.startAttempt();
-    }, delay);
-  }
-
-  private clearRetryTimer(): void {
-    if (this.retryTimer === null) return;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = null;
+    });
   }
 
   private emitConnectionChanged(event: HostConnectionChangedEvent): void {

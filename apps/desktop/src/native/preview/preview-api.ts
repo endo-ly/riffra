@@ -16,6 +16,7 @@ const hostConnection = {
 type BrowserPreviewReads = Pick<
   NativeApi,
   | 'bootstrap'
+  | 'output'
   | 'listHistory'
   | 'diffHistory'
   | 'getHostConnectionState'
@@ -50,6 +51,7 @@ const reads: BrowserPreviewReads = {
     scoreSync: { state: 'unlinked', projectId: defaultProjectState().activeProjectId },
     hostConnection,
   }),
+  output: null,
   listHistory: async () => {
     const history = defaultHistory();
     return { entries: [history.head], head: history.head.number, scoreBase: history.scoreBase };

@@ -25,6 +25,7 @@ export async function invokeTauri<T>(
 }
 
 export const tauriHostChannel: HostChannel = {
+  output: null,
   dispatch: (command) =>
     invokeTauri('dispatch_control', { command: command.command, params: command.params }),
   bootstrap: () => invokeTauri<BootstrapState>('get_bootstrap_state'),

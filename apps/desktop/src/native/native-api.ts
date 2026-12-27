@@ -7,6 +7,7 @@ import type { ClipApi } from '@/native/api/clips';
 import type { DeviceApi } from '@/native/api/devices';
 import type { NativeEventApi } from '@/native/api/events';
 import type { HostConnectionApi } from '@/native/api/host-connection';
+import type { OutputApi } from '@/native/api/output';
 import type { InstrumentLibraryApi } from '@/native/api/instruments';
 import type { JobApi } from '@/native/api/jobs';
 import type { LibraryApi } from '@/native/api/library';
@@ -47,5 +48,6 @@ export interface NativeApi
     MissingDependencyApi,
     RigApi,
     HostConnectionApi,
+    OutputApi,
     UpdaterApi,
     NativeEventApi {}
