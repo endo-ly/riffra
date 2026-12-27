@@ -25,8 +25,7 @@ export function TopBar({
   onOpenMenu: () => void;
 }) {
   const viewMode = useView((view) => view.workspace.viewMode);
-  const showcaseFrame = useView((view) => view.workspace.showcaseFrame);
-  const { setViewMode, setShowcaseFrame } = useSessionActions().workspace;
+  const { setViewMode } = useSessionActions().workspace;
   const projectName = useActiveSession((active) => active.session.projectName?.trim());
   const listedName = useMirror((mirror) => {
     const id = selectActiveProjectId(mirror);
@@ -39,16 +38,7 @@ export function TopBar({
         <span>{projectName || listedName || 'Untitled Project'}</span>
         <Icon name="chevron" />
       </button>
-      {viewMode === 'showcase' && (
-        <div className={styles.frame}>
-          <Segmented
-            label="Frame"
-            options={SHOWCASE_FRAMES}
-            value={showcaseFrame}
-            onChange={setShowcaseFrame}
-          />
-        </div>
-      )}
+      {viewMode === 'showcase' && <FrameButton />}
       <Segmented label="View" options={VIEWS} value={viewMode} onChange={setViewMode} />
       <button
         type="button"
@@ -60,5 +50,23 @@ export function TopBar({
         <Icon name="more" />
       </button>
     </header>
+  );
+}
+
+/** Shows the current Showcase frame; each press moves to the next one. */
+function FrameButton() {
+  const current = useView((view) => view.workspace.showcaseFrame);
+  const { setShowcaseFrame } = useSessionActions().workspace;
+  const index = SHOWCASE_FRAMES.findIndex(({ value }) => value === current);
+  const next = SHOWCASE_FRAMES[(index + 1) % SHOWCASE_FRAMES.length];
+  return (
+    <button
+      type="button"
+      className={styles.frame}
+      aria-label={`Frame: ${SHOWCASE_FRAMES[index]?.label}`}
+      onClick={() => next && setShowcaseFrame(next.value)}
+    >
+      <span>{SHOWCASE_FRAMES[index]?.label}</span>
+    </button>
   );
 }
