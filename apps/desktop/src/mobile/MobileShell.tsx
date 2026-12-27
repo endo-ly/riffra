@@ -5,13 +5,14 @@ import { ActiveSessionBoundary, useMirror, useView } from '@/session';
 import { ToastStack } from '@/shared/ui/message/ToastStack';
 import { StatusStrip } from './bars/StatusStrip';
 import { TopBar } from './bars/TopBar';
-import { TransportBar } from './bars/TransportBar';
+import { Transport } from './bars/Transport';
 import { ConnectionScreen } from './ConnectionScreen';
 import { EditScreen } from './edit/EditScreen';
+import { useLandscape } from './hooks/useLandscape';
 import styles from './MobileShell.module.css';
 import { MobileSheet, type SheetTarget } from './sheets/MobileSheet';
 
-/** The phone screen: a top bar, one view and a transport bar, the same in either orientation. */
+/** The phone screen: one view between the bars. On its side the transport moves into the top bar. */
 export default function MobileShell({ onOpenDesktopView }: { onOpenDesktopView?: () => void }) {
   return (
     <main className={styles.shell}>
@@ -27,6 +28,7 @@ function SongScreen({ onOpenDesktopView }: { onOpenDesktopView?: () => void }) {
   const showcaseFrame = useView((view) => view.workspace.showcaseFrame);
   const viewMode = useView((view) => view.workspace.viewMode);
   const projectGeneration = useMirror((mirror) => mirror.projectScope.generation);
+  const landscape = useLandscape();
   const [sheet, setSheet] = useState<SheetTarget | null>(null);
   const openTrack = useCallback((trackId: TrackId) => setSheet({ kind: 'track', trackId }), []);
 
@@ -35,7 +37,9 @@ function SongScreen({ onOpenDesktopView }: { onOpenDesktopView?: () => void }) {
       <TopBar
         onOpenSongs={() => setSheet({ kind: 'songs' })}
         onOpenMenu={() => setSheet({ kind: 'menu' })}
-      />
+      >
+        {landscape && <Transport />}
+      </TopBar>
       <StatusStrip />
       <div className={styles.view}>
         {viewMode === 'showcase' ? (
@@ -44,7 +48,11 @@ function SongScreen({ onOpenDesktopView }: { onOpenDesktopView?: () => void }) {
           <EditScreen key={projectGeneration} onOpenTrack={openTrack} />
         )}
       </div>
-      <TransportBar />
+      {!landscape && (
+        <footer className={styles.transportBar}>
+          <Transport />
+        </footer>
+      )}
       {sheet && (
         <MobileSheet target={sheet} onOpen={setSheet} onOpenDesktopView={onOpenDesktopView} />
       )}

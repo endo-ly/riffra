@@ -3,16 +3,17 @@ import { Icon } from '@/shared/ui/Icon';
 import { Spinner } from '@/shared/ui/Spinner';
 import { useEditable } from '../hooks/useEditable';
 import { SeekBar } from './SeekBar';
-import styles from './TransportBar.module.css';
+import styles from './Transport.module.css';
 
-export function TransportBar() {
+/** Play, the position in the song, and Loop. */
+export function Transport() {
   const playback = usePlaybackControl();
   const editable = useEditable();
   const looping = useActiveSession((active) => active.canonical.work.loopRange.enabled);
   const { toggleLoop } = useSessionActions().transport;
 
   return (
-    <footer className={styles.bar}>
+    <div className={styles.transport} role="group" aria-label="Transport">
       <button
         type="button"
         className={styles.play}
@@ -39,6 +40,6 @@ export function TransportBar() {
       >
         <Icon name="loop" />
       </button>
-    </footer>
+    </div>
   );
 }

@@ -9,7 +9,7 @@ import {
 } from '@/session';
 import { formatMinutes } from '../model/clock';
 import { Slider } from '../ui/Slider';
-import styles from './TransportBar.module.css';
+import styles from './Transport.module.css';
 
 /** Elapsed time, the draggable position and the song's length. */
 export function SeekBar({ disabled }: { disabled: boolean }) {

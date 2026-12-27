@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { SHOWCASE_FRAMES } from '@/features/showcase/frames';
 import {
   selectActiveProjectId,
@@ -18,9 +19,12 @@ const VIEWS: readonly { value: WorkspaceViewMode; label: string }[] = [
 ];
 
 export function TopBar({
+  children,
   onOpenSongs,
   onOpenMenu,
 }: {
+  /** Sits between the song and the views. */
+  children: ReactNode;
   onOpenSongs: () => void;
   onOpenMenu: () => void;
 }) {
@@ -38,6 +42,7 @@ export function TopBar({
         <span>{projectName || listedName || 'Untitled Project'}</span>
         <Icon name="chevron" />
       </button>
+      {children}
       {viewMode === 'showcase' && <FrameButton />}
       <Segmented label="View" options={VIEWS} value={viewMode} onChange={setViewMode} />
       <button

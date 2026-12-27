@@ -70,6 +70,13 @@
   border-radius: var(--radius-lg);
 }
 
+@media (orientation: landscape) {
+  .song {
+    max-width: 160px;
+    flex: 0 1 auto;
+  }
+}
+
 .menu svg {
   width: var(--space-5);
   height: var(--space-5);

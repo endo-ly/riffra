@@ -56,7 +56,7 @@ export const TrackRow = memo(function TrackRow({
     >
       <div className={styles.header}>
         <button type="button" className={styles.name} onClick={() => onOpen(track.id)}>
-          <span>{track.name}</span>
+          {track.name}
         </button>
         <button
           type="button"

@@ -1,6 +1,6 @@
 .row {
-  --row-height: 56px;
-  --clip-area: 44px;
+  --row-height: 64px;
+  --clip-area: 54px;
   height: var(--row-height);
   display: flex;
   border-bottom: 1px solid var(--color-border-subtle);
@@ -12,46 +12,33 @@
   left: 0;
   width: var(--track-column);
   flex: none;
-  display: flex;
+  display: grid;
+  grid-template: 28px minmax(0, 1fr) / 1fr 1fr;
   background: var(--color-bg-panel);
   border-left: 3px solid oklch(from var(--track-color) 0.62 calc(c * 0.8) h);
 }
 
 .name {
   min-width: 0;
-  flex: 1;
-  display: grid;
-  align-items: center;
-  padding: 0 0 0 var(--space-2);
+  grid-column: 1 / -1;
+  padding: var(--space-1) var(--space-2) 0;
+  overflow: hidden;
   color: var(--color-text-primary);
+  font-size: var(--font-size-emphasis);
+  font-weight: 600;
   text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   background: transparent;
 }
 
-.name span {
-  display: -webkit-box;
-  overflow: hidden;
-  font-size: var(--font-size-emphasis);
-  font-weight: 600;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
 .switch {
-  width: 36px;
-  height: 100%;
-  flex: none;
   display: grid;
-  place-items: center;
-  padding: 0;
+  padding: var(--space-0-5) var(--space-1) var(--space-1-5);
   background: transparent;
 }
 
 .switch span {
-  width: 30px;
-  height: 36px;
   display: grid;
   place-items: center;
   color: var(--color-text-secondary);
@@ -74,7 +61,7 @@
   background: var(--color-accent);
 }
 
-.name:active span,
+.name:active,
 .switch:active span {
   opacity: 0.6;
 }

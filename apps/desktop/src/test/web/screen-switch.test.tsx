@@ -59,6 +59,7 @@ function sessionWithInstrumentTrack() {
 }
 
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
   stubResizeObserver();
   localStorage.clear();
 });

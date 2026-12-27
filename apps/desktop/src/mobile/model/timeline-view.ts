@@ -1,5 +1,5 @@
 /** Width of the fixed track column, in pixels. */
-export const TRACK_COLUMN_WIDTH = 160;
+export const TRACK_COLUMN_WIDTH = 112;
 /** Space kept to the right of the song's end, in pixels. */
 export const SONG_END_PADDING = 12;
 
