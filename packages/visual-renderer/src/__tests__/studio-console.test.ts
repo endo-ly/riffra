@@ -236,13 +236,13 @@ describe('studio-console theme', () => {
     const snapshot = buildFixture();
     const theme = studioConsole.create();
 
+    const observeSpy = vi.fn();
     const disconnectSpy = vi.fn();
     let reportSize: ((sizes: ReportedSize[]) => void) | undefined;
     vi.stubGlobal(
       'ResizeObserver',
       class {
-        observe = vi.fn();
-        unobserve = vi.fn();
+        observe = observeSpy;
         disconnect = disconnectSpy;
         constructor(callback: (sizes: ReportedSize[]) => void) {
           reportSize = callback;
@@ -281,7 +281,7 @@ describe('studio-console theme', () => {
     // Assert: same DOM nodes reused, chord without degree is labeled by its symbol
     expect(container.querySelector('.sc-root')).toBe(rootBefore);
     expect(container.querySelector('[data-role="circle-of-fifths"] path')).toBe(wedgeBefore);
-    expect(container.querySelector('.sc-root')?.getAttribute('data-layout')).toBe('9:16');
+    expect(container.querySelector('.sc-root')?.getAttribute('data-arrangement')).toBe('vertical');
     expect(recorder.calls).toContain('text:Fmaj7');
     expect(textOf(container, 'circle-chord-primary')).toBe('Fmaj7');
     expect(textOf(container, 'circle-chord-secondary')).toBe('');
@@ -289,7 +289,7 @@ describe('studio-console theme', () => {
 
     // Act & Assert: unmount releases observer and removes DOM
     theme.unmount();
-    expect(disconnectSpy).toHaveBeenCalledOnce();
+    expect(disconnectSpy).toHaveBeenCalledTimes(observeSpy.mock.calls.length);
     expect(container.children).toHaveLength(0);
   });
 
@@ -317,7 +317,7 @@ describe('studio-console theme', () => {
     theme.render(snapshot, 0, { colorMode: 'harmony', layout: '9:16' });
 
     // Act
-    callbacks[0]?.([{ contentRect: { width: 320, height: 200 } }]);
+    for (const report of callbacks) report([{ contentRect: { width: 320, height: 200 } }]);
 
     // Assert
     const scale = Math.max(1, window.devicePixelRatio || 1) * 1.5;

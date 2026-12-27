@@ -9,7 +9,7 @@ const HIT_LENGTH_RATIO = 0.72;
 /** Fraction of a row that a hit block may fill. */
 const HIT_HEIGHT_RATIO = 0.7;
 const HIT_MAX_HEIGHT = 14;
-const LABEL_INSET = 8;
+const LABEL_FONT_SIZE = 10;
 
 interface IndexedHit {
   t: number;
@@ -53,8 +53,10 @@ export function drawDrumLanes(
   const { line, text, typography, categoryAlpha } = TOKENS;
   const { drums } = TOKENS.timeline;
   const rowHeight = height / lanes.length;
+  const { labelInset, fitLabels } = axis.measures;
+  const labelSize = fitLabels ? Math.min(LABEL_FONT_SIZE, rowHeight * 0.9) : LABEL_FONT_SIZE;
 
-  ctx.font = `600 10px ${typography.sans}`;
+  ctx.font = `600 ${labelSize}px ${typography.sans}`;
   ctx.letterSpacing = '0.06em';
   ctx.textBaseline = 'middle';
   lanes.forEach((lane, index) => {
@@ -66,8 +68,8 @@ export function drawDrumLanes(
     if (index > 0) strokeHairline(ctx, axis.left, axis.left + axis.width, rowTop, line.faint);
     ctx.fillStyle = text.secondary;
     ctx.fillText(
-      fitText(ctx, lane.name, axis.left - LABEL_INSET * 2),
-      LABEL_INSET,
+      fitText(ctx, lane.name, axis.left - labelInset * 2),
+      labelInset,
       rowTop + rowHeight / 2,
     );
   });

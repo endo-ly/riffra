@@ -1,4 +1,5 @@
 import type { ChordRole, TrackCategory } from '../../generated';
+import type { Arrangement } from './arrangement';
 
 /**
  * Design tokens of the Studio Console theme, the one place its look is tuned.
@@ -138,6 +139,33 @@ const typography = {
 
 // Tier 3: components.
 
+/** The parts of the timeline's geometry that follow the room it has. */
+export interface TimelineMeasures {
+  /** Seconds in view. */
+  readonly windowSec: number;
+  /** Width of the column that names what is drawn beside it. */
+  readonly gutterWidth: number;
+  /** Space before the labels in the gutter. */
+  readonly labelInset: number;
+  /** Whether labels without enough room shrink or are left out instead of being cut off. */
+  readonly fitLabels: boolean;
+}
+
+const REGULAR_MEASURES: TimelineMeasures = {
+  windowSec: 8,
+  gutterWidth: 64,
+  labelInset: 8,
+  fitLabels: false,
+};
+
+/** Fewer seconds and a slimmer gutter, so chord names stay readable. */
+const COMPACT_MEASURES: TimelineMeasures = {
+  windowSec: 6,
+  gutterWidth: 52,
+  labelInset: 4,
+  fitLabels: true,
+};
+
 export const TOKENS = {
   surface,
   text,
@@ -168,9 +196,13 @@ export const TOKENS = {
     chevron: text.secondary,
   },
   timeline: {
-    windowSec: 8,
     playheadRatio: 0.28,
-    gutterWidth: 64,
+    measures: {
+      wide: REGULAR_MEASURES,
+      short: COMPACT_MEASURES,
+      stacked: COMPACT_MEASURES,
+      vertical: REGULAR_MEASURES,
+    } satisfies Record<Arrangement, TimelineMeasures>,
     rulerHeight: 24,
     chordLaneHeight: 36,
     sustainLaneHeight: 22,

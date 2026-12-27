@@ -14,6 +14,7 @@ export type {
   VisualTempo,
   VisualTrack,
 } from './generated';
+export * from './color-modes';
 export * from './format';
 export * from './math';
 export * from './query';

@@ -1,5 +1,6 @@
 import type { VisualSnapshot } from '../../generated';
 import type { ViewState, VisualTheme, VisualThemeEntry } from '../../types';
+import { chooseArrangement, type ContainerSize } from './arrangement';
 import { CircleOfFifthsView } from './circle-of-fifths';
 import { ColorKeyView } from './color-key';
 import { STUDIO_CONSOLE_FONT_LOADS } from './fonts';
@@ -10,6 +11,8 @@ import { STUDIO_CONSOLE_STYLES } from './styles';
 interface MountedInstance {
   styleEl: HTMLStyleElement;
   root: HTMLDivElement;
+  containerSize: ContainerSize | null;
+  resizeObserver: ResizeObserver | null;
   pianoRoll: PianoRollView;
   keyDisplay: KeyDisplayView;
   circleOfFifths: CircleOfFifthsView;
@@ -35,10 +38,11 @@ export const studioConsole: VisualThemeEntry = {
       timeSec: number,
       state: ViewState,
     ): void => {
-      const layout = state.layout ?? 'free';
-      if (instance.root.dataset.layout !== layout) instance.root.dataset.layout = layout;
+      const arrangement = chooseArrangement(state.layout ?? 'free', instance.containerSize);
+      if (instance.root.dataset.arrangement !== arrangement)
+        instance.root.dataset.arrangement = arrangement;
 
-      instance.pianoRoll.render(snapshot, timeSec, state);
+      instance.pianoRoll.render(snapshot, timeSec, state, arrangement);
       instance.keyDisplay.render(snapshot, timeSec);
       instance.circleOfFifths.render(snapshot, timeSec);
       instance.colorKey.render(snapshot, state);
@@ -53,6 +57,7 @@ export const studioConsole: VisualThemeEntry = {
 
     const unmount = (): void => {
       if (!mounted) return;
+      mounted.resizeObserver?.disconnect();
       mounted.pianoRoll.unmount();
       mounted.colorKey.unmount();
       mounted.root.remove();
@@ -72,7 +77,18 @@ export const studioConsole: VisualThemeEntry = {
         const root = doc.createElement('div');
         root.className = 'sc-root';
         root.dataset.theme = 'studio-console';
-        root.dataset.layout = 'free';
+        const containerSize = positiveSize(container.clientWidth, container.clientHeight);
+        root.dataset.arrangement = chooseArrangement('free', containerSize);
+
+        const resizeObserver =
+          typeof ResizeObserver === 'undefined'
+            ? null
+            : new ResizeObserver(([entry]) => {
+                if (!mounted || !entry) return;
+                const { width, height } = entry.contentRect;
+                mounted.containerSize = positiveSize(width, height) ?? mounted.containerSize;
+                renderLastFrame();
+              });
 
         // Subviews
         const pianoRoll = new PianoRollView(doc, renderLastFrame);
@@ -98,6 +114,8 @@ export const studioConsole: VisualThemeEntry = {
         const instance: MountedInstance = {
           styleEl,
           root,
+          containerSize,
+          resizeObserver,
           pianoRoll,
           keyDisplay,
           circleOfFifths,
@@ -106,6 +124,7 @@ export const studioConsole: VisualThemeEntry = {
         };
 
         mounted = instance;
+        resizeObserver?.observe(container);
 
         const fontsLoaded = Promise.all(
           STUDIO_CONSOLE_FONT_LOADS.map(({ font, text }) => doc.fonts.load(font, text)),
@@ -130,3 +149,7 @@ export const studioConsole: VisualThemeEntry = {
     };
   },
 };
+
+function positiveSize(width: number, height: number): ContainerSize | null {
+  return width > 0 && height > 0 ? { width, height } : null;
+}
