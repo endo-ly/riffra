@@ -6,7 +6,9 @@
 #include <utility>
 #include <variant>
 
+#include "OutputTapPublisher.h"
 #include "device/MidiInputService.h"
+#include "device/OutputTap.h"
 #include "plugins/PluginEditorHost.h"
 #include "protocol/AudioProtocol.h"
 #include "timeline/TimelineEngine.h"
@@ -149,7 +151,8 @@ void AudioCommandDispatcher::writePluginStateObservation(
 
 AudioStatusSpec AudioCommandDispatcher::currentStatus() const {
     return AudioStatusBuilder::currentStatus(context.deviceController.manager(), context.pipeline,
-                                             context.midiInputs.monitor(), context.timelineEngine);
+                                             context.outputTap, context.midiInputs.monitor(),
+                                             context.timelineEngine);
 }
 
 bool AudioCommandDispatcher::rejectUnlessAccepted(CommandResponder& responder,
@@ -309,6 +312,17 @@ void AudioCommandDispatcher::handle(const TransportCommand& command, CommandResp
     }();
     if (rejectUnlessQueued(responder, accepted.has_value(), "timeline.transport")) return;
     responder.respond(TransportAcceptedSpec{*accepted});
+}
+
+void AudioCommandDispatcher::handle(const OpenOutputTapCommand& command,
+                                    CommandResponder responder) {
+    context.outputTapPublisher.open(command.silenceDevice);
+    responder.respond(currentStatus());
+}
+
+void AudioCommandDispatcher::handle(const CloseOutputTapCommand&, CommandResponder responder) {
+    context.outputTapPublisher.close();
+    responder.respond(currentStatus());
 }
 
 }  // namespace riffra

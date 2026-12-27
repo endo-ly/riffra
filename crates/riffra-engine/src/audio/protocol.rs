@@ -3,6 +3,7 @@
 use super::AudioSupervisor;
 use super::command_bus::{awaits_response, complete_request};
 use super::error::{NativeAudioError, NativeAudioResult};
+use super::output::OutputBlock;
 use super::wire::{
     SIDECAR_PROTOCOL_VERSION, SidecarError, SidecarEvent, SidecarMessage, SidecarResponse,
     WireAudioMeters, WireAudioState, WireAudioStatus, WireInstrumentFault,
@@ -112,6 +113,7 @@ fn audio_status_from_wire(status: WireAudioStatus) -> AudioStatus {
         previewing: status.previewing,
         instrument_previewing: status.instrument_previewing,
         mute_reasons: status.mute_reasons,
+        device_silenced: status.device_silenced,
         internal_effect_meters: status
             .internal_effect_meters
             .into_iter()
@@ -469,6 +471,48 @@ impl AudioSupervisor {
                 }
             }
             SidecarEvent::Fault(error) => self.apply_error(&native_error(error)),
+            SidecarEvent::OutputBlock {
+                sample_rate,
+                clock_generation,
+                audio_clock_sample,
+                samples,
+            } => {
+                if generation != self.sidecar_generation() {
+                    return;
+                }
+                let queue = self
+                    .recovery
+                    .runtime_controls
+                    .lock()
+                    .ok()
+                    .and_then(|controls| {
+                        controls
+                            .output_tap
+                            .as_ref()
+                            .map(|tap| Arc::clone(&tap.queue))
+                    });
+                let Some(queue) = queue else {
+                    return;
+                };
+                let samples = match base64::Engine::decode(
+                    &base64::engine::general_purpose::STANDARD,
+                    &samples,
+                ) {
+                    Ok(samples) => samples,
+                    Err(error) => {
+                        self.report_event_error(NativeAudioError::protocol(format!(
+                            "output block samples were not valid base64: {error}"
+                        )));
+                        return;
+                    }
+                };
+                queue.push(OutputBlock {
+                    sample_rate,
+                    clock_generation,
+                    audio_clock_sample,
+                    samples,
+                });
+            }
         }
     }
 

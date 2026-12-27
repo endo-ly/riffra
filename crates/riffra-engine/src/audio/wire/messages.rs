@@ -117,6 +117,14 @@ pub(crate) enum SidecarEvent {
     PluginStateObserved(WirePluginStateObserved),
     /// A failure that is not tied to a request, such as a lost device.
     Fault(SidecarError),
+    /// One block of the engine's final output; the clock is at the end of the block
+    /// and `samples` is Base64 of interleaved 16-bit little-endian stereo samples.
+    OutputBlock {
+        sample_rate: u32,
+        clock_generation: u64,
+        audio_clock_sample: u64,
+        samples: String,
+    },
 }
 
 /// Output state derived by the native engine from its faults and mute reasons.
@@ -177,6 +185,7 @@ pub(crate) struct WireAudioStatus {
     pub(crate) previewing: bool,
     pub(crate) instrument_previewing: bool,
     pub(crate) mute_reasons: u32,
+    pub(crate) device_silenced: bool,
     pub(crate) internal_effect_meters: Vec<WireInternalEffectMeter>,
     pub(crate) diagnostics: WireAudioDiagnostics,
 }

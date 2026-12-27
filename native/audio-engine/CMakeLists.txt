@@ -277,12 +277,16 @@ target_sources(riffra-serve-core PRIVATE
   src/device/AudioDeviceService.h
   src/device/MidiInputService.cpp
   src/device/MidiInputService.h
+  src/device/OutputTap.cpp
+  src/device/OutputTap.h
   src/app/AudioCommandDispatcher.cpp
   src/app/AudioCommandDispatcher.h
   src/app/AudioEngine.cpp
   src/app/AudioEngine.h
   src/app/AudioStatusBuilder.cpp
   src/app/AudioStatusBuilder.h
+  src/app/OutputTapPublisher.cpp
+  src/app/OutputTapPublisher.h
   src/app/RuntimeLifecycleExecutor.cpp
   src/app/RuntimeLifecycleExecutor.h
   src/app/commands/DeviceCommands.cpp
@@ -610,6 +614,7 @@ if(BUILD_TESTING)
     tests/effects/WavefoldSaturatorProcessorTest.cpp
     tests/device/AudioDeviceServiceTest.cpp
     tests/device/MidiInputServiceTest.cpp
+    tests/device/OutputTapTest.cpp
     tests/instruments/SonalloyInstrumentRuntimeTest.cpp
     tests/pipeline/AudioMetricsTest.cpp
     tests/pipeline/AudioRenderPipelineTest.cpp

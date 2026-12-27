@@ -48,6 +48,16 @@ public:
         wake.notify_one();
     }
 
+    void enqueueOutputBlock(std::string line) {
+        {
+            const std::lock_guard lock(mutex);
+            if (stopped) return;
+            ensureStarted();
+            outputQueue.enqueueOutputBlock(std::move(line));
+        }
+        wake.notify_one();
+    }
+
     void enqueueState(std::string key, std::string line) {
         {
             const std::lock_guard lock(mutex);
@@ -93,6 +103,8 @@ private:
                 if (stopped && outputQueue.empty()) return;
                 if (outputQueue.hasControl()) {
                     line = outputQueue.takeControl();
+                } else if (outputQueue.hasOutputBlock()) {
+                    line = outputQueue.takeOutputBlock();
                 } else {
                     line = outputQueue.takeTelemetry();
                 }
@@ -171,7 +183,9 @@ void ProtocolOutput::writeEnvelope(const juce::var& envelope) {
 
 void ProtocolOutput::writeEvent(const SidecarEventSpec& event) {
     auto encoded = line(encodeEvent(event));
-    if (const auto* observed = std::get_if<PluginStateObservedSpec>(&event)) {
+    if (std::holds_alternative<OutputBlockSpec>(event)) {
+        impl->writer.enqueueOutputBlock(std::move(encoded));
+    } else if (const auto* observed = std::get_if<PluginStateObservedSpec>(&event)) {
         const auto key = observed->timeline
                              ? "plugin-state:" + deviceKey(observed->projectId, observed->deviceId)
                              : "plugin-state:" + deviceKey(observed->rigId, observed->deviceId);

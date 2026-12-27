@@ -43,6 +43,14 @@ pub struct ProtocolError {
     pub details: Option<Value>,
 }
 
+impl fmt::Display for ProtocolError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for ProtocolError {}
+
 impl ProtocolError {
     /// Creates an error without machine-readable details.
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
@@ -243,12 +251,18 @@ impl ControlResponse {
 
 /// The logical stream requested by a local control client.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(
+    tag = "role",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ConnectionRole {
     /// A request/response stream.
     Command,
     /// A server-to-client Host event stream.
     Events,
+    /// A server-to-client stream of the engine's final output.
+    Output { silence_device: bool },
 }
 
 /// First message sent by a control client after opening a pipe.
@@ -257,6 +271,7 @@ pub enum ConnectionRole {
 pub struct HelloRequest {
     #[serde(rename = "type")]
     pub message_type: String,
+    #[serde(flatten)]
     pub role: ConnectionRole,
 }
 
@@ -279,6 +294,14 @@ impl HelloRequest {
         Self {
             message_type: "hello".into(),
             role: ConnectionRole::Events,
+        }
+    }
+
+    /// Creates an output connection handshake.
+    pub fn output(silence_device: bool) -> Self {
+        Self {
+            message_type: "hello".into(),
+            role: ConnectionRole::Output { silence_device },
         }
     }
 }

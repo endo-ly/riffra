@@ -3,6 +3,7 @@ mod audition;
 mod control;
 mod lifecycle;
 pub(crate) mod observations;
+pub(crate) mod output;
 mod persistence;
 mod plugin_scan;
 mod project;

@@ -1285,6 +1285,36 @@
             "type"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "silenceDevice": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "openOutputTap"
+            }
+          },
+          "required": [
+            "type",
+            "silenceDevice"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "closeOutputTap"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
         }
       ],
       "description": "Non-persistent realtime controls that never change canonical state."
@@ -4457,6 +4487,9 @@
               "format": "uint32",
               "minimum": 0
             },
+            "deviceSilenced": {
+              "type": "boolean"
+            },
             "internalEffectMeters": {
               "type": "array",
               "items": {
@@ -4500,6 +4533,7 @@
             "previewing",
             "instrumentPreviewing",
             "muteReasons",
+            "deviceSilenced",
             "internalEffectMeters",
             "diagnostics"
           ]
@@ -4795,6 +4829,42 @@
             "details"
           ],
           "description": "A failure that is not tied to a request, such as a lost device."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sampleRate": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "clockGeneration": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "audioClockSample": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "samples": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "outputBlock"
+            }
+          },
+          "required": [
+            "type",
+            "sampleRate",
+            "clockGeneration",
+            "audioClockSample",
+            "samples"
+          ],
+          "description": "One block of the engine's final output; the clock is at the end of the block\nand `samples` is Base64 of interleaved 16-bit little-endian stereo samples."
         }
       ],
       "description": "A notification written independently of any request."
@@ -5026,6 +5096,9 @@
               "format": "uint32",
               "minimum": 0
             },
+            "deviceSilenced": {
+              "type": "boolean"
+            },
             "internalEffectMeters": {
               "type": "array",
               "items": {
@@ -5069,6 +5142,7 @@
             "previewing",
             "instrumentPreviewing",
             "muteReasons",
+            "deviceSilenced",
             "internalEffectMeters",
             "diagnostics"
           ]
@@ -5677,6 +5751,9 @@
           "format": "uint32",
           "minimum": 0
         },
+        "deviceSilenced": {
+          "type": "boolean"
+        },
         "internalEffectMeters": {
           "type": "array",
           "items": {
@@ -5715,6 +5792,7 @@
         "previewing",
         "instrumentPreviewing",
         "muteReasons",
+        "deviceSilenced",
         "internalEffectMeters",
         "diagnostics"
       ]

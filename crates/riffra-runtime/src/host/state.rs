@@ -39,6 +39,7 @@ pub(crate) struct HostState {
     pub(super) showcase_resources_root: PathBuf,
     pub(super) events: SharedHostEventSink,
     pub(super) event_hub: Arc<HostEventHub>,
+    pub(crate) output_listeners: super::output::OutputListeners,
     pub(super) binaries: RuntimeBinaries,
     pub(super) render_worker: render::RenderWorker,
     pub(super) jobs: JobRegistry,
@@ -222,6 +223,12 @@ mod tests {
                 RuntimeReconciler::with_status_listener(Arc::new(audio.clone()), Arc::new(|_| {}))
                     .unwrap(),
             );
+            let output_listeners = crate::host::output::OutputListeners::start(
+                audio.clone(),
+                Arc::clone(&runtime),
+                safe_mode,
+            )
+            .unwrap();
             Arc::new_cyclic(|owner| Self {
                 owner_weak: owner.clone(),
                 lease: Mutex::new(Some(lease)),
@@ -252,6 +259,7 @@ mod tests {
                 jobs: JobRegistry::new(Arc::clone(&events)),
                 events,
                 event_hub,
+                output_listeners,
                 render_worker: render::RenderWorker::new(binaries.engine.clone()),
                 binaries,
                 audio_preferences: Mutex::new(AudioPreferences::default()),

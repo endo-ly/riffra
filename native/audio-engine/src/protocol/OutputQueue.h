@@ -13,12 +13,19 @@ class OutputQueue final {
 public:
     static constexpr std::size_t kTelemetryQueueLimit = 32;
     static constexpr std::size_t kStateQueueLimit = 256;
+    static constexpr std::size_t kOutputBlockQueueLimit = 10;
 
     /// Drops queued telemetry before adding a control response so the response
     /// becomes an ordering barrier for older runtime state.
     void enqueueControl(std::string line) {
         telemetryQueue.clear();
         controlQueue.push_back(std::move(line));
+    }
+
+    /// Drops the oldest output block when the bounded queue is full.
+    void enqueueOutputBlock(std::string line) {
+        if (outputQueue.size() >= kOutputBlockQueueLimit) outputQueue.pop_front();
+        outputQueue.push_back(std::move(line));
     }
 
     /// Adds telemetry unless the lossy queue is already at capacity.
@@ -54,8 +61,10 @@ public:
     }
 
     [[nodiscard]] bool hasControl() const noexcept { return !controlQueue.empty(); }
+    [[nodiscard]] bool hasOutputBlock() const noexcept { return !outputQueue.empty(); }
     [[nodiscard]] bool empty() const noexcept {
-        return controlQueue.empty() && stateQueue.empty() && telemetryQueue.empty();
+        return controlQueue.empty() && outputQueue.empty() && stateQueue.empty() &&
+               telemetryQueue.empty();
     }
 
     /// Removes the oldest control response. The caller must check `hasControl` first.
@@ -65,7 +74,15 @@ public:
         return line;
     }
 
-    /// Removes the oldest telemetry frame. Requires `!hasControl() && !empty()`.
+    /// Removes the oldest output block. The caller must check `hasOutputBlock` first.
+    std::string takeOutputBlock() {
+        auto line = std::move(outputQueue.front());
+        outputQueue.pop_front();
+        return line;
+    }
+
+    /// Removes the oldest telemetry frame. Requires `!hasControl() && !hasOutputBlock() &&
+    /// !empty()`.
     std::string takeTelemetry() {
         if (!stateQueue.empty()) {
             auto key = std::move(stateOrder.front());
@@ -82,6 +99,7 @@ public:
 
 private:
     std::deque<std::string> controlQueue;
+    std::deque<std::string> outputQueue;
     std::deque<std::string> telemetryQueue;
     std::deque<std::string> stateOrder;
     std::unordered_map<std::string, std::string> stateQueue;

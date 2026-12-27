@@ -16,7 +16,7 @@ riffra-api = { path = "../../crates/riffra-api" }
 riffra-control = { path = "../../crates/riffra-control" }
 riffra-core = { path = "../../crates/riffra-core" }
 riffra-runtime = { path = "../../crates/riffra-runtime" }
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 clap = { version = "4", features = ["derive"] }
 jsonschema = { version = "0.61", default-features = false }
 rmcp = { version = "3.9", default-features = false, features = ["server", "transport-io"] }

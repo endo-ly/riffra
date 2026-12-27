@@ -1,12 +1,19 @@
 mod support;
 
 use futures_util::{SinkExt, StreamExt};
+use riffra_control::{
+    CommandResult, ConnectionRole, ControlRequest, ControlResponse, EndpointDescriptor,
+    HelloRequest, HelloResponse, LocalHostRegistration, LocalHostRegistry, transport,
+};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 use support::{RunningHost, attached, discovered_instance_id, success_json};
@@ -338,8 +345,6 @@ fn web_gateway_serves_static_commands_and_events() {
             match message {
                 Message::Text(text) => {
                     let frame: Value = serde_json::from_str(text.as_str()).unwrap();
-                    assert_ne!(frame["event"], "audio-meters");
-                    assert_ne!(frame["event"], "transport-status");
                     if frame["event"] == "canonical-state-changed" {
                         break;
                     }
@@ -389,6 +394,192 @@ fn web_gateway_serves_static_commands_and_events() {
         }
     });
     host.wait_for_shutdown();
+}
+
+struct FakeOutputHost {
+    instance_id: String,
+    descriptor: EndpointDescriptor,
+    registry: LocalHostRegistry,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+    seen: mpsc::Receiver<bool>,
+}
+
+impl FakeOutputHost {
+    fn start(data_root: &Path, block: Vec<u8>) -> Self {
+        let instance_id = format!("web-output-{}", riffra_core::new_instance_id());
+        let descriptor = EndpointDescriptor::new(instance_id.clone(), std::process::id());
+        let mut listener = transport::LocalControlListener::bind(descriptor.endpoint()).unwrap();
+        let registry = LocalHostRegistry::current_user();
+        let registration =
+            LocalHostRegistration::from_descriptor(data_root, &descriptor, riffra_core::now_ms());
+        registry.register(&registration).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&stop);
+        let server_descriptor = descriptor.clone();
+        let (seen_sender, seen_receiver) = mpsc::channel();
+        let thread = thread::spawn(move || {
+            while !thread_stop.load(Ordering::Acquire) {
+                let Ok(stream) = listener.accept() else {
+                    break;
+                };
+                if thread_stop.load(Ordering::Acquire) {
+                    break;
+                }
+                let descriptor = server_descriptor.clone();
+                let stop = Arc::clone(&thread_stop);
+                let block = block.clone();
+                let seen = seen_sender.clone();
+                thread::spawn(move || {
+                    serve_fake_output_host(stream, descriptor, block, stop, seen);
+                });
+            }
+        });
+        Self {
+            instance_id,
+            descriptor,
+            registry,
+            stop,
+            thread: Some(thread),
+            seen: seen_receiver,
+        }
+    }
+}
+
+impl Drop for FakeOutputHost {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let _ = transport::connect(self.descriptor.endpoint());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        let _ = self.registry.unregister(&self.instance_id);
+    }
+}
+
+fn serve_fake_output_host(
+    mut stream: Box<dyn transport::ReadWrite>,
+    descriptor: EndpointDescriptor,
+    block: Vec<u8>,
+    stop: Arc<AtomicBool>,
+    seen: mpsc::Sender<bool>,
+) {
+    let hello: HelloRequest = match transport::read_frame(&mut *stream) {
+        Ok(hello) => hello,
+        Err(_) => return,
+    };
+    match hello.role {
+        ConnectionRole::Command => {
+            if transport::write_frame(
+                &mut *stream,
+                &HelloResponse::new(descriptor.instance_id.clone(), descriptor.pid),
+            )
+            .is_err()
+            {
+                return;
+            }
+            let request: ControlRequest = match transport::read_frame(&mut *stream) {
+                Ok(request) => request,
+                Err(_) => return,
+            };
+            let result = CommandResult {
+                result_type: "hostStatus".into(),
+                value: json!({
+                    "instanceId": descriptor.instance_id,
+                    "pid": descriptor.pid,
+                    "safeMode": true,
+                    "dataRoot": "",
+                    "runtimeGeneration": 0,
+                    "rendering": false,
+                    "recording": false,
+                }),
+            };
+            let response = ControlResponse::success(request.request_id, 0, result);
+            let _ = transport::write_frame(&mut *stream, &response);
+        }
+        ConnectionRole::Output { silence_device } => {
+            let _ = seen.send(silence_device);
+            if transport::write_frame(
+                &mut *stream,
+                &HelloResponse::new(descriptor.instance_id.clone(), descriptor.pid),
+            )
+            .is_err()
+            {
+                return;
+            }
+            if transport::write_frame_payload(&mut *stream, &block).is_err() {
+                return;
+            }
+            while !stop.load(Ordering::Acquire) {
+                match stream.wait_readable(Duration::from_millis(50)) {
+                    Ok(true) => {
+                        let mut byte = [0_u8; 1];
+                        match Read::read(&mut *stream, &mut byte) {
+                            Ok(0) | Err(_) => return,
+                            Ok(_) => {}
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(_) => return,
+                }
+            }
+        }
+        ConnectionRole::Events => {}
+    }
+}
+
+#[test]
+fn web_gateway_relays_host_output_blocks_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_root = directory.path();
+    let companion_root = prepare_companion_root(data_root);
+    let mut block = Vec::new();
+    block.extend_from_slice(&48_000_u32.to_le_bytes());
+    block.extend_from_slice(&7_u32.to_le_bytes());
+    block.extend_from_slice(&1_024_u64.to_le_bytes());
+    block.extend_from_slice(&[0x34, 0x12, 0x78, 0x56]);
+    let host = FakeOutputHost::start(data_root, block.clone());
+    let web = WebProcess::start(&host.instance_id, &companion_root, data_root);
+    let runtime = tokio::runtime::Runtime::new().expect("test runtime should start");
+    let received = runtime.block_on(async {
+        let mut request = format!("ws://127.0.0.1:{}/api/output?silenceDevice=true", web.port)
+            .into_client_request()
+            .expect("WebSocket request should build");
+        request
+            .headers_mut()
+            .insert("Host", HeaderValue::from_str(&web.host_header).unwrap());
+        request
+            .headers_mut()
+            .insert("Origin", HeaderValue::from_str(&web.origin).unwrap());
+        request.headers_mut().insert(
+            "Tailscale-User-Login",
+            HeaderValue::from_static(ALLOWED_USER),
+        );
+        let (mut socket, _) = tokio_tungstenite::connect_async(request)
+            .await
+            .expect("WebSocket should connect");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match socket.next().await {
+                    Some(Ok(Message::Binary(bytes))) => break bytes.to_vec(),
+                    Some(Ok(Message::Ping(_))) => {
+                        socket.flush().await.unwrap();
+                    }
+                    Some(Ok(Message::Close(frame))) => {
+                        panic!("WebSocket closed before the output block: {frame:?}")
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => panic!("WebSocket read failed: {error}"),
+                    None => panic!("WebSocket ended before the output block"),
+                }
+            }
+        })
+        .await
+        .expect("output block timed out")
+    });
+
+    assert_eq!(received, block);
+    assert!(host.seen.recv_timeout(Duration::from_secs(5)).unwrap());
 }
 
 fn http_request(

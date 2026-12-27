@@ -4,6 +4,12 @@
 
 namespace riffra {
 
+/// Position of the audio clock; ordered within one sidecar process.
+struct AudioClock final {
+    std::uint64_t generation = 0;
+    std::uint64_t sample = 0;
+};
+
 enum class TransportState : std::uint8_t { stopped, starting, playing, paused, faulted };
 enum class RecordingPhase : std::uint8_t { idle, countingIn, recording, stopping };
 

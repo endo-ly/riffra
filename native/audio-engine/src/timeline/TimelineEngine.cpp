@@ -649,6 +649,16 @@ RealtimeBlock TimelineEngine::beginBlock(const int sampleCount) noexcept {
     return {std::exchange(realtime.publishedMasterGainDb, std::nullopt)};
 }
 
+AudioClock TimelineEngine::audioClock() const noexcept {
+    return {realtime.clockGeneration, realtime.audioClockSample};
+}
+
+void TimelineEngine::advanceAudioClock(const int sampleCount) noexcept {
+    if (sampleCount <= 0) return;
+    realtime.audioClockSample += static_cast<std::uint64_t>(sampleCount);
+    publishFrame(realtime);
+}
+
 void TimelineEngine::panicActiveGraph() noexcept {
     if (realtime.graph == nullptr) return;
     clearPlaybackTrackState(*realtime.graph);
@@ -668,6 +678,8 @@ bool TimelineEngine::monitoringInputChannel(const int channel) const noexcept {
     const auto channels = realtime.graph->summary.monitoringInputChannels;
     return (channels & (std::uint32_t{1} << static_cast<unsigned>(channel))) != 0;
 }
+
+RealtimeFrame TimelineEngine::frame() const noexcept { return realtimeFrame.read(); }
 
 TimelineStatus TimelineEngine::status() const {
     TimelineStatus status;

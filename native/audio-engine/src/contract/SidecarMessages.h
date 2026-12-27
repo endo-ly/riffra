@@ -16,7 +16,7 @@
 namespace riffra {
 
 /// Version announced by `ready` and required by every `riffra-engine --render` request.
-inline constexpr std::uint32_t kSidecarProtocolVersion = 8;
+inline constexpr std::uint32_t kSidecarProtocolVersion = 9;
 
 enum class AudioStateSpec { ready, muted, faulted };
 enum class RecoveryStatusSpec { clean, partial };
@@ -224,6 +224,7 @@ struct AudioStatusSpec final {
     bool previewing = false;
     bool instrumentPreviewing = false;
     std::uint32_t muteReasons = 0;
+    bool deviceSilenced = false;
     std::vector<InternalEffectMeterSpec> internalEffectMeters;
     AudioDiagnosticsSpec diagnostics;
 };
@@ -394,6 +395,13 @@ struct FaultSpec final {
     SidecarErrorSpec error;
 };
 
+struct OutputBlockSpec final {
+    std::uint32_t sampleRate = 0;
+    std::uint64_t clockGeneration = 0;
+    std::uint64_t audioClockSample = 0;
+    juce::String samples;
+};
+
 /// Details of a failed audio device switch.
 struct DeviceSwitchDetailsSpec final {
     juce::String driver;
@@ -408,9 +416,10 @@ struct InputChannelDetailsSpec final {
     std::uint32_t availableInputChannels = 0;
 };
 
-using SidecarEventSpec = std::variant<ReadySpec, AudioStatusSpec, AudioMetersSpec,
-                                      TransportStatusSpec, RecordingCompleteSpec,
-                                      PluginStateObservedSpec, FaultSpec, TimelineLoadProgressSpec>;
+using SidecarEventSpec =
+    std::variant<ReadySpec, AudioStatusSpec, AudioMetersSpec, TransportStatusSpec,
+                 RecordingCompleteSpec, PluginStateObservedSpec, FaultSpec,
+                 TimelineLoadProgressSpec, OutputBlockSpec>;
 
 struct OfflineRenderCompleteSpec final {
     std::uint64_t frames = 0;
@@ -426,10 +435,10 @@ inline constexpr std::array<std::string_view, 12> kSidecarResponseTypes{
 };
 
 /// Every event `type` written on stdout.
-inline constexpr std::array<std::string_view, 8> kSidecarEventTypes{
+inline constexpr std::array<std::string_view, 9> kSidecarEventTypes{
     "ready",           "audioStatus",          "audioMeters",
     "transportStatus", "recordingComplete",    "pluginStateObserved",
-    "fault",           "timelineLoadProgress",
+    "fault",           "timelineLoadProgress", "outputBlock",
 };
 
 /// Returns the `type` written for one response.
@@ -690,6 +699,7 @@ inline Target toWireAudioStatus(const AudioStatusSpec& status) {
     result.previewing = status.previewing;
     result.instrumentPreviewing = status.instrumentPreviewing;
     result.muteReasons = status.muteReasons;
+    result.deviceSilenced = status.deviceSilenced;
     result.internalEffectMeters = toWireInternalEffectMeters(status.internalEffectMeters);
     result.diagnostics = toWireAudioDiagnostics(status.diagnostics);
     return result;
@@ -919,6 +929,13 @@ inline wire::SidecarEvent toWireEvent(const SidecarEventSpec& event) {
         entry.progress.pluginPath = progress->progress.pluginPath;
         entry.progress.completedDevices = progress->progress.completedDevices;
         entry.progress.totalDevices = progress->progress.totalDevices;
+        result.value = std::move(entry);
+    } else if (const auto* block = std::get_if<OutputBlockSpec>(&event)) {
+        wire::SidecarEvent::OutputBlock entry;
+        entry.sampleRate = block->sampleRate;
+        entry.clockGeneration = block->clockGeneration;
+        entry.audioClockSample = block->audioClockSample;
+        entry.samples = block->samples;
         result.value = std::move(entry);
     }
     return result;

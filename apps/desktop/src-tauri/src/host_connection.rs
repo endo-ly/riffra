@@ -10,8 +10,8 @@ use riffra_api::{
 };
 use riffra_control::{
     CommandResult, ControlRequest, ControlResponse, EXIT_DATA_ROOT_IN_USE, ErrorCode,
-    HOST_SHUTDOWN_BUDGET, HostEventFrame, HostEventReader, LocalHostClient, LocalHostClientError,
-    LoggedProcess, ProtocolError, RequestOrigin, process_is_alive, process_log_path,
+    HOST_SHUTDOWN_BUDGET, HostEventFrame, LocalHostClient, LocalHostClientError, LoggedProcess,
+    ProtocolError, RequestOrigin, StreamReader, process_is_alive, process_log_path,
     transport::TransportError,
 };
 use riffra_core::new_instance_id;
@@ -157,7 +157,7 @@ enum ActiveHost {
         instance_id: String,
         pid: u32,
         generation: u64,
-        _events: HostEventReader,
+        _events: StreamReader,
     },
     Disconnected {
         data_root: Option<PathBuf>,
@@ -850,7 +850,7 @@ impl HostConnectionManager {
         let reader_error = Arc::new(Mutex::new(None));
         let reader_failure = Arc::clone(&reader_error);
         let messages = self.messages.clone();
-        let events = HostEventReader::spawn(
+        let events = StreamReader::spawn(
             &format!("riffra-host-events-{generation}"),
             event_stream,
             move |result| match result {
@@ -1336,7 +1336,8 @@ fn is_unanswered(error: &LocalHostClientError) -> bool {
         | LocalHostClientError::Discovery(_)
         | LocalHostClientError::InvalidRequest(_)
         | LocalHostClientError::Handshake(_)
-        | LocalHostClientError::ResponseMismatch { .. } => false,
+        | LocalHostClientError::ResponseMismatch { .. }
+        | LocalHostClientError::Protocol(_) => false,
     }
 }
 
@@ -1759,6 +1760,7 @@ mod tests {
                     }
                 }
             }
+            riffra_control::ConnectionRole::Output { .. } => {}
         }
     }
 

@@ -41,4 +41,19 @@ TEST(AudioProtocolTest, ClosingStateSurvivesSaturationAndFollowsEarlierState) {
     EXPECT_TRUE(queue.empty());
 }
 
+TEST(AudioProtocolTest, OutputBlocksDropOldestAndYieldToControl) {
+    OutputQueue queue;
+    for (std::size_t index = 0; index <= OutputQueue::kOutputBlockQueueLimit; ++index)
+        queue.enqueueOutputBlock(std::to_string(index));
+    queue.enqueueState("audio-status", "state");
+    queue.enqueueControl("control");
+
+    ASSERT_TRUE(queue.hasControl());
+    EXPECT_EQ(queue.takeControl(), "control");
+    for (std::size_t index = 1; index <= OutputQueue::kOutputBlockQueueLimit; ++index)
+        EXPECT_EQ(queue.takeOutputBlock(), std::to_string(index));
+    EXPECT_EQ(queue.takeTelemetry(), "state");
+    EXPECT_TRUE(queue.empty());
+}
+
 }  // namespace riffra

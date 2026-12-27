@@ -63,13 +63,9 @@ flowchart LR
 
 `device/OutputTap.h` に置く。`AudioEngine` が 1 つ持ち、`AudioDeviceCallback` が参照する。
 
-```cpp
-/// Position of the audio clock; ordered within one sidecar process.
-struct AudioClock final {
-    std::uint64_t generation = 0;
-    std::uint64_t sample = 0;
-};
+`AudioClock` は `timeline/RealtimeFrame.h` に置く。
 
+```cpp
 /// Copies the engine's final output for a listener outside the audio device.
 class OutputTap final {
 public:
@@ -180,7 +176,7 @@ pub enum ConnectionRole {
 
 数値はすべてリトルエンディアンとする。長さが 1 のフレームは終わりの知らせで、値 `1` は「別の聴き手に置き換えられた」を表す。Host はこれを送ってから接続を閉じる。
 
-クライアント側は `LocalHostOutputStream` が受ける。`recv` は `OutputFrame::Block(Vec<u8>)` か `OutputFrame::Replaced` を返し、空のフレームは読み飛ばす。`connect` は、挨拶の代わりに失敗の `ControlResponse` が返ったら、その `ProtocolError` を返す。`HostEventReader` の「読み取りスレッドを確実に止める」部分を、2 つの接続で使える `StreamReader<S>` に広げる。
+クライアント側は `LocalHostOutputStream` が受ける。`recv` は `OutputFrame::Block(Vec<u8>)` か `OutputFrame::Replaced` を返し、空のフレームは読み飛ばす。`connect` は、挨拶の代わりに失敗の `ControlResponse` が返ったら、その `ProtocolError` を返す。`StreamReader` の「読み取りスレッドを確実に止める」部分を、2 つの接続で使う。
 
 `riffra-runtime` の `host/output.rs` に置く。
 
@@ -287,7 +283,7 @@ export interface HostOutput {
 2. `listening` のあいだ、`WebHostChannel` は届いた `transport-status` を `HeardTransport` に渡し、画面へはまだ伝えない
 3. ワークレットは、ブロックを鳴らし終えるたびに、その時計の値を知らせる
 4. `HeardTransport` は、`AudioContext.outputLatency` だけ待ってから、その値以前の `transport-status` のうち最も新しいものを伝える
-5. 次のときは待たせずに伝える。聴いていないとき、ためた音がないとき、受け取って 1 秒たったとき
+5. 次のときは待たせずに伝える。聴いていないとき、ためた音がなく状態が `playing` でないとき、受け取って 1 秒たったとき
 
 `transport.seek` と `transport.go-to-start` を送ったら、その時点までに受け取った最も新しい `appliedCommandSequence` 以下の `transport-status` は捨てる。触った位置へ動いた再生線が、移動前の音に引き戻されることを防ぐ。それより新しいものが届くか、1 秒たつか、`clockGeneration` が変わったら、この扱いを終える。音声エンジンの再起動で番号が戻っても、再生位置は止まらない。
 

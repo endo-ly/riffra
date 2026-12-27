@@ -44,7 +44,8 @@ namespace riffra {
 
 AudioEngine::AudioEngine()
     : pipeline(timelineEngine),
-      deviceController(pipeline,
+      outputTapPublisher(outputTap, timelineEngine, protocolOutput),
+      deviceController(pipeline, outputTap,
                        [this] {
                            juce::MessageManager::callAsync([this] {
                                juce::String ignored;
@@ -58,9 +59,9 @@ AudioEngine::AudioEngine()
       }) {
     timelineEngine.setPluginStepDispatch(dispatchPluginStepToMessageThread);
     runtimeLifecycle.setStopHandler([this] { timelineEngine.cancelSnapshotLoad(); });
-    commandDispatcher = std::make_unique<AudioCommandDispatcher>(
-        AudioCommandDispatcher::Context{formatManager, timelineEngine, pipeline, deviceController,
-                                        midiInputs, runtimeLifecycle, protocolOutput});
+    commandDispatcher = std::make_unique<AudioCommandDispatcher>(AudioCommandDispatcher::Context{
+        formatManager, timelineEngine, pipeline, outputTap, outputTapPublisher, deviceController,
+        midiInputs, runtimeLifecycle, protocolOutput});
 }
 
 AudioEngine::~AudioEngine() = default;
@@ -83,7 +84,7 @@ int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
     auto& manager = deviceController.manager();
 
     const auto currentStatus = [&] {
-        return AudioStatusBuilder::currentStatus(manager, pipeline, midiInputs.monitor(),
+        return AudioStatusBuilder::currentStatus(manager, pipeline, outputTap, midiInputs.monitor(),
                                                  timelineEngine);
     };
     auto error = deviceController.initialise(startupConfiguration);
@@ -241,6 +242,7 @@ int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
     if (telemetryPushThread.joinable()) telemetryPushThread.join();
     deviceController.setDeviceLossHandler({});
     midiInputs.reopenAll();
+    outputTapPublisher.close();
     deviceController.close();
     protocolOutput.stop();
     return 0;

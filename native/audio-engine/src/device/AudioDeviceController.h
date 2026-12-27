@@ -25,7 +25,7 @@ public:
     using DeviceLossHandler = std::function<void()>;
 
     explicit AudioDeviceController(
-        AudioRenderPipeline& pipeline,
+        AudioRenderPipeline& pipeline, OutputTap& outputTap,
         AudioDeviceCallback::DeviceStoppedHandler deviceStoppedHandler = {});
     ~AudioDeviceController() override;
 

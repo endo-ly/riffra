@@ -225,6 +225,10 @@ fn command_samples() -> Vec<SidecarCommand> {
             count_in_beats: 4,
         }),
         SidecarCommand::Ephemeral(EphemeralCommand::StopArrangeRecording),
+        SidecarCommand::Ephemeral(EphemeralCommand::OpenOutputTap {
+            silence_device: true,
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::CloseOutputTap),
     ]
 }
 
@@ -319,6 +323,7 @@ fn event_name(event: &SidecarEvent) -> &'static str {
         SidecarEvent::RecordingComplete(_) => "recordingComplete",
         SidecarEvent::PluginStateObserved(_) => "pluginStateObserved",
         SidecarEvent::Fault(_) => "fault",
+        SidecarEvent::OutputBlock { .. } => "outputBlock",
     }
 }
 
@@ -343,7 +348,7 @@ const RESPONSES: [&str; 12] = [
     "devicePrograms",
     "pluginState",
 ];
-const EVENTS: [&str; 8] = [
+const EVENTS: [&str; 9] = [
     "ready",
     "audioStatus",
     "audioMeters",
@@ -352,6 +357,7 @@ const EVENTS: [&str; 8] = [
     "pluginStateObserved",
     "timelineLoadProgress",
     "fault",
+    "outputBlock",
 ];
 const RENDER_MESSAGES: [&str; 2] = ["offlineRenderComplete", "error"];
 

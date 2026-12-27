@@ -96,7 +96,7 @@ impl WebGuard {
             .get(axum::http::header::UPGRADE)
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
-        if *method == Method::POST || uri.path() == "/api/events" || websocket {
+        if *method == Method::POST || websocket {
             single_header(headers, &axum::http::header::ORIGIN)
                 .and_then(|value| value.to_str().ok())
                 .filter(|origin| self.origin.matches_origin(origin))
@@ -246,8 +246,9 @@ mod tests {
                 "wrong origin",
             ),
             (
-                request(Method::GET, "/api/events")
+                request(Method::GET, "/api/output")
                     .header("host", "studio.example.ts.net")
+                    .header("upgrade", "websocket")
                     .header("tailscale-user-login", ALLOWED_USER),
                 "missing websocket origin",
             ),

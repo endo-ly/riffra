@@ -8,8 +8,10 @@
 namespace riffra {
 
 AudioDeviceController::AudioDeviceController(
-    AudioRenderPipeline& pipeline, AudioDeviceCallback::DeviceStoppedHandler deviceStoppedHandler)
-    : renderPipeline(pipeline), deviceCallback(pipeline, std::move(deviceStoppedHandler)) {}
+    AudioRenderPipeline& pipeline, OutputTap& outputTap,
+    AudioDeviceCallback::DeviceStoppedHandler deviceStoppedHandler)
+    : renderPipeline(pipeline),
+      deviceCallback(pipeline, outputTap, std::move(deviceStoppedHandler)) {}
 
 AudioDeviceController::~AudioDeviceController() { close(); }
 

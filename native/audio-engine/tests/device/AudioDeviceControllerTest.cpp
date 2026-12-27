@@ -6,6 +6,7 @@
 
 #include "device/AudioDeviceCallback.h"
 #include "device/AudioDeviceController.h"
+#include "device/OutputTap.h"
 #include "pipeline/AudioRenderPipeline.h"
 #include "recording/ArrangeRecordingSession.h"
 #include "support/TimelineTestSupport.h"
@@ -57,7 +58,8 @@ TEST(AudioDeviceControllerTest, DeviceStopHandlerCanFinalizeRecordingAsynchronou
 
     bool handlerCalled = false;
     std::thread deferredStop;
-    AudioDeviceCallback callback(pipeline, [&] {
+    OutputTap outputTap;
+    AudioDeviceCallback callback(pipeline, outputTap, [&] {
         handlerCalled = true;
         deferredStop = std::thread([&pipeline] {
             juce::String ignored;

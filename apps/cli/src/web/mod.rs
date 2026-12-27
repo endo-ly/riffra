@@ -4,6 +4,8 @@ mod audition;
 mod commands;
 mod events;
 mod guard;
+mod output;
+mod socket;
 
 use crate::args::WebArgs;
 use crate::resources;
@@ -157,6 +159,7 @@ fn router(state: AppState, guard: Arc<WebGuard>, companion_root: &Path) -> Route
         Router::new()
             .route("/api/commands", post(commands::execute))
             .route("/api/events", get(events::socket))
+            .route("/api/output", get(output::socket))
             .route("/api/auditions/{job_id}/audio", get(audition::audio))
             .merge(assets)
             .merge(files)

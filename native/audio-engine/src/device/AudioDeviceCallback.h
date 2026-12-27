@@ -7,6 +7,7 @@
 namespace riffra {
 
 class AudioRenderPipeline;
+class OutputTap;
 
 /// Adapts JUCE's device callback interface to the realtime render pipeline.
 class AudioDeviceCallback final : public juce::AudioIODeviceCallback {
@@ -14,7 +15,7 @@ public:
     using DeviceStoppedHandler = std::function<void()>;
 
     // Construct before the device callbacks are attached.
-    explicit AudioDeviceCallback(AudioRenderPipeline& pipeline,
+    explicit AudioDeviceCallback(AudioRenderPipeline& pipeline, OutputTap& outputTap,
                                  DeviceStoppedHandler deviceStoppedHandler = {});
     ~AudioDeviceCallback() override = default;
 
@@ -36,6 +37,7 @@ public:
 
 private:
     AudioRenderPipeline& renderPipeline;
+    OutputTap& outputTap;
     DeviceStoppedHandler deviceStoppedHandler;
     juce::CriticalSection errorLock;
     juce::String lastDeviceError;

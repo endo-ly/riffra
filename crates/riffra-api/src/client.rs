@@ -9,7 +9,8 @@ use super::params::{BatchOperation, EmptyParams, IdParams};
 use super::{CanonicalCommand, CommandScope, ControlCommand, ProjectCommand, RuntimeCommand};
 use riffra_control::{
     ControlRequest, ControlResponse, ErrorCode, LocalHostClient, LocalHostClientError,
-    LocalHostDiscovery, LocalHostEventStream, LocalHostRegistry, ProtocolError, RequestOrigin,
+    LocalHostDiscovery, LocalHostEventStream, LocalHostOutputStream, LocalHostRegistry,
+    ProtocolError, RequestOrigin,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -98,6 +99,18 @@ impl HostSessionClient {
     /// Fails when the Host is unavailable or the event connection cannot be opened.
     pub fn open_event_stream(&self) -> Result<LocalHostEventStream, ProtocolError> {
         self.with_current_host(|client| client.open_event_stream())
+    }
+
+    /// Opens one Host output stream, following a Host that exited on the same Data Root.
+    ///
+    /// # Errors
+    /// Fails when the Host is unavailable, the output connection cannot be
+    /// opened, or the Host rejects the connection.
+    pub fn open_output_stream(
+        &self,
+        silence_device: bool,
+    ) -> Result<LocalHostOutputStream, ProtocolError> {
+        self.with_current_host(|client| client.open_output_stream(silence_device))
     }
 
     /// Returns the selected Host instance identifier.
@@ -444,6 +457,7 @@ fn host_error(error: LocalHostClientError) -> ProtocolError {
         LocalHostClientError::InvalidRequest(message) => {
             ProtocolError::new(ErrorCode::InvalidRequest, message)
         }
+        LocalHostClientError::Protocol(error) => error,
         other => ProtocolError::new(ErrorCode::HostUnavailable, other.to_string()),
     }
 }
