@@ -206,6 +206,9 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
           data-arrange-timeline
           className={styles.timeline}
           style={{ width: TRACK_HEADER_WIDTH + timelineWidth }}
+          onDragEnterCapture={drop.refuseOsFile}
+          onDragOverCapture={drop.refuseOsFile}
+          onDropCapture={drop.refuseOsFile}
           onPointerDown={editor.beginMarquee}
           onContextMenu={(event) => {
             if (event.target !== event.currentTarget) return;
@@ -220,7 +223,7 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
             mode={rulerMode}
             rulerRef={rulerRef}
             loopRange={ruler.loopPreview ?? work.loopRange}
-            punchRange={ruler.punchPreview ?? work.punchRange}
+            punchRange={ruler.punch?.range}
             markers={work.markers}
             selectedMarkerId={ruler.selectedMarkerId}
             selectedRange={ruler.selectedRange}
@@ -230,7 +233,7 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
             }
             onPointerDown={ruler.seekFromRuler}
             onLoopHandle={ruler.dragLoopHandle}
-            onPunchHandle={ruler.dragPunchHandle}
+            onPunchHandle={ruler.punch?.dragHandle}
             onSelectRange={ruler.selectRange}
             onRulerContextMenu={menus.openRulerContextMenu}
             onRangeContextMenu={menus.openRangeContextMenu}
@@ -266,7 +269,7 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
                 {formatMusicalPosition(ruler.timeSelection.endTick, timebase)}
               </span>
               <button onClick={ruler.setLoopToSelection}>Set Loop</button>
-              <button onClick={ruler.setPunchToSelection}>Set Punch</button>
+              {ruler.punch && <button onClick={ruler.punch.setToSelection}>Set Punch</button>}
             </div>
           )}
           <div ref={editor.snapGuideRef} className={styles.snapGuide} />

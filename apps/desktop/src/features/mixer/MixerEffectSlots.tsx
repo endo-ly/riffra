@@ -1,5 +1,5 @@
 import type { DeviceId, EffectDevice, EffectOwner, Track } from '@/model/generated';
-import { useSessionApi } from '@/session';
+import { useAtComputer, useSessionApi } from '@/session';
 import { canOpenInstrumentEditor } from '@/model/device-target';
 import { HostConnectionChangedError } from '@/native/invoke';
 import { errorText } from '@/shared/errors';
@@ -25,8 +25,10 @@ export function MixerEffectSlots({
   track,
 }: MixerEffectSlotsProps) {
   const api = useSessionApi();
+  const canOpenEditors = useAtComputer();
   const instrument = track?.instrument;
-  const instrumentEditorReady = track ? canOpenInstrumentEditor(track, missingDeviceIds) : false;
+  const instrumentEditorReady =
+    canOpenEditors && track ? canOpenInstrumentEditor(track, missingDeviceIds) : false;
 
   const openEditor = (deviceId: DeviceId) => {
     void api.openPluginEditor(owner, deviceId).catch((failure: unknown) => {
@@ -62,7 +64,8 @@ export function MixerEffectSlots({
         const missing =
           effect.source.type === 'vst3' &&
           (effect.source.disabledPlaceholder || missingDeviceIds.includes(effect.id));
-        const editorReady = effect.source.type === 'vst3' && !effect.bypassed && !missing;
+        const editorReady =
+          canOpenEditors && effect.source.type === 'vst3' && !effect.bypassed && !missing;
         return (
           <button
             key={effect.id}
@@ -80,7 +83,7 @@ export function MixerEffectSlots({
                 ? `${effect.name} (missing) — open Devices`
                 : effect.bypassed
                   ? `${effect.name} (bypassed) — open Devices`
-                  : effect.source.type === 'vst3'
+                  : editorReady
                     ? `Open ${effect.name} editor`
                     : `${effect.name} — open Devices`
             }

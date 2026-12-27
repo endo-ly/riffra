@@ -20,6 +20,7 @@ import {
   selectTrack,
   selectTrackColor,
   useActiveSession,
+  useAtComputer,
   useChangeHighlight,
   useInstrumentMidiInspection,
   useMirror,
@@ -52,6 +53,7 @@ const EMPTY_GHOSTS: MidiGhostNote[] = [];
 
 export const MidiEditorPanel = memo(function MidiEditorPanel() {
   const api = useSessionApi();
+  const canPreview = useAtComputer();
   const activeMidiClipId = useView((view) => view.workspace.lower.activeMidiClipId);
   const clip = useMirror((mirror) => selectMidiClip(mirror, activeMidiClipId));
   const { canonical, session } = useActiveSession();
@@ -199,7 +201,7 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
     clipId,
     trackId: clip?.trackId ?? null,
     previewEnabled,
-    previewAvailable: runtimeReady && playable,
+    previewAvailable: canPreview && runtimeReady && playable,
     velocity: lastUsedVelocity,
     timebase: arrangement.timebase,
     clipStartTick,
@@ -325,7 +327,7 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
         onVelocityCommit={editing.commitVelocity}
         previewEnabled={previewEnabled}
         previewAvailable={runtimeReady && playable}
-        onTogglePreview={() => setPreviewEnabled((enabled) => !enabled)}
+        onTogglePreview={canPreview ? () => setPreviewEnabled((enabled) => !enabled) : undefined}
         ghostsVisible={ghostsVisible}
         onToggleGhosts={() => setGhostsVisible((visible) => !visible)}
         onTimeZoom={stepHorizontalZoom}
@@ -352,8 +354,7 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
               rowHeight={rowHeight}
               laneHeight={laneHeight}
               instrumentSettings={instrumentSettings}
-              onNoteOn={previewNoteOn}
-              onNoteOff={previewNoteOff}
+              preview={canPreview ? { noteOn: previewNoteOn, noteOff: previewNoteOff } : null}
             />
             <NoteLane
               clip={clip}

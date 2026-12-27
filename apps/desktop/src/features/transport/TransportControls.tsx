@@ -5,6 +5,7 @@ import { formatClock, formatMusicalPosition, tickToMusicalPosition } from '@/mod
 import { TransportIcon } from './TransportIcon';
 import {
   useActiveSession,
+  useAtComputer,
   useMirror,
   useSessionActions,
   useSessionApi,
@@ -41,6 +42,7 @@ function PlayheadPosition({ timebase }: { timebase: ProjectTimebase }) {
 
 export function TransportControls() {
   const api = useSessionApi();
+  const canRecord = useAtComputer();
   const commit = useSessionCommand();
   const { canonical, session } = useActiveSession();
   const { work } = canonical;
@@ -148,17 +150,19 @@ export function TransportControls() {
             <TransportIcon name={playback.kind === 'pause' ? 'pause' : 'play'} />
           )}
         </button>
-        <button
-          type="button"
-          disabled={recordingCommandPending}
-          className={clsx(styles.recordButton, recordingActive && styles.active)}
-          aria-pressed={recordingActive}
-          onClick={() => void onToggleRecording()}
-          aria-label={recordingControlLabel}
-          title={recordingControlLabel}
-        >
-          <TransportIcon name="record" />
-        </button>
+        {canRecord && (
+          <button
+            type="button"
+            disabled={recordingCommandPending}
+            className={clsx(styles.recordButton, recordingActive && styles.active)}
+            aria-pressed={recordingActive}
+            onClick={() => void onToggleRecording()}
+            aria-label={recordingControlLabel}
+            title={recordingControlLabel}
+          >
+            <TransportIcon name="record" />
+          </button>
+        )}
       </div>
       <output className={styles.position} aria-label="Playhead position">
         <PlayheadPosition timebase={session.arrangement.timebase} />
@@ -236,25 +240,27 @@ export function TransportControls() {
         >
           <TransportIcon name="metronome" />
         </button>
-        <button
-          type="button"
-          className={clsx(styles.countInButton, work.countInBeats > 0 && styles.toggleActive)}
-          aria-pressed={work.countInBeats > 0}
-          aria-label={`Count-in: ${describeCountIn(work.countInBeats, session.arrangement.timebase)}`}
-          title={`Count-in: ${describeCountIn(work.countInBeats, session.arrangement.timebase)}`}
-          onClick={() =>
-            updateSettings({
-              countInBeats: nextCountInBeats(work.countInBeats, session.arrangement.timebase),
-            })
-          }
-        >
-          <TransportIcon name="countIn" />
-          {work.countInBeats > 0 && (
-            <span className={styles.countInBadge} aria-hidden="true">
-              {countInBadge(work.countInBeats, session.arrangement.timebase)}
-            </span>
-          )}
-        </button>
+        {canRecord && (
+          <button
+            type="button"
+            className={clsx(styles.countInButton, work.countInBeats > 0 && styles.toggleActive)}
+            aria-pressed={work.countInBeats > 0}
+            aria-label={`Count-in: ${describeCountIn(work.countInBeats, session.arrangement.timebase)}`}
+            title={`Count-in: ${describeCountIn(work.countInBeats, session.arrangement.timebase)}`}
+            onClick={() =>
+              updateSettings({
+                countInBeats: nextCountInBeats(work.countInBeats, session.arrangement.timebase),
+              })
+            }
+          >
+            <TransportIcon name="countIn" />
+            {work.countInBeats > 0 && (
+              <span className={styles.countInBadge} aria-hidden="true">
+                {countInBadge(work.countInBeats, session.arrangement.timebase)}
+              </span>
+            )}
+          </button>
+        )}
       </div>
       {metronomeMenu && (
         <ContextMenu

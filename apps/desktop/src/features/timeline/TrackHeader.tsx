@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { MonitoringState, TrackWork } from '@/model/generated';
-import { useChannelMixValue, useSessionApi } from '@/session';
+import { useAtComputer, useChannelMixValue, useSessionApi } from '@/session';
 import { asTrackId } from '@/model/ids';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
@@ -27,6 +27,7 @@ interface TrackHeaderProps extends TimelineTrackProps {
 
 export function TrackHeader(props: TrackHeaderProps) {
   const api = useSessionApi();
+  const canRecord = useAtComputer();
   const { trackWork } = props;
   const gain = useChannelMixValue(props.track, 'gainDb', { sessionId: props.sessionId });
   const pan = useChannelMixValue(props.track, 'pan', { sessionId: props.sessionId });
@@ -218,36 +219,44 @@ export function TrackHeader(props: TrackHeaderProps) {
           >
             S
           </button>
-          <button
-            className={`${styles.armButton} ${(pendingTrackValues.armed ?? trackWork.armed) ? styles.armActive : ''}`}
-            data-state={(pendingTrackValues.armed ?? trackWork.armed) ? 'active' : 'idle'}
-            aria-pressed={Boolean(pendingTrackValues.armed ?? trackWork.armed)}
-            aria-label={`${(pendingTrackValues.armed ?? trackWork.armed) ? 'Disarm' : 'Arm'} ${props.track.name} for recording`}
-            title={
-              (pendingTrackValues.armed ?? trackWork.armed)
-                ? 'Disarm for recording'
-                : 'Arm for recording'
-            }
-            onClick={() =>
-              commitTrackValue('armed', !(pendingTrackValues.armed ?? trackWork.armed))
-            }
-          >
-            R
-          </button>
-          {props.track.kind === 'audio' && (
-            <button
-              className={`${styles.monitoringButton} ${monitoringClass}`}
-              data-state={activeMonitoring}
-              aria-label={`Cycle input monitoring for ${props.track.name}`}
-              title={`Input monitoring: ${activeMonitoring.toUpperCase()} (click to cycle)`}
-              onClick={() => {
-                const next =
-                  activeMonitoring === 'off' ? 'auto' : activeMonitoring === 'auto' ? 'on' : 'off';
-                commitTrackValue('monitoring', next);
-              }}
-            >
-              {activeMonitoring === 'off' ? 'IN' : activeMonitoring === 'auto' ? 'A' : 'ON'}
-            </button>
+          {canRecord && (
+            <>
+              <button
+                className={`${styles.armButton} ${(pendingTrackValues.armed ?? trackWork.armed) ? styles.armActive : ''}`}
+                data-state={(pendingTrackValues.armed ?? trackWork.armed) ? 'active' : 'idle'}
+                aria-pressed={Boolean(pendingTrackValues.armed ?? trackWork.armed)}
+                aria-label={`${(pendingTrackValues.armed ?? trackWork.armed) ? 'Disarm' : 'Arm'} ${props.track.name} for recording`}
+                title={
+                  (pendingTrackValues.armed ?? trackWork.armed)
+                    ? 'Disarm for recording'
+                    : 'Arm for recording'
+                }
+                onClick={() =>
+                  commitTrackValue('armed', !(pendingTrackValues.armed ?? trackWork.armed))
+                }
+              >
+                R
+              </button>
+              {props.track.kind === 'audio' && (
+                <button
+                  className={`${styles.monitoringButton} ${monitoringClass}`}
+                  data-state={activeMonitoring}
+                  aria-label={`Cycle input monitoring for ${props.track.name}`}
+                  title={`Input monitoring: ${activeMonitoring.toUpperCase()} (click to cycle)`}
+                  onClick={() => {
+                    const next =
+                      activeMonitoring === 'off'
+                        ? 'auto'
+                        : activeMonitoring === 'auto'
+                          ? 'on'
+                          : 'off';
+                    commitTrackValue('monitoring', next);
+                  }}
+                >
+                  {activeMonitoring === 'off' ? 'IN' : activeMonitoring === 'auto' ? 'A' : 'ON'}
+                </button>
+              )}
+            </>
           )}
         </div>
         <div className={styles.trackTrailing}>

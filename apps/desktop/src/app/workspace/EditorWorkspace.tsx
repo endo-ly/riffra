@@ -4,6 +4,7 @@ import {
   selectHostReady,
   selectRuntimeReady,
   selectTrack,
+  useAtComputer,
   useMirror,
   useMissingDeviceIds,
   useView,
@@ -18,6 +19,7 @@ import styles from './EditorWorkspace.module.css';
 
 export function EditorWorkspace({ onOpenMixdown }: { onOpenMixdown: () => void }) {
   const workspaceRef = useRef<HTMLElement>(null);
+  const atComputer = useAtComputer();
   const focusedTrackId = useView((view) => view.workspace.focusedTrackId);
   const playSurfaceOpen = useView(
     ({ workspace }) => workspace.lower.view === 'playSurface' && !workspace.lower.collapsed,
@@ -33,7 +35,7 @@ export function EditorWorkspace({ onOpenMixdown }: { onOpenMixdown: () => void }
     playable,
     surfaceOpen: playSurfaceOpen,
   });
-  useWorkspaceShortcuts(livePlay.toggleComputerKeyboard);
+  useWorkspaceShortcuts(atComputer ? livePlay.toggleComputerKeyboard : null);
   return (
     <section
       ref={workspaceRef}
@@ -42,7 +44,7 @@ export function EditorWorkspace({ onOpenMixdown }: { onOpenMixdown: () => void }
       data-arrange-workspace
       style={{ '--header-width': `${TRACK_HEADER_WIDTH}px` } as CSSProperties}
     >
-      <TimelineView toolbarAccessory={<LiveInputToggle play={livePlay} />} />
+      <TimelineView toolbarAccessory={atComputer && <LiveInputToggle play={livePlay} />} />
       <WorkspaceLowerArea
         play={livePlay}
         workspaceRef={workspaceRef}

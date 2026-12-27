@@ -31,7 +31,8 @@ interface BrowserItemActionOptions {
   previewInstrument(item: InstrumentLibraryItem): void;
   previewRecording(item: RecordingAsset): void;
   previewAsset(item: LibraryAsset): void;
-  openPlugin(item: PluginEntry): void;
+  /** `null` where a plug-in window cannot open. */
+  openPlugin: ((item: PluginEntry) => void) | null;
 }
 
 export function placementFor(
@@ -81,16 +82,23 @@ export function actionFor(
         pending: false,
         run: () => options.previewAsset(item.asset),
       };
-    case 'plugin':
+    case 'plugin': {
       // A VST3 opens like its standalone application instead of previewing.
-      if (item.plugin.scanState !== 'validated' || item.plugin.role === null || options.safeMode)
+      const { openPlugin } = options;
+      if (
+        !openPlugin ||
+        item.plugin.scanState !== 'validated' ||
+        item.plugin.role === null ||
+        options.safeMode
+      )
         return null;
       return {
         label: 'Open',
         icon: 'maximize',
         active: false,
         pending: false,
-        run: () => options.openPlugin(item.plugin),
+        run: () => openPlugin(item.plugin),
       };
+    }
   }
 }

@@ -15,10 +15,12 @@ import type { SessionStore } from '../store';
 import type { SessionCommit } from './commit';
 
 /**
- * Runs a Score operation, asking the user for the instrument definitions it
- * reports as missing. Resolves to `null` when the user cancels the choice.
+ * Runs a Score operation, asking the user at the computer for the instrument
+ * definitions it reports as missing. Resolves to `null` when the user cancels
+ * the choice.
  */
 async function withScoreBindings<T>(
+  api: NativeApi,
   operation: (bindings: Record<string, string>) => Promise<T>,
 ): Promise<T | null> {
   const bindings: Record<string, string> = {};
@@ -27,6 +29,7 @@ async function withScoreBindings<T>(
   } catch (error) {
     const details = error instanceof NativeCommandError ? error.details : undefined;
     if (
+      !api.atComputer ||
       typeof details !== 'object' ||
       details === null ||
       !('kind' in details) ||
@@ -188,14 +191,14 @@ export function createProjectActions(api: NativeApi, store: SessionStore, commit
       const path = await openScoreYaml().catch(reportDialogFailure);
       if (!path) return;
       await switchProject(
-        () => withScoreBindings((bindings) => api.importScore(path, bindings)),
+        () => withScoreBindings(api, (bindings) => api.importScore(path, bindings)),
         'Score import',
       );
     },
     async rebuildScore(options?: { path?: string }): Promise<ScoreRebuild | null> {
       const { hostScope } = mirror();
       try {
-        const rebuilt = await withScoreBindings((bindings) =>
+        const rebuilt = await withScoreBindings(api, (bindings) =>
           api.rebuildScore(options?.path, bindings),
         );
         if (!rebuilt || !sameHost(hostScope)) return null;

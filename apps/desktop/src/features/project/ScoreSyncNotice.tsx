@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
 import { openScoreYaml } from '@/native/dialog';
 import { notify } from '@/shared/notify';
-import { selectCanonical, selectHostReady, useMirror, useSessionActions } from '@/session';
+import {
+  selectCanonical,
+  selectHostReady,
+  useAtComputer,
+  useMirror,
+  useSessionActions,
+} from '@/session';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { Notice } from '@/shared/ui/message/Notice';
 import styles from './ScoreSyncNotice.module.css';
@@ -23,6 +29,7 @@ const DIVERGED_NOTICES = {
 } as const;
 
 export function ScoreSyncNotice() {
+  const atComputer = useAtComputer();
   const scoreSync = useMirror((mirror) => mirror.scoreSync);
   const headFromScore = useMirror(
     (mirror) => selectCanonical(mirror)?.history.head.origin === 'scoreFile',
@@ -73,7 +80,9 @@ export function ScoreSyncNotice() {
         message={`${scoreSync.path ? `${scoreSync.path} could not be applied. ` : ''}The Project keeps its last successful sync.`}
         actions={[
           { label: 'Retry', onClick: () => void rebuild(), disabled },
-          { label: 'Link another Score…', onClick: () => void relink(), disabled },
+          ...(atComputer
+            ? [{ label: 'Link another Score…', onClick: () => void relink(), disabled }]
+            : []),
         ]}
         details={
           diagnostics.length > 0

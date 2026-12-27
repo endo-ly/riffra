@@ -4,6 +4,7 @@ import type { HostConnectionState, ProjectSummary } from '@/model/generated';
 import {
   selectHostConnecting,
   selectProjectState,
+  useAtComputer,
   useMirror,
   useSessionActions,
   useSessionSnapshot,
@@ -36,6 +37,7 @@ const PROJECT_ORDERS: Record<ProjectOrder, (a: ProjectSummary, b: ProjectSummary
 export function ProjectHostSelector() {
   const { host, project } = useSessionActions();
   const snapshot = useSessionSnapshot();
+  const atComputer = useAtComputer();
   const state = useMirror((mirror) => mirror.hostConnection);
   const reconnecting = useMirror((mirror) => mirror.hostReconnecting);
   const connecting = useMirror(selectHostConnecting);
@@ -252,18 +254,20 @@ export function ProjectHostSelector() {
               }
             }}
           />
-          <button
-            type="button"
-            className={controls.smallButton}
-            disabled={projectActionsDisabled}
-            onClick={() => {
-              onExportProject();
-              close();
-            }}
-          >
-            <Icon name="export" />
-            Export…
-          </button>
+          {atComputer && (
+            <button
+              type="button"
+              className={controls.smallButton}
+              disabled={projectActionsDisabled}
+              onClick={() => {
+                onExportProject();
+                close();
+              }}
+            >
+              <Icon name="export" />
+              Export…
+            </button>
+          )}
         </div>
         <span className={styles.meta}>
           Auto-saved
@@ -352,31 +356,35 @@ export function ProjectHostSelector() {
           <Icon name="plus" />
           New Project
         </button>
-        <button
-          type="button"
-          className={controls.smallButton}
-          disabled={projectActionsDisabled}
-          onClick={() => {
-            onImportProject();
-            close();
-          }}
-        >
-          <Icon name="import" />
-          Import…
-        </button>
-        <button
-          type="button"
-          className={controls.smallButton}
-          title="Import Score YAML"
-          disabled={projectActionsDisabled}
-          onClick={() => {
-            onImportScore();
-            close();
-          }}
-        >
-          <Icon name="import" />
-          Score YAML…
-        </button>
+        {atComputer && (
+          <>
+            <button
+              type="button"
+              className={controls.smallButton}
+              disabled={projectActionsDisabled}
+              onClick={() => {
+                onImportProject();
+                close();
+              }}
+            >
+              <Icon name="import" />
+              Import…
+            </button>
+            <button
+              type="button"
+              className={controls.smallButton}
+              title="Import Score YAML"
+              disabled={projectActionsDisabled}
+              onClick={() => {
+                onImportScore();
+                close();
+              }}
+            >
+              <Icon name="import" />
+              Score YAML…
+            </button>
+          </>
+        )}
       </div>
     </>
   );

@@ -6,6 +6,7 @@ import {
   selectHostReady,
   selectShowcaseClean,
   useActiveSession,
+  useAtComputer,
   useMirror,
   useSessionActions,
   useSessionCommand,
@@ -108,6 +109,7 @@ function SessionShell({
 }: SessionShellProps) {
   const session = useActiveSession((active) => active.session);
   const work = useActiveSession((active) => active.canonical.work);
+  const atComputer = useAtComputer();
   const hostConnected = useMirror(selectHostReady);
   const viewMode = useView((view) => view.workspace.viewMode);
   const clean = useView(selectShowcaseClean);
@@ -144,30 +146,34 @@ function SessionShell({
           },
         ]
       : []),
-    {
-      section: 'PROJECT',
-      label: 'Import Project…',
-      description: 'Import a .riffra project package',
-      run: () => void project.importPackage(),
-    },
-    {
-      section: 'PROJECT',
-      label: 'Export Project…',
-      description: 'Save a .riffra project package',
-      run: () => void project.exportPackage(),
-    },
-    {
-      section: 'SETTINGS',
-      label: 'Check for Updates',
-      description: 'Check GitHub Releases for a newer Riffra',
-      run: () => void appUpdate.checkNow(),
-    },
-    {
-      section: 'SETTINGS',
-      label: 'Audio Settings',
-      description: 'Configure driver and Windows devices',
-      run: () => onAudioSettingsOpenChange(true),
-    },
+    ...(atComputer
+      ? [
+          {
+            section: 'PROJECT',
+            label: 'Import Project…',
+            description: 'Import a .riffra project package',
+            run: () => void project.importPackage(),
+          },
+          {
+            section: 'PROJECT',
+            label: 'Export Project…',
+            description: 'Save a .riffra project package',
+            run: () => void project.exportPackage(),
+          },
+          {
+            section: 'SETTINGS',
+            label: 'Check for Updates',
+            description: 'Check GitHub Releases for a newer Riffra',
+            run: () => void appUpdate.checkNow(),
+          },
+          {
+            section: 'SETTINGS',
+            label: 'Audio Settings',
+            description: 'Configure driver and Windows devices',
+            run: () => onAudioSettingsOpenChange(true),
+          },
+        ]
+      : []),
   ];
   return (
     <main className={clsx(shellStyles.appShell, clean && shellStyles.clean)}>

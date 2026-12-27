@@ -1,5 +1,6 @@
 import { AuditionNotice } from './AuditionNotice';
 import { BackgroundJobNotice } from './BackgroundJobNotice';
+import { OutputSilencedNotice } from './OutputSilencedNotice';
 import { PreviewModeNotice } from './PreviewModeNotice';
 import { PlaybackNotice } from './PlaybackNotice';
 import { SafeModeNotice } from './SafeModeNotice';
@@ -22,6 +23,7 @@ export function NoticeBar() {
       <MissingDependenciesNotice />
       <SafeModeNotice />
       <RecoveryNotice />
+      <OutputSilencedNotice />
       <BackgroundJobNotice />
       <UpdateNotice />
       <PreviewModeNotice />
