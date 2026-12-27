@@ -37,6 +37,8 @@ public:
     void reportEvent(const SidecarEventSpec& event);
 
 private:
+    void stopRecording();
+
     ProtocolOutput protocolOutput;
     juce::AudioFormatManager formatManager;
     TimelineEngine timelineEngine;

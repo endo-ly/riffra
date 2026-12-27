@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <thread>
 
@@ -30,7 +32,7 @@ TEST(AudioDeviceControllerTest, DeviceLossRequiresFaultOnlyOutsideTransition) {
     EXPECT_FALSE(AudioDeviceController::requiresFaultForState(true, false));
 }
 
-TEST(AudioDeviceControllerTest, DeviceStopHandlerCanFinalizeRecordingAsynchronously) {
+TEST(AudioDeviceControllerTest, RecordingStopWaitsForAReopenedDeviceWithoutBlockingItsCaller) {
     // Arrange
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
@@ -57,21 +59,30 @@ TEST(AudioDeviceControllerTest, DeviceStopHandlerCanFinalizeRecordingAsynchronou
                           context);
 
     bool handlerCalled = false;
-    std::thread deferredStop;
     OutputTap outputTap;
-    AudioDeviceCallback callback(pipeline, outputTap, [&] {
-        handlerCalled = true;
-        deferredStop = std::thread([&pipeline] {
-            juce::String ignored;
-            (void)pipeline.recording().stop(ignored);
-        });
-    });
+    AudioDeviceCallback callback(pipeline, outputTap, [&] { handlerCalled = true; });
 
     // Act
     callback.audioDeviceStopped();
     ASSERT_TRUE(handlerCalled);
-    ASSERT_TRUE(deferredStop.joinable());
-    deferredStop.join();
+    // The device reopens but runs no block yet, so the stop has to wait for one.
+    timeline.setRealtimeOwner(RealtimeOwner::audio);
+    const auto closeDevice =
+        juce::ScopeGuard([&] { timeline.setRealtimeOwner(RealtimeOwner::control); });
+    bool cancelCountIn = false;
+    ASSERT_EQ(pipeline.recording().requestStopAsync(cancelCountIn, error),
+              RealtimeRequest::accepted);
+    ASSERT_FALSE(pipeline.recording().waitForStopCompletion(std::chrono::milliseconds(20)));
+    std::atomic<bool> running{true};
+    std::thread deviceThread([&] {
+        while (running.load())
+            pipeline.processBlock(inputs.data(), 1, outputs.data(), 1,
+                                  static_cast<int>(input.size()), context);
+    });
+    const auto stopped = pipeline.recording().waitForStopCompletion(std::chrono::seconds(5));
+    running.store(false);
+    deviceThread.join();
+    ASSERT_TRUE(stopped);
 
     // Assert
     ASSERT_NE(detached, nullptr);
