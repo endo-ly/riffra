@@ -14,7 +14,9 @@ import { asRecordingSessionId } from '@/model/ids';
 import { errorText } from '@/shared/errors';
 import {
   selectHostReady,
+  useAtComputer,
   useMirror,
+  useSessionActions,
   useSessionApi,
   useSessionCommand,
   useSessionSnapshot,
@@ -129,6 +131,8 @@ function RecordingTakes({
   onSelectRecordingSession: (id: RecordingSessionId) => void;
 }) {
   const api = useSessionApi();
+  const canRecord = useAtComputer();
+  const { withListening } = useSessionActions().listening;
   const sessionCommit = useSessionCommand();
   const snapshot = useSessionSnapshot();
   const previewing = useMirror((mirror) => mirror.audioStatus.previewing);
@@ -199,14 +203,12 @@ function RecordingTakes({
 
     resetAudition();
     const requestId = auditionRequest.current;
-    const operation = stopNativeAudition().then(() => {
+    const operation = withListening(async () => {
+      await stopNativeAudition();
       if (auditionRequest.current !== requestId) return null;
       if (take.rawAudio && take.processedAudio) {
-        return api
-          .startTakeComparison(take.id)
-          .then((status) =>
-            variant === 'processed' ? api.switchTakeComparisonVariant('processed') : status,
-          );
+        const status = await api.startTakeComparison(take.id);
+        return variant === 'processed' ? api.switchTakeComparisonVariant('processed') : status;
       }
       return api.previewAsset(source.assetId, {
         startMs: (source.sourceStartSample / source.sampleRate) * 1000,
@@ -248,16 +250,20 @@ function RecordingTakes({
     <section className={sharedStyles.section} aria-label="Recording takes">
       <header className={sharedStyles.sectionHeader}>
         <strong>TAKES</strong>
-        <button
-          className={styles.headerAction}
-          type="button"
-          disabled={!canRecordAnotherTake}
-          aria-label="Record another take"
-          aria-busy={props.recordingCommandPending}
-          onClick={startAnotherTake}
-        >
-          {props.recordingActive || props.recordingCommandPending ? 'Recording…' : 'Record another'}
-        </button>
+        {canRecord && (
+          <button
+            className={styles.headerAction}
+            type="button"
+            disabled={!canRecordAnotherTake}
+            aria-label="Record another take"
+            aria-busy={props.recordingCommandPending}
+            onClick={startAnotherTake}
+          >
+            {props.recordingActive || props.recordingCommandPending
+              ? 'Recording…'
+              : 'Record another'}
+          </button>
+        )}
       </header>
 
       {context.sessions.length > 1 && (

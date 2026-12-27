@@ -1,9 +1,10 @@
-import { TOKENS } from './tokens';
+import { TOKENS, type TimelineMeasures } from './tokens';
 
 /** The visible time range of the scrolling timeline and its mapping to canvas X. */
 export interface TimeAxis {
   /** Canvas X where the time area starts, right of the gutter. */
   left: number;
+  measures: TimelineMeasures;
   width: number;
   startSec: number;
   endSec: number;
@@ -13,13 +14,19 @@ export interface TimeAxis {
 }
 
 /** Creates the time axis that keeps `timeSec` at the playhead ratio. */
-export function createTimeAxis(left: number, canvasWidth: number, timeSec: number): TimeAxis {
-  const { windowSec, playheadRatio } = TOKENS.timeline;
+export function createTimeAxis(
+  measures: TimelineMeasures,
+  canvasWidth: number,
+  timeSec: number,
+): TimeAxis {
+  const { playheadRatio } = TOKENS.timeline;
+  const { windowSec, gutterWidth: left } = measures;
   const width = Math.max(1, canvasWidth - left);
   const startSec = timeSec - windowSec * playheadRatio;
   const pxPerSec = width / windowSec;
   return {
     left,
+    measures,
     width,
     startSec,
     endSec: startSec + windowSec,

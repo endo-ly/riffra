@@ -22,6 +22,7 @@ import {
 } from '@/session';
 import { ownerSelection, selectionOwner, type EditorSelection } from '@/model/editor-selection';
 import { isNativeEffect, resolveDeviceTarget } from '@/model/device-target';
+import { currentInstrumentItem } from '@/model/instrument-library';
 import { DeviceParameterEditor } from './DeviceParameterEditor';
 import { NativeEffectParameterEditor } from './NativeEffectParameterEditor';
 import { DeviceChain } from './DeviceChain';
@@ -91,16 +92,7 @@ function DevicesPanelContent() {
   const defaultDeviceId = track?.instrument?.id ?? target?.effects[0]?.id ?? null;
   const [selectedDeviceId, setSelectedDeviceId] = useState<DeviceId | null>(defaultDeviceId);
   const [error, setError] = useState<string | null>(null);
-  const instrumentLibraryItem =
-    track?.instrument?.source.type === 'internal'
-      ? instruments.find((item) => {
-          const resource = track.instrument?.source;
-          if (resource?.type !== 'internal') return false;
-          return resource.resource.type === 'builtInPreset'
-            ? item.presetId === resource.resource.presetId
-            : item.id === resource.resource.instrumentId;
-        })
-      : undefined;
+  const instrumentLibraryItem = track ? currentInstrumentItem(track, instruments) : null;
   const effectiveSelectedDeviceId =
     selectedDeviceId &&
     (track?.instrument?.id === selectedDeviceId ||

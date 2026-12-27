@@ -42,6 +42,7 @@ export function audioStatusEqual(a: AudioStatus, b: AudioStatus): boolean {
   return (
     a.state === b.state &&
     a.muteReasons === b.muteReasons &&
+    a.deviceSilenced === b.deviceSilenced &&
     a.driver === b.driver &&
     a.inputDevice === b.inputDevice &&
     a.inputChannel === b.inputChannel &&

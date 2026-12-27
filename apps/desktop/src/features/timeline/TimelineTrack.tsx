@@ -15,7 +15,7 @@ import {
   trackLaneHeight,
   type TrackSize,
 } from '@/features/timeline/model/timeline-layout';
-import { selectTrackWork, useMirror } from '@/session';
+import { selectTrackInaudible, selectTrackWork, useMirror } from '@/session';
 import { resolveTrackColor } from '@/model/track-color';
 import { TrackHeader } from './TrackHeader';
 import { TrackLane } from './TrackLane';
@@ -31,8 +31,6 @@ export interface TimelineTrackProps {
   selectedClipIds: ReadonlySet<ClipId>;
   selected: boolean;
   focused: boolean;
-  /** Whether any track in the session is soloed, which silences the others. */
-  soloActive: boolean;
   unavailableClipIds: ReadonlySet<ClipId>;
   timelineWidth: number;
   pixelsPerTick: number;
@@ -72,8 +70,8 @@ export interface TimelineTrackProps {
 export const TimelineTrack = memo(function TimelineTrack(props: TimelineTrackProps) {
   const { track, clips, timebase, trackSize } = props;
   const trackWork = useMirror((mirror) => selectTrackWork(mirror, track.id));
+  const inaudible = useMirror((mirror) => selectTrackInaudible(mirror, track.id));
   const timeline = useMemo(() => buildTrackTimeline(clips, timebase), [clips, timebase]);
-  const inaudible = trackWork.muted || (props.soloActive && !trackWork.solo);
   return (
     <div
       className={styles.trackRow}

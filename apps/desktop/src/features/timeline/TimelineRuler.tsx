@@ -5,9 +5,9 @@ import type {
   TimelineLoopRange,
   TimelinePunchRange,
 } from '@/model/generated';
+import { rulerBars } from '@/features/timeline/model/ruler-bars';
 import { timelineGridDensity, TRACK_HEADER_WIDTH } from '@/features/timeline/model/timeline-layout';
 import { formatClock } from '@/model/time-format';
-import { meterSegment } from '@/model/timebase';
 import { usePointerGesture } from '@/shared/hooks/usePointerGesture';
 import styles from './TimelineRuler.module.css';
 
@@ -43,34 +43,10 @@ interface TimelineRulerProps {
 
 export const TimelineRuler = memo(function TimelineRuler(props: TimelineRulerProps) {
   const startGesture = usePointerGesture();
-  const bars = useMemo(() => {
-    const bars: {
-      tick: number;
-      bar: number;
-      end: number;
-      beatTicks: number;
-      numerator: number;
-    }[] = [];
-    for (let tick = 0; tick < props.timelineTicks;) {
-      const meter = meterSegment(props.timebase, { tick });
-      const length = meter.beatTicks * meter.numerator;
-      const nextChange = props.timebase.timeSignatureChanges.find(
-        (change) =>
-          change.tick > tick &&
-          (change.numerator !== meter.numerator || change.denominator !== meter.denominator),
-      );
-      const end = Math.min(tick + length, nextChange?.tick ?? Infinity, props.timelineTicks);
-      bars.push({
-        tick,
-        bar: meter.firstBar + Math.floor((tick - meter.tick) / length),
-        end,
-        beatTicks: meter.beatTicks,
-        numerator: meter.numerator,
-      });
-      tick = end;
-    }
-    return bars;
-  }, [props.timebase, props.timelineTicks]);
+  const bars = useMemo(
+    () => rulerBars(props.timebase, props.timelineTicks),
+    [props.timebase, props.timelineTicks],
+  );
   const density = timelineGridDensity(props.timebase, props.pixelsPerTick);
   return (
     <>

@@ -1,18 +1,14 @@
 import { useMemo, useState } from 'react';
-import { rescaleTick } from '@/model/timebase';
-import { tickToMusicalPosition } from '@/model/time-format';
 import {
   historyDiffTarget,
   useActiveSession,
   useMirror,
   useSessionActions,
-  useSessionApi,
-  useSessionCommand,
   useSessionQuery,
   useView,
 } from '@/session';
-import { resolveHistorySelection } from '@/model/revision-rows';
-import type { ChangeGroup, HistoryDiff, TickRange } from '@/model/generated';
+import { rangeInSessionTicks, resolveHistorySelection } from '@/model/revision-rows';
+import type { ChangeGroup, TickRange } from '@/model/generated';
 import { ChangeList } from './ChangeList';
 import { CompareBar } from './CompareBar';
 import styles from './History.module.css';
@@ -27,21 +23,13 @@ interface Comparison {
   range: TickRange;
 }
 
-function rangeInSessionTicks(group: ChangeGroup, diff: HistoryDiff, sessionPpq: number): TickRange {
-  const startTick = Math.max(0, rescaleTick(group.range.startTick, diff.ppq, sessionPpq));
-  const endTick = Math.max(startTick + 1, rescaleTick(group.range.endTick, diff.ppq, sessionPpq));
-  return { startTick, endTick };
-}
-
 export function HistoryPanel() {
-  const api = useSessionApi();
   const { session, canonical } = useActiveSession();
   const headNumber = canonical.history.head.number;
   const { unreflected } = canonical.history;
-  const commit = useSessionCommand();
-  const { history, transport } = useSessionActions();
-  const { seek, play } = transport;
-  const { selectRow, toggleRun, selectGroup, restore, startAudition, stopAudition } = history;
+  const { history } = useSessionActions();
+  const { selectRow, toggleRun, selectGroup, restore, startAudition, stopAudition, playRange } =
+    history;
   const audition = useMirror((mirror) => mirror.audition);
   const restoring = useMirror((mirror) => mirror.historyRestoring);
   const { expandedRuns, selectedRowId, selectedGroupIndex } = useView((view) => view.historyUi);
@@ -56,23 +44,11 @@ export function HistoryPanel() {
   const [storedComparison, setComparison] = useState<Comparison | null>(null);
   const comparison = storedComparison?.head === headNumber ? storedComparison : null;
 
-  const playCurrentRange = async ({ startTick, endTick }: TickRange) => {
-    if (audition.state !== 'idle') await stopAudition();
-    const start = tickToMusicalPosition(startTick, session.arrangement.timebase);
-    const end = tickToMusicalPosition(endTick, session.arrangement.timebase);
-    const updated = await commit(api.updateTimelineLoopRange(true, start, end));
-    if (!updated) return;
-    await seek(startTick);
-    await play();
-  };
-
   const listenToGroup = async (group: ChangeGroup, index: number) => {
     if (!activeDiff) return;
     selectGroup(index);
     setComparison(null);
-    await playCurrentRange(
-      rangeInSessionTicks(group, activeDiff, session.arrangement.timebase.ppq),
-    );
+    await playRange(rangeInSessionTicks(group, activeDiff, session.arrangement.timebase.ppq));
   };
 
   const compareGroup = (group: ChangeGroup, index: number) => {
@@ -80,7 +56,7 @@ export function HistoryPanel() {
     selectGroup(index);
     const range = rangeInSessionTicks(group, activeDiff, session.arrangement.timebase.ppq);
     setComparison({ head: headNumber, from: activeDiff.from.number, range });
-    void playCurrentRange(range);
+    void playRange(range);
   };
 
   return (

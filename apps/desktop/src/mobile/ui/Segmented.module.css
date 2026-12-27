@@ -1,0 +1,44 @@
+/* The well and the segments are drawn lower than the buttons, which stay tall enough for a finger. */
+.segmented {
+  --inset: 3px;
+  --well-height: 36px;
+  position: relative;
+  height: 44px;
+  display: grid;
+  grid-auto-columns: minmax(max-content, 1fr);
+  grid-auto-flow: column;
+  padding: 0 var(--inset);
+}
+
+.segmented::before {
+  content: '';
+  position: absolute;
+  inset: calc((100% - var(--well-height)) / 2) 0;
+  background: var(--color-bg-app);
+  border-radius: calc(var(--radius-md) + var(--inset));
+}
+
+.segmented button {
+  position: relative;
+  height: 100%;
+  display: grid;
+  align-items: center;
+  padding: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-emphasis);
+  font-weight: 500;
+  background: transparent;
+}
+
+.segmented span {
+  height: calc(var(--well-height) - 2 * var(--inset));
+  display: grid;
+  place-items: center;
+  padding: 0 var(--space-2-5);
+  border-radius: var(--radius-md);
+}
+
+.segmented button[aria-pressed='true'] span {
+  color: var(--color-text-strong);
+  background: color-mix(in srgb, var(--color-accent) 22%, var(--color-bg-surface-raised));
+}

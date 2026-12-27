@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { AudioAnalysis, AudioClip } from '@/model/generated';
-import styles from './TimelineClip.module.css';
+import styles from './ClipContent.module.css';
 
 export function AudioWaveform({
   analysis,

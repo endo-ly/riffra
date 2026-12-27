@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import type { ClipId, AudioAnalysis, AudioClip, ProjectTimebase } from '@/model/generated';
-import { AudioWaveform } from './AudioWaveform';
+import { AudioWaveform } from './content/AudioWaveform';
 import { clipDurationTicks } from '@/model/clip-time';
 import styles from './TimelineClip.module.css';
 

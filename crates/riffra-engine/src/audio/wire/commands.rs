@@ -157,6 +157,11 @@ pub(crate) enum EphemeralCommand {
         count_in_beats: u8,
     },
     StopArrangeRecording,
+    OpenOutputTap {
+        silence_device: bool,
+        listener_generation: u64,
+    },
+    CloseOutputTap,
 }
 
 /// Side-effect-free native reads.
@@ -306,7 +311,9 @@ impl EphemeralCommand {
             | Self::SwitchTakeComparisonVariant { .. }
             | Self::StopTakeComparison
             | Self::StartArrangeRecording { .. }
-            | Self::StopArrangeRecording => ExpectedResponse::AudioStatus,
+            | Self::StopArrangeRecording
+            | Self::OpenOutputTap { .. }
+            | Self::CloseOutputTap => ExpectedResponse::AudioStatus,
             Self::SendTrackMidi { .. } | Self::PanicTrackMidi { .. } => ExpectedResponse::MidiAck,
             Self::PreviewChannelMix { .. }
             | Self::PreviewSendLevel { .. }

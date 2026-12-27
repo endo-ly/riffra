@@ -1,9 +1,11 @@
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -79,6 +81,22 @@ function stageShowcaseResources() {
   for (const [source, name] of files) {
     copyFileSync(join(repositoryRoot, source), join(showcaseRoot, name));
   }
+}
+
+/**
+ * Builds the web app and stages its static files as the
+ * "riffra-resources/web" resource the web gateway serves.
+ */
+function stageWebResources() {
+  execSync('npm run build:web --workspace @riffra/desktop', {
+    cwd: repositoryRoot,
+    stdio: 'inherit',
+  });
+  const webRoot = join(resourcesRoot, 'web');
+  rmSync(webRoot, { recursive: true, force: true });
+  cpSync(join(repositoryRoot, 'apps/desktop/build/web'), webRoot, {
+    recursive: true,
+  });
 }
 
 function sidecarPaths(targetTriple) {
@@ -327,6 +345,7 @@ function main() {
   const targetTriple = getRustHostTriple();
   stageRiffraCli({ configuration: 'dev' });
   stageShowcaseResources();
+  stageWebResources();
   const inputFingerprint = nativeInputFingerprint();
   const resources = inspectResources();
   const sidecars = inspectSidecars({ targetTriple, inputFingerprint });

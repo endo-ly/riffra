@@ -59,6 +59,11 @@ export function useSessionApi(): NativeApi {
   return useSessionContext().api;
 }
 
+/** Whether operations that need the computer itself are available on this client. */
+export function useAtComputer(): boolean {
+  return useSessionContext().api.atComputer;
+}
+
 /** A stable reader of the latest state, for event handlers and teardown. */
 export function useSessionSnapshot(): () => {
   readonly mirror: HostMirrorState;

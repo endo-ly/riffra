@@ -5,9 +5,9 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import App from '@/app/App';
 import { createSession } from '@/session/session-context';
 import { bindSessionRuntime } from '@/session/runtime';
+import { renderDesktopApp } from '@/test/support/desktop-app';
 import {
   createFakeNativeApi,
   type FakeNativeApi,
@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 async function renderApp(api: FakeNativeApi) {
-  render(<App api={api} />);
+  renderDesktopApp(api);
   await waitFor(() => expect(screen.getByRole('main')).toBeInTheDocument());
 }
 
@@ -97,7 +97,7 @@ describe('App native boundary', () => {
     const api = createFakeNativeApi({
       failures: { bootstrap: new Error('Host bootstrap failed') },
     });
-    render(<App api={api} />);
+    renderDesktopApp(api);
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent('Host bootstrap failed'),

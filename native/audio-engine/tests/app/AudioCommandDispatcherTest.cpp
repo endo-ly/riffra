@@ -23,8 +23,10 @@
 #endif
 
 #include "app/AudioCommandDispatcher.h"
+#include "app/OutputTapPublisher.h"
 #include "device/AudioDeviceController.h"
 #include "device/MidiInputService.h"
+#include "device/OutputTap.h"
 #include "plugins/PluginEditorHost.h"
 #include "protocol/AudioProtocol.h"
 #include "support/AudioRenderPipelineTestPeer.h"
@@ -198,7 +200,8 @@ TEST(AudioCommandDispatcherTest, CommitAcknowledgesAndRetainsDeferredEditorUntil
     juce::AudioFormatManager formats;
     TimelineEngine timeline;
     AudioRenderPipeline pipeline(timeline);
-    AudioDeviceController deviceController(pipeline);
+    OutputTap outputTap;
+    AudioDeviceController deviceController(pipeline, outputTap);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor lifecycle;
     ProtocolOutput protocolOutput;
@@ -214,8 +217,9 @@ TEST(AudioCommandDispatcherTest, CommitAcknowledgesAndRetainsDeferredEditorUntil
     });
     ASSERT_TRUE(editor->open(error)) << error;
     rack->beginAutomationRead();
-    AudioCommandDispatcher dispatcher(
-        {formats, timeline, pipeline, deviceController, midiInputs, lifecycle, protocolOutput});
+    OutputTapPublisher outputTapPublisher(outputTap, timeline, protocolOutput);
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, outputTap, outputTapPublisher,
+                                       deviceController, midiInputs, lifecycle, protocolOutput});
     AudioCommandDispatcherTestPeer::setTrackPluginEditor(dispatcher, editor, {},
                                                          juce::String("old-device"));
     ASSERT_EQ(timeline.loadSnapshot(makeTestSnapshot(), formats, 48'000.0, 32, error, false),
@@ -263,13 +267,15 @@ TEST(AudioCommandDispatcherTest, RigProjectionKeepsReusedEditorAndClosesRebuiltE
     juce::AudioFormatManager formats;
     TimelineEngine timeline;
     AudioRenderPipeline pipeline(timeline);
-    AudioDeviceController deviceController(pipeline);
+    OutputTap outputTap;
+    AudioDeviceController deviceController(pipeline, outputTap);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor lifecycle;
     ProtocolOutput protocolOutput;
     AudioRenderPipelineTestPeer::prepare(pipeline, 48'000.0, 32);
-    AudioCommandDispatcher dispatcher(
-        {formats, timeline, pipeline, deviceController, midiInputs, lifecycle, protocolOutput});
+    OutputTapPublisher outputTapPublisher(outputTap, timeline, protocolOutput);
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, outputTap, outputTapPublisher,
+                                       deviceController, midiInputs, lifecycle, protocolOutput});
     std::uint64_t requestId = 0;
     std::atomic<bool> answered{false};
     std::shared_ptr<LivePluginRack> prepared;
@@ -366,14 +372,16 @@ TEST(AudioCommandDispatcherTest, LanesSeparateSerializedWorkFromImmediateCommand
     juce::AudioFormatManager formats;
     TimelineEngine timeline;
     AudioRenderPipeline pipeline(timeline);
-    AudioDeviceController deviceController(pipeline);
+    OutputTap outputTap;
+    AudioDeviceController deviceController(pipeline, outputTap);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     juce::WaitableEvent loadStarted;
     juce::WaitableEvent releaseLoad;
     RuntimeLifecycleExecutor lifecycle;
     ProtocolOutput protocolOutput;
-    AudioCommandDispatcher dispatcher(
-        {formats, timeline, pipeline, deviceController, midiInputs, lifecycle, protocolOutput});
+    OutputTapPublisher outputTapPublisher(outputTap, timeline, protocolOutput);
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, outputTap, outputTapPublisher,
+                                       deviceController, midiInputs, lifecycle, protocolOutput});
     ASSERT_TRUE(lifecycle.submitLoad([&] {
         loadStarted.signal();
         releaseLoad.wait(5000);
@@ -419,12 +427,15 @@ TEST(AudioCommandDispatcherTest, QueueFullDoesNotPreventSafetyMutes) {
     juce::AudioFormatManager formats;
     TimelineEngine timeline;
     AudioRenderPipeline pipeline(timeline);
-    AudioDeviceController deviceController(pipeline);
+    OutputTap outputTap;
+    AudioDeviceController deviceController(pipeline, outputTap);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor runtimeLifecycle;
     ProtocolOutput protocolOutput;
-    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, deviceController, midiInputs,
-                                       runtimeLifecycle, protocolOutput});
+    OutputTapPublisher outputTapPublisher(outputTap, timeline, protocolOutput);
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, outputTap, outputTapPublisher,
+                                       deviceController, midiInputs, runtimeLifecycle,
+                                       protocolOutput});
     timeline.setRealtimeOwner(RealtimeOwner::audio);
     for (std::size_t command = 0; command < TimelineEngineTestPeer::realtimeCommandCapacity();
          ++command)
@@ -483,12 +494,15 @@ TEST(AudioCommandDispatcherTest, PanicMustApplyBeforeASafetyMuteCanBeReleased) {
     juce::AudioFormatManager formats;
     TimelineEngine timeline;
     AudioRenderPipeline pipeline(timeline);
-    AudioDeviceController deviceController(pipeline);
+    OutputTap outputTap;
+    AudioDeviceController deviceController(pipeline, outputTap);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor runtimeLifecycle;
     ProtocolOutput protocolOutput;
-    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, deviceController, midiInputs,
-                                       runtimeLifecycle, protocolOutput});
+    OutputTapPublisher outputTapPublisher(outputTap, timeline, protocolOutput);
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, outputTap, outputTapPublisher,
+                                       deviceController, midiInputs, runtimeLifecycle,
+                                       protocolOutput});
     timeline.setRealtimeOwner(RealtimeOwner::audio);
     auto requestId = std::uint64_t{1};
     const auto send = [&](const SidecarCommandSpec& command) {
@@ -546,12 +560,15 @@ TEST(AudioCommandDispatcherTest, ResetsThePlayingDevicesOnlyWhileTheOverloadMute
     juce::AudioFormatManager formats;
     TimelineEngine timeline;
     AudioRenderPipeline pipeline(timeline);
-    AudioDeviceController deviceController(pipeline);
+    OutputTap outputTap;
+    AudioDeviceController deviceController(pipeline, outputTap);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor runtimeLifecycle;
     ProtocolOutput protocolOutput;
-    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, deviceController, midiInputs,
-                                       runtimeLifecycle, protocolOutput});
+    OutputTapPublisher outputTapPublisher(outputTap, timeline, protocolOutput);
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, outputTap, outputTapPublisher,
+                                       deviceController, midiInputs, runtimeLifecycle,
+                                       protocolOutput});
     juce::String error;
     ASSERT_TRUE(loadTestSnapshot(timeline, makeInstrumentSnapshot("track:reset"), formats, 48'000.0,
                                  32, error))
@@ -591,12 +608,15 @@ TEST(AudioCommandDispatcherTest, StopWaitDoesNotBlockFurtherCommandDispatch) {
     juce::AudioFormatManager formats;
     TimelineEngine timeline;
     AudioRenderPipeline pipeline(timeline);
-    AudioDeviceController deviceController(pipeline);
+    OutputTap outputTap;
+    AudioDeviceController deviceController(pipeline, outputTap);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor runtimeLifecycle;
     ProtocolOutput protocolOutput;
-    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, deviceController, midiInputs,
-                                       runtimeLifecycle, protocolOutput});
+    OutputTapPublisher outputTapPublisher(outputTap, timeline, protocolOutput);
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, outputTap, outputTapPublisher,
+                                       deviceController, midiInputs, runtimeLifecycle,
+                                       protocolOutput});
     timeline.setRealtimeOwner(RealtimeOwner::audio);
     juce::var stopReply;
     dispatcher.dispatch(
@@ -623,7 +643,8 @@ TEST(AudioCommandDispatcherTest, EditorObservationRoundTripReusesRackAndAppliesA
     formats.registerBasicFormats();
     TimelineEngine timeline;
     AudioRenderPipeline pipeline(timeline);
-    AudioDeviceController deviceController(pipeline);
+    OutputTap outputTap;
+    AudioDeviceController deviceController(pipeline, outputTap);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor lifecycle;
     test::TemporaryDirectory directory;
@@ -632,8 +653,9 @@ TEST(AudioCommandDispatcherTest, EditorObservationRoundTripReusesRackAndAppliesA
     ASSERT_TRUE(capture.valid());
     ProtocolOutput protocolOutput;
     protocolOutput.setStateDirectory(directory.get().getFullPathName());
-    AudioCommandDispatcher dispatcher(
-        {formats, timeline, pipeline, deviceController, midiInputs, lifecycle, protocolOutput});
+    OutputTapPublisher outputTapPublisher(outputTap, timeline, protocolOutput);
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, outputTap, outputTapPublisher,
+                                       deviceController, midiInputs, lifecycle, protocolOutput});
     juce::String error;
     auto initial = makeTestSnapshot();
     initial.graph.tracks.push_back(makeInstrumentTrack("track:editor"));

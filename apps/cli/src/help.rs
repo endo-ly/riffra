@@ -33,7 +33,10 @@ const COMMAND_GROUPS: [(&str, &[&str]); 4] = [
         "Play, record, and configure audio",
         &["transport", "record", "midi", "audio"],
     ),
-    ("Run and connect to a Host", &["host", "serve", "mcp"]),
+    (
+        "Run and connect to a Host",
+        &["host", "serve", "mcp", "web"],
+    ),
 ];
 
 /// The main commands with their common flags, which open `riffra --help`.

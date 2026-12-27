@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AudioStatus, RuntimeProjectionStatus } from '@/model/generated';
 import { selectBoot } from '@/session/mirror/selectors';
 import { bindSessionRuntime } from '@/session/runtime';
+import { bindWorkstationStartup } from '@/session/workstation-startup';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import { createTestSession } from '@/test/support/session-provider';
 
@@ -21,7 +22,7 @@ function setup() {
   return { api, session, mirror };
 }
 
-it('probes audio devices without forcing a refresh during the initial load', async () => {
+it('probes audio devices with the Host initial load', async () => {
   const { api, session } = setup();
   const probes: unknown[][] = [];
   api.setResponse('probeAudioDevices', (...arguments_: unknown[]) => {
@@ -33,6 +34,35 @@ it('probes audio devices without forcing a refresh during the initial load', asy
   await vi.advanceTimersByTimeAsync(200);
 
   expect(probes).toEqual([[false]]);
+});
+
+it('loads recordings and computer-only startup work while leaving rig loading to workstation startup', async () => {
+  // Arrange
+  const computer = createFakeNativeApi({
+    bootstrapState: { runtimeStartupFinished: false, safeMode: false },
+  });
+  const computerSession = createTestSession(computer);
+  const stopComputer = bindSessionRuntime(computerSession);
+  const browser = createFakeNativeApi({ atComputer: false });
+  const browserSession = createTestSession(browser);
+  const stopBrowser = bindSessionRuntime(browserSession);
+  unbind = () => {
+    stopComputer();
+    stopBrowser();
+  };
+
+  // Act
+  await vi.advanceTimersByTimeAsync(200);
+
+  // Assert
+  expect(computer.calls).toEqual(expect.arrayContaining(['getAudioStatus', 'listRecordings']));
+  expect(computer.calls.filter((name) => name === 'enableMidiListening')).toHaveLength(1);
+  expect(computer.calls.filter((name) => name === 'probeAudioDevices')).toHaveLength(1);
+  expect(computer.calls).not.toContain('startScanJob');
+  expect(computer.calls).not.toContain('getRigState');
+  expect(browser.calls).toContain('listRecordings');
+  expect(browser.calls).not.toContain('enableMidiListening');
+  expect(browser.calls).not.toContain('probeAudioDevices');
 });
 
 it('runs the playhead clock only during playback and stops it on pause or disposal', async () => {
@@ -168,7 +198,12 @@ it('reloads the initial Host state after reconnecting on the same Host', async (
     audioReads += 1;
     return api.audio;
   });
-  unbind = bindSessionRuntime(session);
+  const stopSession = bindSessionRuntime(session);
+  const stopWorkstation = bindWorkstationStartup(session);
+  unbind = () => {
+    stopSession();
+    stopWorkstation();
+  };
   await vi.advanceTimersByTimeAsync(200);
   expect(enableMidi).toHaveBeenCalledTimes(1);
   const initialReads = audioReads;

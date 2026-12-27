@@ -8,6 +8,7 @@ import type {
 } from '@/model/generated';
 import {
   useActiveSession,
+  useAtComputer,
   useMirror,
   useSessionActions,
   useSessionQuery,
@@ -44,10 +45,12 @@ const NO_RECORDINGS: RecordingAsset[] = [];
 
 export function BrowserPanel({ onApply }: { onApply: (placement: BrowserPlacement) => void }) {
   const { boot, session } = useActiveSession();
+  const atComputer = useAtComputer();
   const projectSwitching = useMirror((mirror) => mirror.projectSwitching);
   const { catalog } = useSessionActions();
   const instrumentCatalog = useSessionQuery('catalogInstruments');
-  const plugins = useSessionQuery('catalogPlugins').data ?? NO_PLUGINS;
+  const catalogPlugins = useSessionQuery('catalogPlugins').data ?? NO_PLUGINS;
+  const plugins = atComputer ? catalogPlugins : NO_PLUGINS;
   const recordings = useSessionQuery('recordings').data ?? NO_RECORDINGS;
   const selection = useView((view) => view.workspace.selection);
   const [query, setQuery] = useState('');
@@ -80,7 +83,9 @@ export function BrowserPanel({ onApply }: { onApply: (placement: BrowserPlacemen
   };
   const inbox = useInbox();
   const { safeMode } = boot;
-  const openPlugin = (plugin: PluginEntry) => void catalog.openPluginAudition(plugin);
+  const openPlugin = atComputer
+    ? (plugin: PluginEntry) => void catalog.openPluginAudition(plugin)
+    : null;
 
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
   const [renamingCollectionId, setRenamingCollectionId] = useState<number | null>(null);
@@ -242,15 +247,17 @@ export function BrowserPanel({ onApply }: { onApply: (placement: BrowserPlacemen
             placeholder="Search"
           />
         </label>
-        <button
-          type="button"
-          className={styles.toolButton}
-          aria-label="Import MIDI"
-          title="Import MIDI"
-          onClick={() => void library.importMidi()}
-        >
-          <Icon name="import" />
-        </button>
+        {atComputer && (
+          <button
+            type="button"
+            className={styles.toolButton}
+            aria-label="Import MIDI"
+            title="Import MIDI"
+            onClick={() => void library.importMidi()}
+          >
+            <Icon name="import" />
+          </button>
+        )}
         <button
           type="button"
           className={styles.toolButton}

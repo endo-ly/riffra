@@ -1,4 +1,24 @@
-import type { HistoryList, Origin, RevisionMeta, RevisionRef } from '@/model/generated';
+import type {
+  ChangeGroup,
+  HistoryDiff,
+  HistoryList,
+  Origin,
+  RevisionMeta,
+  RevisionRef,
+  TickRange,
+} from '@/model/generated';
+import { rescaleTick } from './timebase';
+
+/** The range of a change group in the Session's ticks. */
+export function rangeInSessionTicks(
+  group: ChangeGroup,
+  diff: HistoryDiff,
+  sessionPpq: number,
+): TickRange {
+  const startTick = Math.max(0, rescaleTick(group.range.startTick, diff.ppq, sessionPpq));
+  const endTick = Math.max(startTick + 1, rescaleTick(group.range.endTick, diff.ppq, sessionPpq));
+  return { startTick, endTick };
+}
 
 /** The row of changes in the head that the linked Score file does not have. */
 export const UNREFLECTED_ROW_ID = 'unreflected';

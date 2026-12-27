@@ -95,6 +95,7 @@ export type { ClipSplitParams } from './ClipSplitParams';
 export type { CompressorMode } from './CompressorMode';
 export type { ControlCommand } from './ControlCommand';
 export type { ControlCommandResults } from './ControlCommandResults';
+export type { ControlCommandWebAccess } from './ControlCommandWebAccess';
 export type { ControlOutput } from './ControlOutput';
 export type { CreatedEntityKind } from './CreatedEntityKind';
 export type { CreativeSession } from './CreativeSession';

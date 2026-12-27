@@ -191,6 +191,12 @@ impl DawHost {
         let project = riffra_host::open_project::ProjectCell::new(
             riffra_host::open_project::OpenProject::initialized(initialized),
         );
+        let output_listeners = super::output::OutputListeners::start(
+            (*audio).clone(),
+            Arc::clone(&runtime),
+            config.safe_mode,
+        )
+        .map_err(HostError::State)?;
         let state = Arc::new_cyclic(|owner| HostState {
             owner_weak: owner.clone(),
             score_sync: Mutex::new(super::state::initial_score_sync(&project.read().canonical)),
@@ -211,6 +217,7 @@ impl DawHost {
             jobs: JobRegistry::new(Arc::clone(&events)),
             events,
             event_hub,
+            output_listeners,
             binaries: config.binaries.clone(),
             render_worker: render::RenderWorker::new(config.binaries.engine.clone()),
             audio_preferences: Mutex::new(preferences.clone()),
@@ -295,9 +302,14 @@ impl DawHost {
         }
         let budget = ShutdownBudget::start();
         self.state.lifecycle.request_shutdown();
+        let mut completed = true;
+        let output_state = Arc::clone(&self.state);
+        let timeout = budget.before_save(SHUTDOWN_STEP_TIMEOUT);
+        completed &= run_bounded("output-listeners", timeout, move || {
+            output_state.output_listeners.shutdown();
+        });
         self.state.audio.lifecycle().cancel_waits_for_shutdown();
         self.state.jobs.cancel_all();
-        let mut completed = true;
         if let Ok(mut watch) = self.score_watch.lock()
             && let Some(watch) = watch.take()
         {

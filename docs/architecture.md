@@ -18,18 +18,18 @@ Riffra の全体構造、3 言語の責務分担、プロセス構成、ワー�
 
 Riffra は TypeScript・Rust・C++ の 3 言語で構成し、UI の応答性・状態の堅牢性・実時間音声処理の安全性をそれぞれの得意領域へ分離する。
 
-| 言語       | 担当領域                           | 役割                                                                                      |
-| ---------- | ---------------------------------- | ----------------------------------------------------------------------------------------- |
-| TypeScript | Desktop UI・可視化レンダラー       | 正準状態の写しを描画し、利用者の操作を命令へ変換する。音声処理や永続化は直接扱わない      |
-| Rust       | Host・ドメイン・Score・CLI・MCP    | 正準状態の所有、検証・正準化、永続化、履歴管理、実行グラフの投影、子プロセス監督を担う    |
-| C++        | 音声エンジン・レンダラー・スキャナ | 実時間音声コールバック、VST3 ホスティング、録音、オフライン書き出しを投影に従って実行する |
+| 言語       | 担当領域                                          | 役割                                                                                      |
+| ---------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| TypeScript | PC・スマホ用 UI・可視化レンダラー                 | 正準状態の写しを描画し、利用者の操作を命令へ変換する。音声処理や永続化は直接扱わない      |
+| Rust       | Host・ドメイン・Score・CLI・MCP・Web ゲートウェイ | 正準状態の所有、検証・正準化、永続化、履歴管理、実行グラフの投影、子プロセス監督を担う    |
+| C++        | 音声エンジン・レンダラー・スキャナ                | 実時間音声コールバック、VST3 ホスティング、録音、オフライン書き出しを投影に従って実行する |
 
 この分離の上で、システム全体は次の 5 つの原則で統一する。
 
 | 原則                       | 意味                                                                                                                   |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | 単一正本と一方向の投影     | 正準状態は Rust だけが所有し、TypeScript と C++ はその投影を受け取る。C++ 側で起きた変更も正準コミットを経て状態になる |
-| クライアント共通の命令契約 | Desktop GUI・CLI・MCP はすべて同一の Control Command を同じ Host へ送り、同じ正準状態と履歴を共有する                  |
+| クライアント共通の命令契約 | Desktop GUI・ブラウザ・CLI・MCP はすべて同一の Control Command を同じ Host へ送り、同じ正準状態と履歴を共有する        |
 | プロセス分離による障害隔離 | 実時間音声とサードパーティ VST3 を別プロセスへ隔離し、プラグインの異常や再構築から制作状態と再生を守る                 |
 | 厳格な境界と保存先行       | 境界データは型生成と契約フィクスチャで検証し、ディスクへの永続化が成功した後でのみ正準状態を進める                     |
 | ローカル完結               | セッション・素材・ライブラリ・履歴はすべて手元のディスクに置き、ネットワーク接続なしで制作を完結させる                 |
@@ -48,6 +48,9 @@ flowchart TB
     SHELL -->|"Attached: Pipe / Socket"| SERVE["riffra serve / Host (riffra)"]
     CLI["riffra CLI"] -->|"Attached"| SERVE
     MCP["riffra mcp (stdio)"] -->|"Attached"| SERVE
+    BROWSER["ブラウザ (PC・スマホ)"] <-->|"HTTPS / WSS"| TS["Tailscale Serve"]
+    TS <-->|"HTTP / WS"| WEBGW["riffra web"]
+    WEBGW -->|"Attached"| SERVE
     SERVE -->|"JSON Lines"| ENGINE["riffra-engine --serve (C++/JUCE)"]
     SERVE -->|"1要求1プロセス"| ONESHOT["riffra-engine (--render / --probe / --scan)"]
 ```
@@ -59,6 +62,7 @@ flowchart TB
 | `riffra-engine`       | リアルタイム音声、オフラインレンダリング、プローブ、VST3 の列挙と検証 | `--serve` は投影された準備済み実行状態のみを保持し、単発モードは要求ごとに完了とともに終了する |
 | `riffra` (CLI)        | Standalone 編集、`serve`、Attached 接続                               | Standalone 時のみ DataRootLease と Core を保持                                                 |
 | `riffra mcp`          | stdio 経由で稼働中 Host を操作する MCP サーバー                       | 接続先 Host へのクライアント状態のみ                                                           |
+| `riffra web`          | 稼働中 Host を HTTP / WebSocket でブラウザへ公開する                  | 接続先 Host へのクライアント状態のみ(制作状態を持たない)                                       |
 
 #### 起動と終了
 
@@ -67,11 +71,13 @@ flowchart TB
 | Desktop               | 利用者     | ウィンドウを閉じる                | —                                                                          |
 | Host (Desktop が起動) | Desktop    | Desktop の終了時に停止            | `--managed-by-client-pid` の PID 消滅を検知し、保存して終了                |
 | Host (外部で起動)     | CLI        | `host.shutdown` か終了シグナル    | 影響なし                                                                   |
+| `riffra web`          | CLI        | `Ctrl+C`                          | —                                                                          |
 | ネイティブ子プロセス  | Host       | Host の終了時、単発は処理の完了時 | Windows は Job Object、他の OS は stdin 切断と `--parent-pid` の監視で終了 |
 
 - Desktop はユーザーごとに 1 つ。2 回目の起動は既存のウィンドウを前面に出す。
 - 録音・書き出しを中断する終了は、閉じる前に確認する。
 - 起動・停止・失敗の記録先は `<data_root>/logs/` の `desktop.log` と `host.log`。
+- `riffra web` は既にある Host へつなぐだけで、Host を起動も停止もしない。Desktop が起動した Host は Desktop と一緒に終わるため、Desktop なしでブラウザを使うときは `riffra serve` を先に起動する。
 
 #### Host の状態と Desktop の動作
 
@@ -90,11 +96,11 @@ flowchart TB
 
 Host は正準状態を誰が所有するかによって 3 つの形態で動作する。DataRoot の排他所有権(DataRootLease)は常に単一の Host に限られ、稼働中の Host は `<data_root>/control/host.json` とユーザー単位の Registry へ接続先を公開する(接続契約は [ipc.md](ipc.md)「境界F」参照)。
 
-| モード                       | 状態の所有者                   | 要求の経路                                          |
-| ---------------------------- | ------------------------------ | --------------------------------------------------- |
-| Standalone (CLI)             | CLI 自身の DataRootLease・保存 | Core と Host 部品を直接利用                         |
-| `serve` (CLI・Desktop 管理)  | 起動したフォアグラウンド Host  | Host Control Server を公開                          |
-| Attached (CLI・MCP・Desktop) | 接続先 Host                    | `host.json` / Registry 経由で Control Server へ接続 |
+| モード                                     | 状態の所有者                   | 要求の経路                                          |
+| ------------------------------------------ | ------------------------------ | --------------------------------------------------- |
+| Standalone (CLI)                           | CLI 自身の DataRootLease・保存 | Core と Host 部品を直接利用                         |
+| `serve` (CLI・Desktop 管理)                | 起動したフォアグラウンド Host  | Host Control Server を公開                          |
+| Attached (CLI・MCP・Desktop・`riffra web`) | 接続先 Host                    | `host.json` / Registry 経由で Control Server へ接続 |
 
 ---
 
@@ -134,12 +140,12 @@ flowchart TD
 
 ### 3.1 アプリケーションとパッケージ
 
-| パス                        | 役割                                                                         |
-| --------------------------- | ---------------------------------------------------------------------------- |
-| `apps/desktop/`             | React フロントエンドと Tauri バックエンド                                    |
-| `apps/cli/`                 | Standalone 編集、`riffra serve`、`riffra mcp`、`--attach` 接続を提供する CLI |
-| `packages/visual-renderer/` | Showcase と書き出し動画で共有する `VisualSnapshot` クエリと描画テーマ        |
-| `native/audio-engine/`      | リアルタイム音声・オフラインレンダー・スキャンの C++/JUCE 実装               |
+| パス                        | 役割                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------ |
+| `apps/desktop/`             | React フロントエンド（PC 用画面・スマホ用画面とブラウザの入り口）と Tauri バックエンド     |
+| `apps/cli/`                 | Standalone 編集、`riffra serve`、`riffra mcp`、`riffra web`、`--attach` 接続を提供する CLI |
+| `packages/visual-renderer/` | Showcase と書き出し動画で共有する `VisualSnapshot` クエリと描画テーマ                      |
+| `native/audio-engine/`      | リアルタイム音声・オフラインレンダー・スキャンの C++/JUCE 実装                             |
 
 ### 3.2 Rust クレート
 
@@ -156,18 +162,20 @@ flowchart TD
 
 ### 3.3 フロントエンドの構造
 
-フロントエンド(`apps/desktop/src/`)は、画面骨格・機能別モジュール・共有セッション・純粋ドメイン関数・Native 境界を分離し、表示状態と正準状態を混ぜない設計とする。
+フロントエンド(`apps/desktop/src/`)は、画面骨格・機能別モジュール・共有セッション・純粋ドメイン関数・Host への通り道を分離し、表示状態と正準状態を混ぜない設計とする。
 
-| 層         | 責務                                                                                              |
-| ---------- | ------------------------------------------------------------------------------------------------- |
-| `app`      | 起動処理、画面骨格、Workspace の組み立てと全体ショートカット                                      |
-| `features` | 機能ごとの画面と固有状態(timeline / midi-editor / mixer / devices 等)                             |
-| `session`  | Host の写し・ローカル UI 状態・オンデマンド取得・コマンド送信（mirror / view / query / commands） |
-| `native`   | Tauri IPC と capability インターフェースの境界                                                    |
-| `model`    | Rust から生成した型と純粋な計算関数(React・Tauri 非依存)                                          |
-| `shared`   | ドメイン非依存の共通 UI 部品・汎用 hook・定数                                                     |
+| 層         | 責務                                                                                              | 依存してよい層                                                              |
+| ---------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `web`      | ブラウザの入り口と、PC 用・スマホ用の画面の切り替え                                               | `app`、`mobile`、`session`、`native`、`shared`、`styles`                    |
+| `app`      | PC 用の画面骨格、Workspace の組み立てと全体ショートカット。Desktop とブラウザで使う               | `features` 以下、`shared`、`styles`                                         |
+| `mobile`   | スマホ用の画面                                                                                    | `features` の Showcase とクリップの描画、`session` 以下、`shared`、`styles` |
+| `features` | 機能ごとの画面と固有状態(timeline / midi-editor / mixer / devices 等)                             | `session` 以下、`shared`、`styles`。`features` 同士は不可                   |
+| `session`  | Host の写し・ローカル UI 状態・オンデマンド取得・コマンド送信（mirror / view / query / commands） | `native`、`model`、`shared`                                                 |
+| `native`   | Host への通り道。Desktop は Tauri IPC、ブラウザは `riffra web` を使い、上の層には違いを見せない   | `model`                                                                     |
+| `model`    | Rust から生成した型と純粋な計算関数(React・Tauri 非依存)                                          | なし                                                                        |
+| `shared`   | ドメイン非依存の共通 UI 部品・汎用 hook・定数                                                     | `model`、`styles`                                                           |
 
-依存方向は `app` → `features` → `session` → `native` → `model` の一方向とし、`shared` は `model` と `styles` にのみ依存する。`styles` は `app`・`features`・`shared` から参照できる。`session` の内部実装は `@/session` 経由でのみ参照し、`features` 同士の直接依存も禁止する。この層制約は `eslint.config.js` の `no-restricted-imports` で強制され、CI の `npm run verify:fast` / `npm run verify:node` で検証する。
+`app` と `mobile` は触り方も一度に見せる量も違うため、別々に作り、互いに参照しない。`session` の内部実装は `@/session` 経由でのみ参照する。この層制約は `eslint.config.js` の `no-restricted-imports` で強制され、CI の `npm run verify:fast` / `npm run verify:node` で検証する。
 
 ### 3.4 C++ 音声エンジンの層
 
@@ -219,7 +227,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    A["命令の受付(WebView / CLI / MCP)"] --> B["検証と正準化(riffra-core)"]
+    A["命令の受付(Desktop / ブラウザ / CLI / MCP)"] --> B["検証と正準化(riffra-core)"]
     B --> C["ディスクへ永続化"]
     C --> D["正準状態と履歴を原子的に交換"]
     D --> E["ライブラリ索引の更新"]

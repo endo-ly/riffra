@@ -6,10 +6,10 @@ import {
   selectHostReady,
   selectShowcaseClean,
   useActiveSession,
+  useAtComputer,
   useMirror,
   useSessionActions,
   useSessionCommand,
-  useSessionRuntime,
   useView,
 } from '@/session';
 import { useAppShortcuts } from '@/app/hooks/useAppShortcuts';
@@ -31,8 +31,7 @@ import { CommandPalette } from '@/app/layout/CommandPalette';
 import { ShowcaseWorkspace } from '@/features/showcase/ShowcaseWorkspace';
 import shellStyles from './AppShell.module.css';
 
-export function AppShell() {
-  useSessionRuntime();
+export function AppShell({ onOpenMobileView }: { onOpenMobileView?: () => void }) {
   const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [mixdownSessionId, setMixdownSessionId] = useState<string | null>(null);
@@ -61,6 +60,7 @@ export function AppShell() {
         onCommandOpenChange={setCommandOpen}
         mixdownSessionId={mixdownSessionId}
         onMixdownSessionIdChange={setMixdownSessionId}
+        onOpenMobileView={onOpenMobileView}
       />
     </ActiveSessionBoundary>
   );
@@ -93,6 +93,7 @@ interface SessionShellProps {
   onCommandOpenChange: (open: boolean) => void;
   mixdownSessionId: string | null;
   onMixdownSessionIdChange: (sessionId: string | null) => void;
+  onOpenMobileView?: () => void;
 }
 
 function SessionShell({
@@ -102,9 +103,11 @@ function SessionShell({
   onCommandOpenChange,
   mixdownSessionId,
   onMixdownSessionIdChange,
+  onOpenMobileView,
 }: SessionShellProps) {
   const session = useActiveSession((active) => active.session);
   const work = useActiveSession((active) => active.canonical.work);
+  const atComputer = useAtComputer();
   const hostConnected = useMirror(selectHostReady);
   const viewMode = useView((view) => view.workspace.viewMode);
   const clean = useView(selectShowcaseClean);
@@ -131,30 +134,44 @@ function SessionShell({
           },
         ]
       : []),
-    {
-      section: 'PROJECT',
-      label: 'Import Project…',
-      description: 'Import a .riffra project package',
-      run: () => void project.importPackage(),
-    },
-    {
-      section: 'PROJECT',
-      label: 'Export Project…',
-      description: 'Save a .riffra project package',
-      run: () => void project.exportPackage(),
-    },
-    {
-      section: 'SETTINGS',
-      label: 'Check for Updates',
-      description: 'Check GitHub Releases for a newer Riffra',
-      run: () => void appUpdate.checkNow(),
-    },
-    {
-      section: 'SETTINGS',
-      label: 'Audio Settings',
-      description: 'Configure driver and Windows devices',
-      run: () => onAudioSettingsOpenChange(true),
-    },
+    ...(onOpenMobileView
+      ? [
+          {
+            section: 'VIEW',
+            label: 'Mobile view',
+            description: 'Open the phone-sized view for this session',
+            run: onOpenMobileView,
+          },
+        ]
+      : []),
+    ...(atComputer
+      ? [
+          {
+            section: 'PROJECT',
+            label: 'Import Project…',
+            description: 'Import a .riffra project package',
+            run: () => void project.importPackage(),
+          },
+          {
+            section: 'PROJECT',
+            label: 'Export Project…',
+            description: 'Save a .riffra project package',
+            run: () => void project.exportPackage(),
+          },
+          {
+            section: 'SETTINGS',
+            label: 'Check for Updates',
+            description: 'Check GitHub Releases for a newer Riffra',
+            run: () => void appUpdate.checkNow(),
+          },
+          {
+            section: 'SETTINGS',
+            label: 'Audio Settings',
+            description: 'Configure driver and Windows devices',
+            run: () => onAudioSettingsOpenChange(true),
+          },
+        ]
+      : []),
   ];
   return (
     <main className={clsx(shellStyles.appShell, clean && shellStyles.clean)}>
@@ -162,6 +179,7 @@ function SessionShell({
         <GlobalControlBar
           onOpenCommand={() => onCommandOpenChange(true)}
           onOpenAudioSettings={() => onAudioSettingsOpenChange(true)}
+          onOpenMobileView={onOpenMobileView}
           audioSettingsOpen={audioSettingsOpen}
         />
       )}

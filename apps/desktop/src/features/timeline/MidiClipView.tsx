@@ -1,5 +1,6 @@
-import { memo, useMemo } from 'react';
+import { memo } from 'react';
 import type { ClipId, MidiClip } from '@/model/generated';
+import { ClipNotes } from './content/ClipNotes';
 import styles from './TimelineClip.module.css';
 
 interface MidiClipViewProps {
@@ -19,36 +20,9 @@ interface MidiClipViewProps {
   onContextMenu?: (event: React.MouseEvent, clip: MidiClip) => void;
 }
 
-const PITCH_RANGE = 128;
-const PITCH_FLOOR = 0;
-const NOTE_HEIGHT = 2.4;
-
-/** Draws every note of the clip as one horizontal bar of a single path. */
-function notesPath(notes: MidiClip['notes'], widthTicks: number): string {
-  const visibleNotes = notes.filter(
-    (note) => note.note >= PITCH_FLOOR && note.note < PITCH_FLOOR + PITCH_RANGE,
-  );
-  if (visibleNotes.length === 0) return '';
-  const lowPitch = visibleNotes.reduce(
-    (min, note) => Math.min(min, note.note),
-    PITCH_FLOOR + PITCH_RANGE,
-  );
-  const highPitch = visibleNotes.reduce((max, note) => Math.max(max, note.note), PITCH_FLOOR);
-  const span = Math.max(12, highPitch - lowPitch + 1);
-  return visibleNotes
-    .map((note) => {
-      const x = (note.startTick / widthTicks) * 100;
-      const width = Math.max(0.6, (note.durationTicks / widthTicks) * 100);
-      const y = 42 - ((note.note - lowPitch + 1) / span) * 30 - (note.velocity / 127) * 4;
-      return `M${x.toFixed(2)} ${y.toFixed(2)}h${width.toFixed(2)}v${NOTE_HEIGHT}h${(-width).toFixed(2)}Z`;
-    })
-    .join('');
-}
-
 export const MidiClipView = memo(function MidiClipView(props: MidiClipViewProps) {
   const { clip } = props;
   const widthTicks = Math.max(1, clip.durationTicks);
-  const path = useMemo(() => notesPath(clip.notes, widthTicks), [clip.notes, widthTicks]);
   return (
     <button
       data-clip-id={clip.id}
@@ -80,9 +54,7 @@ export const MidiClipView = memo(function MidiClipView(props: MidiClipViewProps)
         <strong>{clip.name}</strong>
         {clip.muted && <span>MUTED</span>}
       </header>
-      <svg className={styles.waveform} viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden>
-        <path d={path} />
-      </svg>
+      <ClipNotes notes={clip.notes} durationTicks={clip.durationTicks} />
       <span
         data-clip-handle
         className={`${styles.trimHandle} ${styles.trimLeft}`}

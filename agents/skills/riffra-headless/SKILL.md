@@ -16,7 +16,7 @@ description: >-
 
 ## 目次
 
-1. **実行のしかた** — 実行モード / Host の起動と接続 / MCPクライアントからの操作 / Safe Mode の範囲
+1. **実行のしかた** — 実行モード / Host の起動と接続 / ブラウザへの公開 / MCPクライアントからの操作 / Safe Mode の範囲
 2. **要求と応答** — 要求の形式 / 応答の読み方 / エラーコード
 3. **楽曲を組み立てる** — Session の照会と履歴 / 一括適用(session apply) / Score YAML を正本にする / Track・Clip・Region / 楽曲の入力 / 和声・フレーズ・リズム
 4. **音とミックス** — Device・Plugin / Instrument / ミックス / Automation
@@ -54,6 +54,19 @@ riffra --data-root ./riffra-data serve --safe-mode # Safe Mode(音声・MIDI・�
 Linuxの通常モードはALSA入出力デバイスを必要とする。デバイスを開けない場合は、Hostの起動後もRuntimeがReadyにならない(`riffra --attach audio status` で確認)。
 
 Attachedは current-user registry から稼働中のHostを発見し、DataRootは開かない。候補が1件なら自動選択、複数件なら `--host <instance-id>` が必要である。Host一覧は `riffra host list` で確認する。
+
+### ブラウザへの公開
+
+```powershell
+riffra host list                                                                 # 公開するHostを確認する
+riffra web --origin https://<machine>.<tailnet>.ts.net --allow-user <login>      # 常駐するためバックグラウンドで起動する
+tailscale serve --bg --https=443 http://127.0.0.1:4820                           # 端末から --origin のURLで開けるようにする
+```
+
+- `--origin` は端末が開く URL と一致させる。`<login>` は `tailscale status --json` の `User` にある `LoginName`。どちらかが違うと、すべての要求が 403 になる
+- Host を起動しない。Host が無ければ先に `serve` する。複数あれば `--host <instance-id>` を付ける
+- 利用者がブラウザで聴いているあいだ、PC の音は既定で消える。`riffra --attach audio status` の `deviceSilenced` が `true` なら故障ではないので、復旧操作をしない
+- 聴き手が離れると再生は一時停止する
 
 ### MCPクライアントからの操作
 
@@ -201,7 +214,7 @@ Score YAML から Project を作ると、Project はそのファイルへリン�
 - `project export-visual <path> [--with-audio]`: アクティブな Project の可視化データ（`visual.json`）と、それを描くレンダラー（`visual-renderer.js`）を新しいフォルダへ書き出す。フォルダは存在してはならない。時刻は曲頭からの秒で、テンポ・拍子・拍・区間と調・コード進行・トラック分類・実際に鳴るノート・ドラムレーンを含む。`production` には、音源の操作・エフェクトの設定・配線・音量などの動きが入る
   - `--with-audio`（`--attach` 専用）を付けると、同じフォルダへ `master.wav` も書き出して完了まで待つ。単独で書き出すときは `render start --output <path>/master.wav` を使い、2 つの間に Project を編集しない
   - 動画にするとき:
-    - `visual-renderer.js` を ES モジュールとして import し、`createStudioConsoleTheme()` の `mount` が解決するのを待ってから、各フレームで `render(snapshot, t, { colorMode, layout })` を呼ぶ。描画は `t` だけで決まる
+    - `visual-renderer.js` を ES モジュールとして import し、`visualThemeEntry('studio-console').create()` の `mount` が解決するのを待ってから、各フレームで `render(snapshot, t, { colorMode, layout })` を呼ぶ。描画は `t` だけで決まる
     - Showcase と同じ見た目にするには、`16:9` は 1920 × 1080、`9:16` は 1080 × 1920 の要素に `mount` する
     - 独自の映像を作るときは、`visual.json` の `beats`・`drumLanes` の打点・`sections` の境界・`chords` の区間・ノートの `lyric` を演出のきっかけに使える。時刻で引く関数（`findSectionAt` など）も同じモジュールから import できる
   - `production` の `controls` と `automation` は秒 `t` と値の点列で、次の規則で読む:

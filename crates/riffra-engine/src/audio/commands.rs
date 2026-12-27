@@ -1,5 +1,6 @@
 use super::error::{NativeAudioError, NativeAudioResult};
-use super::recovery::AudioDeviceReopenOutcome;
+use super::output::OutputBlockQueue;
+use super::recovery::{AudioDeviceReopenOutcome, OutputTapRequest};
 use super::wire::{
     EphemeralCommand, LifecycleCommand, ProjectionCommand, QueryCommand, SidecarCommand,
     SidecarResponse, TakeComparisonVariant,
@@ -17,6 +18,7 @@ use riffra_api::params::AudioDriverConfig;
 use riffra_core::{AudioTakeVariant, DeviceId, TrackId};
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 const TRACK_DEVICE_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -132,6 +134,69 @@ impl AudioSupervisor {
             }
             response => Err(unexpected(&response)),
         }
+    }
+
+    pub(crate) fn open_output_tap(
+        &self,
+        silence_device: bool,
+        queue: Arc<OutputBlockQueue>,
+    ) -> NativeAudioResult<AudioStatus> {
+        let generation = {
+            let mut controls = self.recovery.runtime_controls.lock().map_err(|_| {
+                NativeAudioError::LockPoisoned {
+                    resource: "Runtime control",
+                }
+            })?;
+            let generation = controls.next_output_tap_generation + 1;
+            controls.next_output_tap_generation = generation;
+            controls.output_tap = Some(OutputTapRequest {
+                silence_device,
+                queue: Arc::clone(&queue),
+                generation,
+            });
+            generation
+        };
+        match self.request_status(
+            SidecarCommand::Ephemeral(EphemeralCommand::OpenOutputTap {
+                silence_device,
+                listener_generation: generation,
+            }),
+            "",
+            COMMAND_ACK_TIMEOUT,
+        ) {
+            Ok(status) => Ok(status),
+            Err(error) => {
+                let mut controls = self.recovery.runtime_controls.lock().map_err(|_| {
+                    NativeAudioError::LockPoisoned {
+                        resource: "Runtime control",
+                    }
+                })?;
+                if controls
+                    .output_tap
+                    .as_ref()
+                    .is_some_and(|request| Arc::ptr_eq(&request.queue, &queue))
+                {
+                    controls.output_tap = None;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) fn close_output_tap(&self) -> NativeAudioResult<AudioStatus> {
+        {
+            let mut controls = self.recovery.runtime_controls.lock().map_err(|_| {
+                NativeAudioError::LockPoisoned {
+                    resource: "Runtime control",
+                }
+            })?;
+            controls.output_tap = None;
+        }
+        self.request_status(
+            SidecarCommand::Ephemeral(EphemeralCommand::CloseOutputTap),
+            "",
+            COMMAND_ACK_TIMEOUT,
+        )
     }
 
     pub(crate) fn refresh_status(&self) -> NativeAudioResult<AudioStatus> {

@@ -3,8 +3,7 @@ import type {
   HostConnectionChangedEvent,
   HostConnectionState,
 } from '@/model/generated';
-import { listen } from '@tauri-apps/api/event';
-import { HostConnectionChangedError, invoke, type HostBridge } from '@/native/invoke';
+import { HostConnectionChangedError, type HostBridge } from '@/native/invoke';
 export type { HostConnectionBootstrap, HostConnectionChangedEvent };
 
 export interface HostConnectionApi {
@@ -21,7 +20,7 @@ export function createHostConnectionApi(bridge: HostBridge): HostConnectionApi {
   return {
     async getHostConnectionState(): Promise<HostConnectionState> {
       const serial = ++stateRequestSerial;
-      const state = await invoke<HostConnectionState>('get_host_connection_state');
+      const state = await bridge.connectionState();
       if (serial !== stateRequestSerial) throw new HostConnectionChangedError();
       bridge.adoptHostConnection(state);
       return state;
@@ -32,7 +31,7 @@ export function createHostConnectionApi(bridge: HostBridge): HostConnectionApi {
       ++stateRequestSerial;
       let result: HostConnectionBootstrap;
       try {
-        result = await invoke<HostConnectionBootstrap>('reconnect_host');
+        result = await bridge.reconnect();
       } catch (error) {
         if (serial !== connectionOperationSerial) throw new HostConnectionChangedError();
         throw error;
@@ -45,7 +44,7 @@ export function createHostConnectionApi(bridge: HostBridge): HostConnectionApi {
     async onHostConnectionChanged(
       callback: (event: HostConnectionChangedEvent) => void,
     ): Promise<() => void> {
-      return listen<HostConnectionChangedEvent>('host-connection-changed', ({ payload }) => {
+      return bridge.listen<HostConnectionChangedEvent>('host-connection-changed', (payload) => {
         if (!bridge.adoptHostConnection(payload.state)) return;
         callback(payload);
       });

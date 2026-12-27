@@ -15,6 +15,8 @@ import type {
   TickRange,
 } from '@/model/generated';
 import { UNREFLECTED_ROW_ID } from '@/model/revision-rows';
+import { tickToMusicalPosition } from '@/model/time-format';
+import { ticksPerBar } from '@/model/timebase';
 import { logNativeError } from '@/native/invoke';
 import type { EffectAddSource } from '@/native/api/devices';
 import type {
@@ -44,6 +46,7 @@ import {
 } from '../view/actions';
 import type { SessionCommit } from './commit';
 import { createJobRunner } from './jobs';
+import { createListening } from './listening';
 import { createProjectActions } from './project';
 import { createTransportActions } from './transport';
 
@@ -70,8 +73,24 @@ export function createSessionActions(
     queries.invalidate(mirror(), definition);
 
   const jobs = createJobRunner(api, store);
-  const transport = createTransportActions(api, store);
+  const listening = createListening(api, store);
+  const transport = createTransportActions(api, store, listening);
   const project = createProjectActions(api, store, commit);
+
+  /** Turns the loop on or off; the first four bars are looped when no range is set. */
+  const toggleLoop = async () => {
+    const canonical = selectCanonical(mirror());
+    if (!canonical) return;
+    const { timebase } = canonical.session.arrangement;
+    const { enabled, startTick, endTick } = canonical.work.loopRange;
+    await commit(
+      api.updateTimelineLoopRange(
+        !enabled,
+        tickToMusicalPosition(startTick, timebase),
+        tickToMusicalPosition(endTick > startTick ? endTick : ticksPerBar(timebase) * 4, timebase),
+      ),
+    );
+  };
 
   const reloadRecordings = () => queries.fetch(mirror(), recordingsQuery(api));
   const recordingCommand = async (command: () => Promise<void>) => {
@@ -372,9 +391,27 @@ export function createSessionActions(
     },
     /** Auditions a revision's range; a rejected start is reported as a toast. */
     startAudition: (revision: number, range: TickRange) =>
-      projectCommand('Audition failed', () => api.startAudition({ revision, range })),
+      projectCommand('Audition failed', () =>
+        listening.withListening(() => api.startAudition({ revision, range })),
+      ),
     /** Ends the audition and returns playback to the head revision. */
     stopAudition: () => projectCommand('Could not stop the audition', () => api.stopAudition()),
+    /** Loops a range and plays it from its start. */
+    playRange: (range: TickRange) =>
+      projectCommand('Playback could not start', () =>
+        listening.withListening(async () => {
+          if (mirror().audition.state !== 'idle') await history.stopAudition();
+          const canonical = selectCanonical(mirror());
+          if (!canonical) return;
+          const timebase = canonical.session.arrangement.timebase;
+          const start = tickToMusicalPosition(range.startTick, timebase);
+          const end = tickToMusicalPosition(range.endTick, timebase);
+          const updated = await commit(api.updateTimelineLoopRange(true, start, end));
+          if (!updated) return;
+          await transport.seek(range.startTick);
+          await transport.play();
+        }),
+      ),
     async restore(revision: number) {
       if (mirror().historyRestoring) return false;
       const { projectScope } = mirror();
@@ -514,6 +551,7 @@ export function createSessionActions(
   // condition; the manual check reports failures instead of "up to date".
   const appUpdate = {
     async checkOnStartup() {
+      if (!api.atComputer) return;
       try {
         updateApp({ availableVersion: await api.checkForAppUpdate() });
       } catch (error) {
@@ -582,7 +620,8 @@ export function createSessionActions(
 
   return {
     project,
-    transport,
+    listening,
+    transport: { ...transport, toggleLoop },
     recording,
     catalog,
     missing,
@@ -593,7 +632,7 @@ export function createSessionActions(
     appUpdate,
     runtime,
     jobs,
-    workspace: createWorkspaceActions(store.updateView),
+    workspace: createWorkspaceActions(store.updateView, api.output),
   };
 }
 

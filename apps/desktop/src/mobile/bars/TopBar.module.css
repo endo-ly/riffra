@@ -1,0 +1,89 @@
+.bar {
+  height: calc(var(--size-mobile-top-bar) + env(safe-area-inset-top));
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: env(safe-area-inset-top) calc(var(--space-1) + env(safe-area-inset-right)) 0
+    calc(var(--space-4) + env(safe-area-inset-left));
+  background: var(--color-bg-panel);
+}
+
+.song {
+  min-width: 0;
+  height: 44px;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  text-align: left;
+  background: transparent;
+}
+
+.song span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-strong);
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.song svg {
+  color: var(--color-text-muted);
+  transform: rotate(90deg);
+}
+
+/* The outline is drawn smaller than the button, which stays large enough for a finger. */
+.frame {
+  width: 48px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: transparent;
+}
+
+.frame span {
+  min-width: 38px;
+  padding: var(--space-1) 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  text-align: center;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.menu {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border-radius: var(--radius-lg);
+}
+
+@media (orientation: landscape) {
+  .song {
+    max-width: 160px;
+    flex: 0 1 auto;
+  }
+}
+
+.menu svg {
+  width: var(--space-5);
+  height: var(--space-5);
+}
+
+.song:active,
+.frame:active,
+.menu:active {
+  opacity: 0.6;
+}

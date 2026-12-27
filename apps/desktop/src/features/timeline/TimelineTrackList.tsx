@@ -50,9 +50,8 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
   const api = useSessionApi();
   const snapshot = useSessionSnapshot();
   const activeSession = useActiveSessionSnapshot();
-  const { canonical, session, readModel } = useActiveSession();
+  const { session, readModel } = useActiveSession();
   const { arrangement } = session;
-  const { work } = canonical;
   const selection = useView((view) => view.workspace.selection);
   const focusedTrackId = useView((view) => view.workspace.focusedTrackId);
   const automation = useView((view) => view.workspace.automation);
@@ -98,7 +97,6 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
       [analyses, clipsByTrack],
     ),
   );
-  const soloActive = arrangement.tracks.some((track) => work.tracks[track.id]?.solo);
   const { clearSelectedRange } = props;
   const { commit, selectClip } = editor;
   const { createEmptyMidiClip } = trackOperations;
@@ -202,7 +200,6 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
               <TimelineTrack
                 sessionId={sessionId}
                 track={track}
-                soloActive={soloActive}
                 trackIndex={trackIndex}
                 clips={clipsByTrack.get(track.id) ?? NO_CLIPS}
                 timebase={timebase}

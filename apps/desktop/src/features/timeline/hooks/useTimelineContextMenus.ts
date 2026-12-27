@@ -64,22 +64,30 @@ export function useTimelineContextMenus({
           onClick: ruler.setLoopToSelection,
           disabled: !ruler.timeSelection,
         },
-        {
-          label: 'Set Punch Range',
-          onClick: ruler.setPunchToSelection,
-          disabled: !ruler.timeSelection,
-        },
+        ...(ruler.punch
+          ? [
+              {
+                label: 'Set Punch Range',
+                onClick: ruler.punch.setToSelection,
+                disabled: !ruler.timeSelection,
+              },
+            ]
+          : []),
         { separator: true },
         {
           label: 'Clear Loop',
           onClick: () => ruler.clearRange('loop'),
           disabled: !work.loopRange.enabled,
         },
-        {
-          label: 'Clear Punch',
-          onClick: () => ruler.clearRange('punch'),
-          disabled: !work.punchRange,
-        },
+        ...(ruler.punch
+          ? [
+              {
+                label: 'Clear Punch',
+                onClick: () => ruler.clearRange('punch'),
+                disabled: !work.punchRange,
+              },
+            ]
+          : []),
       ],
     });
   };

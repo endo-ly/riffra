@@ -91,6 +91,32 @@ describe('PluginPicker', () => {
     expect(onSelectNativeEffect).toHaveBeenCalledTimes(1);
   });
 
+  it('omits VST3 plug-ins when the client cannot load them', () => {
+    const onSelectNativeEffect = vi.fn();
+    render(
+      <TestSessionProvider api={createFakeNativeApi()}>
+        <PluginPicker
+          title="Add Effect"
+          role="effect"
+          plugins={plugins}
+          allowPlugins={false}
+          nativeEffects={NATIVE_EFFECTS}
+          onSelectNativeEffect={onSelectNativeEffect}
+          onSelectPlugin={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </TestSessionProvider>,
+    );
+
+    expect(screen.queryByText('VST3 Effects')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'External Reverb — Example Vendor' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Search native effects...')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Compressor — Native effect' }));
+    expect(onSelectNativeEffect).toHaveBeenCalledWith({ kind: 'compressor', mode: 'clean' });
+  });
+
   it('offers every native effect with its default mode', () => {
     const onSelectNativeEffect = vi.fn();
     render(

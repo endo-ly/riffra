@@ -6,7 +6,7 @@ import { createElement, type ReactNode } from 'react';
 import { asRecordingSessionId, asTrackId } from '@/model/ids';
 import { selectBoot, selectSession } from '@/session/mirror/selectors';
 import { useSessionQuery } from '@/session/query/useSessionQuery';
-import { useSessionRuntime } from '@/session/runtime';
+import { useSessionRuntime } from '@/session/SessionRuntime';
 import { createSession, useMirror, useSessionContext } from '@/session/session-context';
 import { SessionScopeProvider } from '@/session/session-provider';
 import { clearToasts, useToasts } from '@/shared/notify';

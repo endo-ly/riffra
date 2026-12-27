@@ -65,8 +65,11 @@ export function drawChordLane(
     if (degree) {
       const symbolX = labelX + ctx.measureText(primary).width + 7;
       ctx.font = `500 11px ${typography.sans}`;
-      ctx.fillStyle = active ? text.secondary : text.muted;
-      ctx.fillText(symbol, symbolX, baseline);
+      const fits = symbolX + ctx.measureText(symbol).width <= x1 + blockWidth;
+      if (fits || !axis.measures.fitLabels) {
+        ctx.fillStyle = active ? text.secondary : text.muted;
+        ctx.fillText(symbol, symbolX, baseline);
+      }
     }
     ctx.restore();
   }

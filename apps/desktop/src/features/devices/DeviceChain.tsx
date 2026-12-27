@@ -8,7 +8,7 @@ import type {
 import { NATIVE_EFFECTS } from '@/model/native-effects';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
-import { useSessionApi } from '@/session';
+import { useAtComputer, useSessionApi } from '@/session';
 import { PluginPicker } from '@/shared/ui/devices/PluginPicker';
 import type { DeviceTarget } from '@/model/device-target';
 import styles from './Devices.module.css';
@@ -39,6 +39,7 @@ function FlowArrow() {
 export function DeviceChain(props: DeviceChainProps) {
   const { target } = props;
   const api = useSessionApi();
+  const atComputer = useAtComputer();
   const { track, owner, effects } = target;
   const [picker, setPicker] = useState<'instrument' | 'effect' | null>(null);
   const [replaceTarget, setReplaceTarget] = useState<{
@@ -63,6 +64,7 @@ export function DeviceChain(props: DeviceChainProps) {
       {(picker === 'effect' || replaceTarget || (picker === 'instrument' && track)) && (
         <PluginPicker
           plugins={props.plugins}
+          allowPlugins={atComputer}
           role={replaceTarget?.role ?? (picker === 'instrument' ? 'instrument' : 'effect')}
           instruments={picker === 'instrument' && !replaceTarget ? props.instruments : undefined}
           onSelectInstrument={
@@ -158,20 +160,24 @@ export function DeviceChain(props: DeviceChainProps) {
                     <strong>
                       {plugin?.disabledPlaceholder ? 'DISABLED PLACEHOLDER' : 'MISSING PLUGIN'}
                     </strong>
-                    <button
-                      type="button"
-                      className={controls.smallButton}
-                      onClick={() => props.runOperation(props.onRescanMissingPlugins())}
-                    >
-                      Re-scan
-                    </button>
-                    <button
-                      type="button"
-                      className={controls.smallButton}
-                      onClick={() => setReplaceTarget({ id: device.id, role: device.role })}
-                    >
-                      Replace
-                    </button>
+                    {atComputer && (
+                      <>
+                        <button
+                          type="button"
+                          className={controls.smallButton}
+                          onClick={() => props.runOperation(props.onRescanMissingPlugins())}
+                        >
+                          Re-scan
+                        </button>
+                        <button
+                          type="button"
+                          className={controls.smallButton}
+                          onClick={() => setReplaceTarget({ id: device.id, role: device.role })}
+                        >
+                          Replace
+                        </button>
+                      </>
+                    )}
                     {!plugin?.disabledPlaceholder && (
                       <button
                         type="button"
@@ -186,7 +192,7 @@ export function DeviceChain(props: DeviceChainProps) {
                 <div className={styles.cardActions}>
                   {!unavailable && (
                     <>
-                      {plugin && (
+                      {plugin && atComputer && (
                         <button
                           type="button"
                           className={`${controls.smallButton} ${controls.accent}`}

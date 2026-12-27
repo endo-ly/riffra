@@ -6,6 +6,7 @@
 
 use super::AudioSupervisor;
 use super::error::NativeAudioResult;
+use super::output::OutputBlockQueue;
 use super::recovery::RuntimeRestartHandler;
 use crate::execution::RigProjection;
 use crate::model::CapturedPluginState;
@@ -16,6 +17,7 @@ use riffra_api::output::{
 use riffra_api::params::AudioDriverConfig;
 use riffra_core::{AudioTakeVariant, DeviceId, TrackId};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Non-persistent realtime controls that never change canonical state.
@@ -66,6 +68,20 @@ impl EphemeralAudioControl<'_> {
 
     pub fn seek_timeline(&self, tick: u64) -> NativeAudioResult<()> {
         self.supervisor.seek_timeline(tick)
+    }
+
+    /// Opens the native output tap and optionally silences the audio device.
+    pub fn open_output_tap(
+        &self,
+        silence_device: bool,
+        queue: Arc<OutputBlockQueue>,
+    ) -> NativeAudioResult<AudioStatus> {
+        self.supervisor.open_output_tap(silence_device, queue)
+    }
+
+    /// Closes the native output tap and restores audio device output.
+    pub fn close_output_tap(&self) -> NativeAudioResult<AudioStatus> {
+        self.supervisor.close_output_tap()
     }
 
     pub fn enable_midi_listening(&self) -> NativeAudioResult<AudioStatus> {

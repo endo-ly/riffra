@@ -1,15 +1,10 @@
+import { COLOR_MODES } from '../../color-modes';
 import type { VisualSnapshot } from '../../generated';
 import type { ColorMode, ViewState } from '../../types';
 import { TOKENS, trackColor, VELOCITY_LEGEND } from './tokens';
 import { melodicTracks } from './piano-roll';
 
 const MAX_LEGEND_ITEMS = TOKENS.tracks.length;
-
-const COLOR_MODES: readonly { value: ColorMode; label: string }[] = [
-  { value: 'track', label: 'Track' },
-  { value: 'harmony', label: 'Harmony' },
-  { value: 'velocity', label: 'Velocity' },
-];
 
 interface LegendItemNodes {
   item: HTMLLIElement;

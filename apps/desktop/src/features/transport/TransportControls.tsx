@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import type { MetronomeSound, ProjectTimebase, SessionSettingsPatch } from '@/model/generated';
 import clsx from 'clsx';
-import { formatClock, formatMusicalPosition, tickToMusicalPosition } from '@/model/time-format';
+import { formatClock, formatMusicalPosition } from '@/model/time-format';
 import { TransportIcon } from './TransportIcon';
 import {
   useActiveSession,
+  useAtComputer,
   useMirror,
   useSessionActions,
   useSessionApi,
+  usePlaybackControl,
   useSessionCommand,
   useView,
 } from '@/session';
@@ -17,7 +19,8 @@ import {
   describeCountIn,
   nextCountInBeats,
 } from '@/features/transport/model/count-in';
-import { initialTempo, initialTimeSignature, ticksPerBar } from '@/model/timebase';
+import { initialTempo, initialTimeSignature } from '@/model/timebase';
+import { Spinner } from '@/shared/ui/Spinner';
 import styles from './TransportControls.module.css';
 
 const TIME_SIGNATURES = ['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '9/8', '12/8'];
@@ -39,13 +42,15 @@ function PlayheadPosition({ timebase }: { timebase: ProjectTimebase }) {
 
 export function TransportControls() {
   const api = useSessionApi();
+  const canRecord = useAtComputer();
   const commit = useSessionCommand();
   const { canonical, session } = useActiveSession();
   const { work } = canonical;
   const watching = useView((view) => view.workspace.viewMode === 'showcase');
-  const transportStatus = useMirror((mirror) => mirror.transportStatus);
+  const transportState = useMirror((mirror) => mirror.transportStatus?.state);
+  const playback = usePlaybackControl();
   const { transport, recording } = useSessionActions();
-  const { play: onPlay, pause: onPause, stop: onStop, goToStart: onGoToStart } = transport;
+  const { stop: onStop, goToStart: onGoToStart } = transport;
   const recordingCommandPending = useMirror(
     (mirror) => mirror.recordingCommandPending || mirror.recordingStopPending,
   );
@@ -53,9 +58,6 @@ export function TransportControls() {
     (mirror) => mirror.audioStatus.recording.active || mirror.audioStatus.recording.processing,
   );
   const onToggleRecording = recording.toggle;
-  const transportPlaying = transportStatus?.state === 'playing';
-  const transportStarting = transportStatus?.state === 'starting';
-  const transportPaused = transportStatus?.state === 'paused';
   const { timebase } = session.arrangement;
   const initialBpm = initialTempo(timebase).bpm;
   const initialNumerator = initialTimeSignature(timebase).numerator;
@@ -110,7 +112,8 @@ export function TransportControls() {
     : recordingActive
       ? 'Stop recording'
       : 'Start recording';
-  const transportActive = transportPlaying || transportStarting || transportPaused;
+  const transportActive =
+    transportState === 'playing' || transportState === 'starting' || transportState === 'paused';
 
   return (
     <div className={styles.transport}>
@@ -134,27 +137,32 @@ export function TransportControls() {
         </button>
         <button
           type="button"
-          className={clsx(styles.playButton, transportPlaying && styles.playing)}
-          aria-label={
-            transportPlaying ? 'Pause playback' : transportPaused ? 'Resume playback' : 'Play'
-          }
-          title={transportPlaying ? 'Pause playback' : transportPaused ? 'Resume playback' : 'Play'}
-          onClick={() => void (transportPlaying ? onPause() : onPlay())}
-          disabled={transportStarting}
+          className={clsx(styles.playButton, playback.kind === 'pause' && styles.playing)}
+          aria-label={playback.label}
+          title={playback.title}
+          aria-busy={playback.kind === 'busy' || undefined}
+          onClick={playback.onPress}
+          disabled={playback.disabled}
         >
-          <TransportIcon name={transportPlaying ? 'pause' : 'play'} />
+          {playback.kind === 'busy' ? (
+            <Spinner />
+          ) : (
+            <TransportIcon name={playback.kind === 'pause' ? 'pause' : 'play'} />
+          )}
         </button>
-        <button
-          type="button"
-          disabled={recordingCommandPending}
-          className={clsx(styles.recordButton, recordingActive && styles.active)}
-          aria-pressed={recordingActive}
-          onClick={() => void onToggleRecording()}
-          aria-label={recordingControlLabel}
-          title={recordingControlLabel}
-        >
-          <TransportIcon name="record" />
-        </button>
+        {canRecord && (
+          <button
+            type="button"
+            disabled={recordingCommandPending}
+            className={clsx(styles.recordButton, recordingActive && styles.active)}
+            aria-pressed={recordingActive}
+            onClick={() => void onToggleRecording()}
+            aria-label={recordingControlLabel}
+            title={recordingControlLabel}
+          >
+            <TransportIcon name="record" />
+          </button>
+        )}
       </div>
       <output className={styles.position} aria-label="Playhead position">
         <PlayheadPosition timebase={session.arrangement.timebase} />
@@ -202,19 +210,7 @@ export function TransportControls() {
           aria-pressed={work.loopRange.enabled}
           aria-label="Toggle loop"
           title={work.loopRange.enabled ? 'Disable loop' : 'Enable loop'}
-          onClick={() => {
-            const range = work.loopRange;
-            void commit(
-              api.updateTimelineLoopRange(
-                !range.enabled,
-                tickToMusicalPosition(range.startTick, timebase),
-                tickToMusicalPosition(
-                  range.endTick > range.startTick ? range.endTick : ticksPerBar(timebase) * 4,
-                  timebase,
-                ),
-              ),
-            );
-          }}
+          onClick={() => void transport.toggleLoop()}
         >
           <TransportIcon name="loop" />
         </button>
@@ -232,25 +228,27 @@ export function TransportControls() {
         >
           <TransportIcon name="metronome" />
         </button>
-        <button
-          type="button"
-          className={clsx(styles.countInButton, work.countInBeats > 0 && styles.toggleActive)}
-          aria-pressed={work.countInBeats > 0}
-          aria-label={`Count-in: ${describeCountIn(work.countInBeats, session.arrangement.timebase)}`}
-          title={`Count-in: ${describeCountIn(work.countInBeats, session.arrangement.timebase)}`}
-          onClick={() =>
-            updateSettings({
-              countInBeats: nextCountInBeats(work.countInBeats, session.arrangement.timebase),
-            })
-          }
-        >
-          <TransportIcon name="countIn" />
-          {work.countInBeats > 0 && (
-            <span className={styles.countInBadge} aria-hidden="true">
-              {countInBadge(work.countInBeats, session.arrangement.timebase)}
-            </span>
-          )}
-        </button>
+        {canRecord && (
+          <button
+            type="button"
+            className={clsx(styles.countInButton, work.countInBeats > 0 && styles.toggleActive)}
+            aria-pressed={work.countInBeats > 0}
+            aria-label={`Count-in: ${describeCountIn(work.countInBeats, session.arrangement.timebase)}`}
+            title={`Count-in: ${describeCountIn(work.countInBeats, session.arrangement.timebase)}`}
+            onClick={() =>
+              updateSettings({
+                countInBeats: nextCountInBeats(work.countInBeats, session.arrangement.timebase),
+              })
+            }
+          >
+            <TransportIcon name="countIn" />
+            {work.countInBeats > 0 && (
+              <span className={styles.countInBadge} aria-hidden="true">
+                {countInBadge(work.countInBeats, session.arrangement.timebase)}
+              </span>
+            )}
+          </button>
+        )}
       </div>
       {metronomeMenu && (
         <ContextMenu

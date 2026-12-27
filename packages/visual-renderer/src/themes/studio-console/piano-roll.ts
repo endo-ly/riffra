@@ -1,7 +1,8 @@
 import type { VisualSnapshot, VisualSustain, VisualTrack } from '../../generated';
 import type { ViewState } from '../../types';
+import type { Arrangement } from './arrangement';
 import { indexDrumLanes } from './drum-lanes';
-import { TOKENS } from './tokens';
+import { TOKENS, type TimelineMeasures } from './tokens';
 import {
   canvasXToTimeSec,
   drawPianoRollFrame,
@@ -25,6 +26,7 @@ export class PianoRollView {
 
   private cache: PianoRollSnapshotCache | null = null;
   private canvasSize: { width: number; height: number } | null = null;
+  private lastMeasures: TimelineMeasures = TOKENS.timeline.measures.wide;
   private lastTimeSec = 0;
   private lastDurationSec = 0;
   private currentOnSeek: ((timeSec: number) => void) | undefined;
@@ -76,7 +78,15 @@ export class PianoRollView {
       if (rect.width <= 0) return;
       const logicalWidth = this.canvasSize?.width ?? rect.width;
       const logicalX = ((event.clientX - rect.left) / rect.width) * logicalWidth;
-      onSeek(canvasXToTimeSec(logicalX, logicalWidth, this.lastTimeSec, this.lastDurationSec));
+      onSeek(
+        canvasXToTimeSec(
+          this.lastMeasures,
+          logicalX,
+          logicalWidth,
+          this.lastTimeSec,
+          this.lastDurationSec,
+        ),
+      );
     };
 
     this.canvas.addEventListener('click', this.handleClick);
@@ -143,13 +153,19 @@ export class PianoRollView {
     };
   }
 
-  render(snapshot: VisualSnapshot, timeSec: number, state: ViewState): void {
+  render(
+    snapshot: VisualSnapshot,
+    timeSec: number,
+    state: ViewState,
+    arrangement: Arrangement,
+  ): void {
     if (!this.cache || this.cache.snapshot !== snapshot) {
       this.updateSnapshot(snapshot);
     }
     const cache = this.cache;
     if (!cache) return;
 
+    this.lastMeasures = TOKENS.timeline.measures[arrangement];
     this.lastTimeSec = timeSec;
     this.lastDurationSec = snapshot.durationSec;
     this.currentOnSeek = state.onSeek;
@@ -171,7 +187,7 @@ export class PianoRollView {
 
     ctx.save();
     ctx.scale(scale, scale);
-    drawPianoRollFrame(ctx, width, height, cache, timeSec, state.colorMode);
+    drawPianoRollFrame(ctx, width, height, cache, this.lastMeasures, timeSec, state.colorMode);
     ctx.restore();
   }
 

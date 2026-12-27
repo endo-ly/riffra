@@ -249,6 +249,7 @@ public:
     void resetPluginDevices() noexcept;
 
     // Active-graph observation. Any non-realtime thread.
+    [[nodiscard]] RealtimeFrame frame() const noexcept;
     [[nodiscard]] TimelineStatus status() const;
     /// Consumes the latest gain reduction of every native effect of the active graph.
     [[nodiscard]] std::vector<InternalEffectMeterSpec> internalEffectMeters();
@@ -261,6 +262,10 @@ public:
     // Audio thread only. These methods use preallocated realtime state.
     /// Applies queued commands and opens the recording window of one block.
     [[nodiscard]] RealtimeBlock beginBlock(int sampleCount) noexcept;
+    /// Device callback sample position and generation at the end of the block.
+    [[nodiscard]] AudioClock audioClock() const noexcept;
+    /// Advances the device callback sample position when this block did not run the graph.
+    void advanceAudioClock(int sampleCount) noexcept;
     /// Silences every instrument of the active graph and discards the audio its delays hold.
     void panicActiveGraph() noexcept;
     [[nodiscard]] std::uint64_t activeMeterEpoch() const noexcept;

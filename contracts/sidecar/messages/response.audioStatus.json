@@ -2,6 +2,7 @@
   "kind": "response",
   "requestId": 1,
   "response": {
+    "type": "audioStatus",
     "state": "muted",
     "message": "Native audio is connected and muted.",
     "driver": "ASIO",
@@ -75,6 +76,7 @@
     "previewing": true,
     "instrumentPreviewing": false,
     "muteReasons": 1,
+    "deviceSilenced": false,
     "internalEffectMeters": [
       {
         "deviceId": "device:compressor",
@@ -123,7 +125,6 @@
           "droppedMidiEvents": 1
         }
       ]
-    },
-    "type": "audioStatus"
+    }
   }
 }

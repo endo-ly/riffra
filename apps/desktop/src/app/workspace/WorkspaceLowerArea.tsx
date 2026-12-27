@@ -1,6 +1,7 @@
 import { Activity, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import {
   useActiveSession,
+  useAtComputer,
   useSessionActions,
   useView,
   type LowerPanelView,
@@ -64,6 +65,8 @@ function LowerAreaLayout({
   children,
 }: WorkspaceLowerAreaProps) {
   const open = view !== 'closed';
+  const atComputer = useAtComputer();
+  const tabs = atComputer ? LOWER_TABS : LOWER_TABS.filter((tab) => tab.view !== 'playSurface');
   const showBody = open && !collapsed;
 
   const applyHeight = (nextHeight: number) => {
@@ -99,7 +102,7 @@ function LowerAreaLayout({
       )}
       <header className={styles.header}>
         <div className={styles.tabs} role="tablist" aria-label="Lower area views">
-          {LOWER_TABS.map((tab) => {
+          {tabs.map((tab) => {
             const active = open && view === tab.view;
             return (
               <button

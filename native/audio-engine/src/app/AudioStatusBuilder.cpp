@@ -1,6 +1,7 @@
 #include "AudioStatusBuilder.h"
 
 #include "device/MidiInputService.h"
+#include "device/OutputTap.h"
 #include "pipeline/AudioRenderPipeline.h"
 #include "timeline/TimelineEngine.h"
 
@@ -60,10 +61,12 @@ RecordingPhaseSpec recordingPhase(const RecordingPhase phase) noexcept {
 
 AudioStatusSpec AudioStatusBuilder::currentStatus(juce::AudioDeviceManager& manager,
                                                   const AudioRenderPipeline& pipeline,
+                                                  const OutputTap& outputTap,
                                                   const MidiMonitor& midi,
                                                   TimelineEngine& timeline) {
     AudioStatusSpec status;
     status.muteReasons = pipeline.getMuteReasons();
+    status.deviceSilenced = outputTap.deviceSilenced();
     if (pipeline.isDeviceFaulted()) {
         status.state = AudioStateSpec::faulted;
         status.message =

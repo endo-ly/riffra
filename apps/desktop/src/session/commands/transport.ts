@@ -1,3 +1,4 @@
+import { isAudioEngineUsable } from '@/model/audio-status';
 import type { ProjectTimebase, TransportStatus } from '@/model/generated';
 import { secondsToTicks, ticksToSeconds } from '@/model/timebase';
 import { HostConnectionChangedError } from '@/native/invoke';
@@ -5,6 +6,7 @@ import type { NativeApi } from '@/native/native-api';
 import { notify } from '@/shared/notify';
 import { selectSession, selectWork } from '../mirror/selectors';
 import type { SessionStore } from '../store';
+import { decidePlayback, hostOutputKind, type ListeningActions } from './listening';
 
 function reportTransportFailure(error: unknown) {
   if (!(error instanceof HostConnectionChangedError))
@@ -15,9 +17,15 @@ function reportTransportFailure(error: unknown) {
 export function createTransportActions(
   api: Pick<
     NativeApi,
-    'playTimeline' | 'pauseTimeline' | 'stopTimeline' | 'goToStartTimeline' | 'seekTimeline'
+    | 'output'
+    | 'playTimeline'
+    | 'pauseTimeline'
+    | 'stopTimeline'
+    | 'goToStartTimeline'
+    | 'seekTimeline'
   >,
   store: SessionStore,
+  listening: ListeningActions,
 ) {
   const playhead = { current: 0 };
   let anchor = { tick: 0, at: performance.now(), playing: false };
@@ -58,11 +66,11 @@ export function createTransportActions(
   };
   const play = () => {
     if (pendingPlay) return pendingPlay;
-    const operation = Promise.resolve()
-      .then(async () => {
+    const operation = listening
+      .withListening(async () => {
         if (selectSession(mirror())) await api.playTimeline();
       })
-      .catch(reportTransportFailure)
+      .then(() => undefined, reportTransportFailure)
       .finally(() => {
         if (pendingPlay === operation) pendingPlay = null;
       });
@@ -118,8 +126,29 @@ export function createTransportActions(
     stop,
     goToStart: () => immediate(() => api.goToStartTimeline()),
     togglePlayback() {
-      const state = mirror().transportStatus?.state;
-      return state === 'playing' ? pause() : state === 'starting' ? stop() : play();
+      const current = mirror();
+      const decision = decidePlayback(
+        current.transportStatus?.state,
+        hostOutputKind(api),
+        isAudioEngineUsable(current.audioStatus),
+      );
+      if (decision.disabled) return Promise.resolve();
+      switch (decision.action) {
+        case 'play':
+          return play();
+        case 'pause':
+          return pause();
+        case 'connect':
+          return listening.connect().catch((error: unknown) => {
+            if (!(error instanceof HostConnectionChangedError))
+              notify.error('Playback could not start', { cause: error });
+          });
+        case 'stopTransport':
+          return stop();
+        case 'stopOutput':
+          listening.stop();
+          return Promise.resolve();
+      }
     },
   };
 }

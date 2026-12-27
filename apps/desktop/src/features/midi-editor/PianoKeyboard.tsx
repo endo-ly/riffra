@@ -1,17 +1,60 @@
-import { memo } from 'react';
+import { memo, type HTMLAttributes } from 'react';
 import type { InstrumentMidiSettings } from '@/model/generated';
 import { isBlackKey, midiNoteName } from '@/model/midi';
 import { findKeyswitch, isInstrumentPlayable } from '@/features/midi-editor/model/instrument-notes';
 import { pitchRowTop } from '@/features/midi-editor/model/pitch-grid';
 import styles from './PianoKeyboard.module.css';
 
+interface KeyPreview {
+  noteOn: (pitch: number) => void;
+  noteOff: (pitch: number) => void;
+}
+
+function previewKeyProps(
+  { noteOn, noteOff }: KeyPreview,
+  pitch: number,
+  keyswitchName: string | undefined,
+): HTMLAttributes<HTMLDivElement> {
+  return {
+    role: 'button',
+    tabIndex: 0,
+    'aria-label': keyswitchName
+      ? `Keyswitch ${keyswitchName} · Preview ${midiNoteName(pitch)}`
+      : `Preview ${midiNoteName(pitch)}`,
+    onPointerDown: (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      noteOn(pitch);
+    },
+    onPointerUp: (event) => {
+      event.stopPropagation();
+      noteOff(pitch);
+    },
+    onPointerCancel: () => noteOff(pitch),
+    onPointerLeave: () => noteOff(pitch),
+    onKeyDown: (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      noteOn(pitch);
+    },
+    onKeyUp: (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      noteOff(pitch);
+    },
+  };
+}
+
 interface PianoKeyboardProps {
   pitches: number[];
   rowHeight: number;
   laneHeight: number;
   instrumentSettings: InstrumentMidiSettings | null;
-  onNoteOn: (pitch: number) => void;
-  onNoteOff: (pitch: number) => void;
+  /** Sounds the pressed keys; `null` leaves the keyboard as the pitch labels alone. */
+  preview: KeyPreview | null;
 }
 
 export const PianoKeyboard = memo(function PianoKeyboard({
@@ -19,8 +62,7 @@ export const PianoKeyboard = memo(function PianoKeyboard({
   rowHeight,
   laneHeight,
   instrumentSettings,
-  onNoteOn,
-  onNoteOff,
+  preview,
 }: PianoKeyboardProps) {
   const keyswitchFor = (note: number) => findKeyswitch(instrumentSettings, note);
   const instrumentPlayable = (note: number) => isInstrumentPlayable(instrumentSettings, note);
@@ -43,39 +85,9 @@ export const PianoKeyboard = memo(function PianoKeyboard({
             data-piano-key={pitch}
             data-pitch={pitch}
             data-octave={pitch % 12 === 0 || undefined}
-            role="button"
-            tabIndex={0}
-            aria-label={
-              keyswitch
-                ? `Keyswitch ${keyswitch.name} · Preview ${midiNoteName(pitch)}`
-                : `Preview ${midiNoteName(pitch)}`
-            }
             data-playable={instrumentSettings ? instrumentPlayable(pitch) : undefined}
             data-keyswitch={keyswitch ? true : undefined}
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              event.currentTarget.setPointerCapture?.(event.pointerId);
-              onNoteOn(pitch);
-            }}
-            onPointerUp={(event) => {
-              event.stopPropagation();
-              onNoteOff(pitch);
-            }}
-            onPointerCancel={() => onNoteOff(pitch)}
-            onPointerLeave={() => onNoteOff(pitch)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' && event.key !== ' ') return;
-              event.preventDefault();
-              event.stopPropagation();
-              onNoteOn(pitch);
-            }}
-            onKeyUp={(event) => {
-              if (event.key !== 'Enter' && event.key !== ' ') return;
-              event.preventDefault();
-              event.stopPropagation();
-              onNoteOff(pitch);
-            }}
+            {...(preview && previewKeyProps(preview, pitch, keyswitch?.name))}
           >
             <span className={styles.pianoWhiteKey} />
             {isBlackKey(pitch % 12) && (

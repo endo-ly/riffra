@@ -1,9 +1,12 @@
 use crate::host::HostState;
+use crate::host::output::OutputListener;
 use riffra_control::{
     ConnectionRole, ControlRequest, EndpointDescriptor, ErrorCode, HelloRequest, HelloResponse,
-    HostIdentity, LocalControlEndpoint, LocalHostRegistration, LocalHostRegistry, ProtocolError,
-    publish_endpoint, remove_endpoint_if_matches, transport,
+    HostIdentity, LocalControlEndpoint, LocalHostRegistration, LocalHostRegistry,
+    OUTPUT_KEEPALIVE_PAYLOAD, OUTPUT_REPLACED_PAYLOAD, OutputBlock as WireOutputBlock,
+    ProtocolError, publish_endpoint, remove_endpoint_if_matches, transport,
 };
+use riffra_engine::audio::{OutputBlockCloseReason, OutputBlockReceive};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -152,24 +155,88 @@ fn handle_client(
         );
         return;
     }
-    let event_subscription = if hello.role == ConnectionRole::Events {
-        state.upgrade().and_then(|state| state.subscribe_events())
-    } else {
-        None
-    };
-    if hello.role == ConnectionRole::Events && event_subscription.is_none() {
-        return;
-    }
-    if transport::write_frame(&mut stream, &HelloResponse::new(instance_id.clone(), pid)).is_err() {
-        return;
-    }
     match hello.role {
-        ConnectionRole::Command => handle_command_client(state, &mut stream),
+        ConnectionRole::Command => {
+            if transport::write_frame(&mut stream, &HelloResponse::new(instance_id, pid)).is_err() {
+                return;
+            }
+            handle_command_client(state, &mut stream);
+        }
         ConnectionRole::Events => {
-            let Some(subscription) = event_subscription else {
+            let Some(subscription) = state.upgrade().and_then(|state| state.subscribe_events())
+            else {
                 return;
             };
-            handle_event_client(subscription, &mut stream)
+            if transport::write_frame(&mut stream, &HelloResponse::new(instance_id, pid)).is_err() {
+                return;
+            }
+            handle_event_client(subscription, &mut stream);
+        }
+        ConnectionRole::Output { silence_device } => {
+            handle_output_client(state, instance_id, pid, silence_device, &mut stream);
+        }
+    }
+}
+
+fn handle_output_client(
+    state: Weak<HostState>,
+    instance_id: String,
+    pid: u32,
+    silence_device: bool,
+    stream: &mut Box<dyn transport::ReadWrite>,
+) {
+    let listener = match state.upgrade() {
+        Some(host) => host.output_listeners.attach(silence_device),
+        None => Err(ProtocolError::new(
+            ErrorCode::RuntimeUnavailable,
+            "Riffra Host has shut down",
+        )),
+    };
+    let listener = match listener {
+        Ok(listener) => listener,
+        Err(error) => {
+            let _ = transport::write_frame(
+                &mut **stream,
+                &riffra_control::ControlResponse::failure(String::new(), None, error),
+            );
+            return;
+        }
+    };
+    if transport::write_frame(&mut **stream, &HelloResponse::new(instance_id, pid)).is_err() {
+        return;
+    }
+    serve_output_client(listener, &mut **stream);
+}
+
+const OUTPUT_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
+
+fn serve_output_client(listener: OutputListener, stream: &mut dyn transport::ReadWrite) {
+    loop {
+        match listener.recv_timeout(OUTPUT_KEEPALIVE_INTERVAL) {
+            OutputBlockReceive::Block(block) => {
+                let Ok(block) = WireOutputBlock::new(
+                    block.sample_rate,
+                    block.clock_generation as u32,
+                    block.audio_clock_sample,
+                    block.samples,
+                ) else {
+                    return;
+                };
+                if transport::write_frame_payload(stream, &block.encode_payload()).is_err() {
+                    return;
+                }
+            }
+            OutputBlockReceive::Timeout => {
+                if transport::write_frame_payload(stream, OUTPUT_KEEPALIVE_PAYLOAD).is_err() {
+                    return;
+                }
+            }
+            OutputBlockReceive::Closed(reason) => {
+                if reason == OutputBlockCloseReason::Replaced {
+                    let _ = transport::write_frame_payload(stream, OUTPUT_REPLACED_PAYLOAD);
+                }
+                return;
+            }
         }
     }
 }

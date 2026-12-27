@@ -2,9 +2,10 @@ mod dispatch;
 mod tools;
 
 use crate::mcp::tools::{ToolDef, ToolSpec, build_tools};
-use riffra_api::client::{self, HostDiscoveryRetryPolicy, HostSessionClient};
+use riffra_api::client::HostSessionClient;
 use riffra_control::ErrorCode;
 use riffra_control::ProtocolError;
+use riffra_control::RequestOrigin;
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -107,11 +108,7 @@ impl ServerHandler for RiffraMcp {
 /// Fails when discovery fails, the tool surface cannot be prepared, or the
 /// MCP session ends abnormally.
 pub(crate) fn run(host: Option<&str>) -> Result<(), String> {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_target(false)
-        .without_time()
-        .init();
+    crate::init_stderr_logging();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -120,13 +117,7 @@ pub(crate) fn run(host: Option<&str>) -> Result<(), String> {
 }
 
 async fn run_session(host: Option<&str>) -> Result<(), String> {
-    let selected =
-        client::select_host(host, HostDiscoveryRetryPolicy::NONE).map_err(|error| error.message)?;
-    tracing::info!(
-        instance_id = selected.registration.instance_id,
-        "connected to Riffra Host"
-    );
-    let bridge = Arc::new(HostSessionClient::from_discovery(selected));
+    let bridge = crate::connect_host(host, RequestOrigin::Agent)?;
     let server = RiffraMcp::new(Arc::clone(&bridge))?;
     let service = server
         .serve(rmcp::transport::stdio())

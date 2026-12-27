@@ -199,6 +199,11 @@ struct EphemeralCommand final {
         std::uint8_t countInBeats{};
     };
     struct StopArrangeRecording final {};
+    struct OpenOutputTap final {
+        bool silenceDevice{};
+        std::uint64_t listenerGeneration{};
+    };
+    struct CloseOutputTap final {};
     std::variant<PlayTimeline, PauseTimeline, SetTransportStarting, StopTimeline, SeekTimeline,
                  EnableMidiListening, DisableMidiListening, SetLiveMidiTarget, SendTrackMidi,
                  PanicTrackMidi, PreviewMasterGainDb, PreviewChannelMix, PreviewSendLevel,
@@ -206,7 +211,7 @@ struct EphemeralCommand final {
                  OpenPluginEditor, ClosePluginEditor, OpenRigEditor, CloseRigEditor, PreviewSample,
                  PreviewInstrument, StopPreview, StopInstrumentPreview, OpenPluginAudition,
                  StartTakeComparison, SwitchTakeComparisonVariant, StopTakeComparison,
-                 StartArrangeRecording, StopArrangeRecording>
+                 StartArrangeRecording, StopArrangeRecording, OpenOutputTap, CloseOutputTap>
         value = PlayTimeline{};
 };
 
@@ -561,6 +566,7 @@ struct WireAudioStatus final {
     bool previewing{};
     bool instrumentPreviewing{};
     std::uint32_t muteReasons{};
+    bool deviceSilenced{};
     std::vector<WireInternalEffectMeter> internalEffectMeters{};
     WireAudioDiagnostics diagnostics{};
 };
@@ -633,6 +639,7 @@ struct SidecarEvent final {
         bool previewing{};
         bool instrumentPreviewing{};
         std::uint32_t muteReasons{};
+        bool deviceSilenced{};
         std::vector<WireInternalEffectMeter> internalEffectMeters{};
         WireAudioDiagnostics diagnostics{};
     };
@@ -686,8 +693,15 @@ struct SidecarEvent final {
         juce::String operation{};
         juce::var details{};
     };
+    struct OutputBlock final {
+        std::uint32_t sampleRate{};
+        std::uint64_t clockGeneration{};
+        std::uint64_t listenerGeneration{};
+        std::uint64_t audioClockSample{};
+        juce::String samples{};
+    };
     std::variant<TimelineLoadProgress, Ready, AudioStatus, AudioMeters, TransportStatus,
-                 RecordingComplete, PluginStateObserved, Fault>
+                 RecordingComplete, PluginStateObserved, Fault, OutputBlock>
         value = TimelineLoadProgress{};
 };
 
@@ -752,6 +766,7 @@ struct SidecarResponse final {
         bool previewing{};
         bool instrumentPreviewing{};
         std::uint32_t muteReasons{};
+        bool deviceSilenced{};
         std::vector<WireInternalEffectMeter> internalEffectMeters{};
         WireAudioDiagnostics diagnostics{};
     };

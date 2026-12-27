@@ -1,0 +1,35 @@
+.shell {
+  --toast-clearance: calc(var(--size-mobile-transport-bar) + env(safe-area-inset-bottom));
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  color: var(--color-text-primary);
+  background: var(--color-bg-app);
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+/* The side margins keep the view clear of a notch when the phone lies on its side. */
+.view {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  margin: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+.transportBar {
+  height: calc(var(--size-mobile-transport-bar) + env(safe-area-inset-bottom));
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-1) env(safe-area-inset-bottom);
+  background: var(--color-bg-panel);
+  border-top: 1px solid var(--color-border-subtle);
+}

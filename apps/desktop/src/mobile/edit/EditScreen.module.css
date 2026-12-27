@@ -1,0 +1,112 @@
+.scroller {
+  --ruler-height: 28px;
+  /* What scrolls passes under what stays; the order holds within Edit only. */
+  --z-edit-ruler: 1;
+  --z-edit-playhead: 2;
+  --z-edit-track-column: 3;
+  --z-edit-corner: 4;
+  isolation: isolate;
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: none;
+  touch-action: none;
+  background: var(--color-bg-app);
+  scrollbar-width: none;
+}
+
+/* Every position along time is a tick count multiplied by the `--tick` width. */
+.content {
+  position: relative;
+  width: calc(var(--track-column) + var(--song-ticks) * var(--tick) + var(--song-end-padding));
+  min-width: 100%;
+  min-height: 100%;
+  overflow: clip;
+}
+
+.ruler {
+  position: sticky;
+  z-index: var(--z-edit-ruler);
+  top: 0;
+  height: var(--ruler-height);
+  padding-left: var(--track-column);
+  background: var(--color-bg-app);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+/* Shares the ruler's place, and stays over the playhead and the track column. */
+.corner {
+  position: sticky;
+  z-index: var(--z-edit-corner);
+  top: 0;
+  left: 0;
+  width: var(--track-column);
+  height: var(--ruler-height);
+  margin-bottom: calc(var(--ruler-height) * -1);
+  background: var(--color-bg-app);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+/* Reaches a little below the visible ruler, so a finger does not have to aim. */
+.bars {
+  position: relative;
+  width: calc(var(--song-ticks) * var(--tick));
+  height: 44px;
+  display: block;
+  padding: 0;
+  background: transparent;
+}
+
+.bars:disabled {
+  opacity: 1;
+}
+
+.barNumber {
+  position: absolute;
+  top: 0;
+  left: calc(var(--start) * var(--tick));
+  height: var(--ruler-height);
+  padding-left: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ruler-height);
+  border-left: 1px solid var(--color-border-default);
+}
+
+.loopRange {
+  position: absolute;
+  top: 0;
+  left: calc(var(--start) * var(--tick));
+  width: calc(var(--length) * var(--tick));
+  height: calc(var(--ruler-height) - 1px);
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  border-top: 2px solid var(--color-accent);
+}
+
+/* Under the track column, over the ruler and the clips. */
+.playheadLane {
+  position: absolute;
+  z-index: var(--z-edit-playhead);
+  inset: 0 0 0 var(--track-column);
+  pointer-events: none;
+}
+
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  background: var(--color-text-strong);
+  will-change: transform;
+}
+
+.empty {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-title);
+}

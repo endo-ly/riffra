@@ -1,0 +1,11 @@
+{
+  "kind": "event",
+  "event": {
+    "type": "outputBlock",
+    "sampleRate": 48000,
+    "clockGeneration": 2,
+    "listenerGeneration": 1,
+    "audioClockSample": 96000,
+    "samples": "AAAA"
+  }
+}

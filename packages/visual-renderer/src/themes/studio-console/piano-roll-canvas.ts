@@ -12,7 +12,7 @@ import {
 import { drawChordLane } from './chord-lane';
 import { drawDrumLanes, type IndexedDrumLane } from './drum-lanes';
 import { drawLitBlock } from './lit-block';
-import { type GlowColor, TOKENS, velocityColor, trackColor } from './tokens';
+import { type GlowColor, type TimelineMeasures, TOKENS, velocityColor, trackColor } from './tokens';
 
 const BLACK_KEY_PCS = new Set([1, 3, 6, 8, 10]);
 const BLACK_KEY_RATIO = 0.62;
@@ -56,12 +56,13 @@ interface PitchGrid {
 
 /** Converts a click X coordinate on the timeline canvas to a clamped song time in seconds. */
 export function canvasXToTimeSec(
+  measures: TimelineMeasures,
   offsetX: number,
   canvasWidth: number,
   timeSec: number,
   durationSec: number,
 ): number {
-  const axis = createTimeAxis(TOKENS.timeline.gutterWidth, canvasWidth, timeSec);
+  const axis = createTimeAxis(measures, canvasWidth, timeSec);
   const rawTime = axis.startSec + (offsetX - axis.left) / axis.pxPerSec;
   return Math.min(Math.max(rawTime, 0), Math.max(0, durationSec));
 }
@@ -75,11 +76,12 @@ export function drawPianoRollFrame(
   width: number,
   height: number,
   cache: PianoRollSnapshotCache,
+  measures: TimelineMeasures,
   timeSec: number,
   colorMode: ColorMode,
 ): void {
   const { surface, line } = TOKENS;
-  const axis = createTimeAxis(TOKENS.timeline.gutterWidth, width, timeSec);
+  const axis = createTimeAxis(measures, width, timeSec);
   const bands = layoutBands(cache, height);
   const pitch = createPitchGrid(cache, bands);
 
@@ -353,7 +355,7 @@ function drawSustainLane(
   ctx.fillStyle = text.muted;
   ctx.font = `600 9px ${typography.mono}`;
   ctx.textBaseline = 'middle';
-  ctx.fillText('PED', 8, top + height / 2);
+  ctx.fillText('PED', axis.measures.labelInset, top + height / 2);
   ctx.textBaseline = 'alphabetic';
 }
 

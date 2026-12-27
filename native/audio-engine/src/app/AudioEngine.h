@@ -9,9 +9,11 @@
 #include <thread>
 
 #include "AudioCommandDispatcher.h"
+#include "OutputTapPublisher.h"
 #include "RuntimeLifecycleExecutor.h"
 #include "device/AudioDeviceController.h"
 #include "device/MidiInputService.h"
+#include "device/OutputTap.h"
 #include "pipeline/AudioRenderPipeline.h"
 #include "protocol/AudioProtocol.h"
 #include "timeline/TimelineEngine.h"
@@ -39,6 +41,8 @@ private:
     juce::AudioFormatManager formatManager;
     TimelineEngine timelineEngine;
     AudioRenderPipeline pipeline;
+    OutputTap outputTap;
+    OutputTapPublisher outputTapPublisher;
     AudioDeviceController deviceController;
     MidiInputService midiInputs;
     RuntimeLifecycleExecutor runtimeLifecycle;

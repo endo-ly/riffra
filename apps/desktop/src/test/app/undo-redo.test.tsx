@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
-import App from '@/app/App';
+import { renderDesktopApp } from '@/test/support/desktop-app';
 import { canonicalState, defaultHistory, defaultSession } from '@/native/preview/fixtures';
 import type { CreativeSession, ProjectState } from '@/model/generated';
 
@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 function renderApp(fake: FakeNativeApi) {
-  return render(<App api={fake} />);
+  return renderDesktopApp(fake);
 }
 
 function mutationResult(session: CreativeSession, sequence: number) {

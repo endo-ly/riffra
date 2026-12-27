@@ -1,0 +1,41 @@
+.screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-6);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-title);
+  text-align: center;
+}
+
+.screen h1 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: var(--font-size-heading);
+  font-weight: 600;
+}
+
+.screen p {
+  max-width: 34em;
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.screen button {
+  min-width: 140px;
+  height: 48px;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-5);
+  color: var(--color-text-on-accent);
+  font-weight: 600;
+  background: var(--color-accent);
+  border-radius: var(--radius-lg);
+}
+
+.screen button:active {
+  opacity: 0.6;
+}

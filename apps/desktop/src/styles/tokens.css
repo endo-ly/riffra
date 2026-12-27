@@ -115,4 +115,13 @@
   --size-control-normal: 28px;
   --size-toolbar: 40px;
   --size-global-control-bar: 48px;
+  --size-mobile-top-bar: 48px;
+  --size-mobile-transport-bar: 56px;
+}
+
+/* A phone on its side has little height, so its top bar holds the transport too. */
+@media (orientation: landscape) {
+  :root {
+    --size-mobile-transport-bar: 0px;
+  }
 }

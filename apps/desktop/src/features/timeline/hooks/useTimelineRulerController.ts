@@ -1,7 +1,7 @@
 import type { EditorCommit } from './useTimelineEditor';
 import { useCallback, useEffect, useState, type MutableRefObject, type PointerEvent } from 'react';
 import type { CreativeSession, Marker, WorkState } from '@/model/generated';
-import { useSessionActions, useSessionApi } from '@/session';
+import { useAtComputer, useSessionActions, useSessionApi } from '@/session';
 import { tickToMusicalPosition } from '@/model/time-format';
 import { isEditableTypingTarget } from '@/shared/input';
 import { usePointerGesture } from '@/shared/hooks/usePointerGesture';
@@ -44,6 +44,7 @@ export function useTimelineRulerController({
   selectedClipCount,
 }: TimelineRulerControllerOptions) {
   const api = useSessionApi();
+  const atComputer = useAtComputer();
   const { seek } = useSessionActions().transport;
   const startGesture = usePointerGesture();
   const [selectedMarkerId, setSelectedMarkerId] = useState<string | null>(null);
@@ -338,7 +339,6 @@ export function useTimelineRulerController({
     markerRename,
     timeSelection,
     loopPreview,
-    punchPreview,
     clearRulerSelection,
     selectRange,
     clearSelectedRange,
@@ -353,10 +353,16 @@ export function useTimelineRulerController({
     saveMarkerRename,
     cancelMarkerRename: clearMarkerRename,
     setLoopToSelection,
-    setPunchToSelection,
     seekFromRuler,
     dragLoopHandle,
-    dragPunchHandle,
+    /** The punch range and its edits, or `null` where nothing can be recorded. */
+    punch: atComputer
+      ? {
+          range: punchPreview ?? work.punchRange,
+          setToSelection: setPunchToSelection,
+          dragHandle: dragPunchHandle,
+        }
+      : null,
     handleKeyboard,
   };
 }

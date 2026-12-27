@@ -12,9 +12,12 @@
   position: absolute;
   left: 0;
   width: 100%;
-  cursor: pointer;
   font: var(--font-size-micro) var(--font-family-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.pianoKey[role='button'] {
+  cursor: pointer;
 }
 
 .pianoKey:hover .pianoWhiteKey,
@@ -55,7 +58,7 @@
   color: var(--color-accent);
 }
 
-.pianoKey:active .pianoWhiteKey {
+.pianoKey[role='button']:active .pianoWhiteKey {
   background: color-mix(in srgb, var(--roll-key-white) 40%, var(--key-highlight));
 }
 
@@ -64,7 +67,7 @@
   background: color-mix(in srgb, var(--piano-key-black) 55%, var(--key-highlight));
 }
 
-.pianoKey:active .pianoBlackKey {
+.pianoKey[role='button']:active .pianoBlackKey {
   background: var(--key-highlight);
 }
 

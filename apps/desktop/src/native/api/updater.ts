@@ -1,19 +1,20 @@
-import { invoke } from '@/native/invoke';
+import { NativeCommandError } from '@/native/invoke';
 
 export interface UpdaterApi {
   checkForAppUpdate(): Promise<string | null>;
   installAppUpdate(): Promise<void>;
 }
 
-async function checkForAppUpdate(): Promise<string | null> {
-  return invoke<string | null>('check_for_app_update');
+function unsupported(): never {
+  throw new NativeCommandError({
+    code: 'unsupported',
+    message: 'App updates are only available in the Desktop app.',
+  });
 }
 
-async function installAppUpdate(): Promise<void> {
-  await invoke('install_app_update');
-}
-
-export const updaterApi: UpdaterApi = {
-  checkForAppUpdate,
-  installAppUpdate,
+export const browserUpdaterApi: UpdaterApi = {
+  checkForAppUpdate: async () => unsupported(),
+  installAppUpdate: async () => {
+    unsupported();
+  },
 };

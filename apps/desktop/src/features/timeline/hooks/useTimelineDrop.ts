@@ -5,7 +5,7 @@ import { readBrowserDrag } from '@/shared/browser-drag';
 import { TRACK_HEADER_WIDTH } from '@/features/timeline/model/timeline-layout';
 import { resolvePlacementTarget } from '@/model/placement';
 import { usePlaceBrowserItem } from './usePlaceBrowserItem';
-import { useSessionApi } from '@/session';
+import { useAtComputer, useSessionApi } from '@/session';
 import { notify } from '@/shared/notify';
 
 type TimelineSnapTick = (raw: number, temporaryOff?: boolean) => number;
@@ -21,6 +21,7 @@ const isOsFileDrag = (event: DragEvent) => event.dataTransfer.types.includes('Fi
 /** Coordinates Browser item and OS MIDI-file drops in the Arrange workspace. */
 export function useTimelineDrop({ commit, pixelsPerTick, snapTick }: UseTimelineDropOptions) {
   const api = useSessionApi();
+  const atComputer = useAtComputer();
   const { place } = usePlaceBrowserItem(commit);
   const handleBrowserDrop = useCallback(
     async (event: DragEvent, trackId?: TrackId, trackKind?: TrackKind): Promise<void> => {
@@ -85,5 +86,16 @@ export function useTimelineDrop({ commit, pixelsPerTick, snapTick }: UseTimeline
     [handleBrowserDrop, handleOsMidiDrop],
   );
 
-  return { handleDrop, isOsFileDrag };
+  /** Keeps files away from every drop region, and from the browser, which would open them. */
+  const refuseOsFile = useCallback(
+    (event: DragEvent): void => {
+      if (atComputer || !isOsFileDrag(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = 'none';
+    },
+    [atComputer],
+  );
+
+  return { handleDrop, isOsFileDrag, refuseOsFile };
 }

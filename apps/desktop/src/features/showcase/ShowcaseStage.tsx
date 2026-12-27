@@ -1,12 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import {
-  createStudioConsoleTheme,
-  type ColorMode,
-  type VisualSnapshot,
-} from '@riffra/visual-renderer';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { visualThemeEntry, type ColorMode, type VisualSnapshot } from '@riffra/visual-renderer';
 import { secondsToTicks } from '@/model/timebase';
 import {
-  selectShowcaseClean,
   selectStoppedPlayheadTick,
   useActiveSession,
   useMirror,
@@ -25,6 +20,15 @@ const FRAME_SIZES = {
 interface Size {
   width: number;
   height: number;
+}
+
+interface ShowcaseStageProps {
+  snapshot: VisualSnapshot;
+  colorMode: ColorMode;
+  onColorModeChange: (mode: ColorMode) => void;
+  frame: ShowcaseFrame;
+  /** Whether the theme itself offers the color mode choice. */
+  allowColorModeChange: boolean;
 }
 
 /**
@@ -46,18 +50,18 @@ export function ShowcaseStage({
   snapshot,
   colorMode,
   onColorModeChange,
-}: {
-  snapshot: VisualSnapshot;
-  colorMode: ColorMode;
-  onColorModeChange: (mode: ColorMode) => void;
-}) {
-  const [theme] = useState(createStudioConsoleTheme);
+  frame,
+  allowColorModeChange,
+}: ShowcaseStageProps) {
+  const showcaseThemeId = useView((view) => view.workspace.showcaseThemeId);
+  const themeEntry = visualThemeEntry(showcaseThemeId);
+  const theme = useMemo(() => themeEntry.create(), [themeEntry]);
   const viewportRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<Size | null>(null);
-  const showcaseFrame = useView((view) => view.workspace.showcaseFrame);
-  const clean = useView(selectShowcaseClean);
-  const initialSnapshot = useRef(snapshot);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const drawRef = useRef<() => void>(() => undefined);
   const playing = useMirror((mirror) => mirror.transportStatus?.state === 'playing');
   const displayTick = useMirror(selectStoppedPlayheadTick);
   const { currentSeconds, seek } = useSessionActions().transport;
@@ -66,8 +70,15 @@ export function ShowcaseStage({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    void theme.mount(container, initialSnapshot.current);
-    return () => theme.unmount();
+    let active = true;
+    void theme.mount(container, snapshotRef.current).then(() => {
+      if (!active) return;
+      drawRef.current();
+    });
+    return () => {
+      active = false;
+      theme.unmount();
+    };
   }, [theme]);
 
   useEffect(() => {
@@ -92,31 +103,31 @@ export function ShowcaseStage({
   const draw = useCallback(() => {
     theme.render(snapshot, currentSeconds(timebase), {
       colorMode,
-      layout: showcaseFrame,
+      layout: frame,
       onSeek: seekToTime,
-      // Video frames and clean display show the legend alone, so no select can hold focus there.
-      onColorModeChange: showcaseFrame === 'free' && !clean ? onColorModeChange : undefined,
+      onColorModeChange: allowColorModeChange ? onColorModeChange : undefined,
     });
   }, [
     theme,
     snapshot,
     colorMode,
-    showcaseFrame,
-    clean,
+    frame,
+    allowColorModeChange,
     currentSeconds,
     seekToTime,
     timebase,
     onColorModeChange,
   ]);
+  drawRef.current = draw;
 
   useEffect(() => {
     if (!playing) return;
     draw();
-    let frame = requestAnimationFrame(function loop() {
+    let frameId = requestAnimationFrame(function loop() {
       draw();
-      frame = requestAnimationFrame(loop);
+      frameId = requestAnimationFrame(loop);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => cancelAnimationFrame(frameId);
   }, [playing, draw]);
 
   useEffect(() => {
@@ -126,11 +137,7 @@ export function ShowcaseStage({
 
   return (
     <div ref={viewportRef} className={styles.viewport}>
-      <div
-        ref={containerRef}
-        className={styles.frame}
-        style={frameStyle(showcaseFrame, viewport)}
-      />
+      <div ref={containerRef} className={styles.frame} style={frameStyle(frame, viewport)} />
     </div>
   );
 }

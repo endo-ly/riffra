@@ -83,4 +83,11 @@ private:
     std::thread stopWorker;
 };
 
+/// Starts an asynchronous recording stop without blocking the caller.
+inline void requestRecordingStop(RecordingController& recording) {
+    bool cancelCountIn = false;
+    juce::String error;
+    (void)recording.requestStopAsync(cancelCountIn, error);
+}
+
 }  // namespace riffra

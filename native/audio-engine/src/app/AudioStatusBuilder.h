@@ -8,6 +8,7 @@ namespace riffra {
 
 class AudioRenderPipeline;
 class MidiMonitor;
+class OutputTap;
 class TimelineEngine;
 
 /// Builds the host-level audio status, meter, and transport projections.
@@ -17,6 +18,7 @@ public:
     // cleanup before taking the timeline projection.
     [[nodiscard]] static AudioStatusSpec currentStatus(juce::AudioDeviceManager& manager,
                                                        const AudioRenderPipeline& pipeline,
+                                                       const OutputTap& outputTap,
                                                        const MidiMonitor& midi,
                                                        TimelineEngine& timeline);
     [[nodiscard]] static AudioMetersSpec currentMeters(const AudioRenderPipeline& pipeline,

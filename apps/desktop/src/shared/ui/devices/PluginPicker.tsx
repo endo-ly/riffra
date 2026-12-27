@@ -16,6 +16,8 @@ interface PluginPickerProps {
   title: string;
   role: PluginRole;
   plugins: PluginEntry[];
+  /** Whether VST3 plug-ins may be chosen; off where the client cannot load PC files. */
+  allowPlugins?: boolean;
   /** Built-in and user instruments listed before the VST3 instruments. */
   instruments?: PickerInstrument[];
   /** Native effects listed before the VST3 effects. */
@@ -30,6 +32,7 @@ export function PluginPicker(props: PluginPickerProps) {
   const [query, setQuery] = useState('');
   const hasInstruments = props.instruments !== undefined;
   const hasNativeEffects = (props.nativeEffects?.length ?? 0) > 0;
+  const allowPlugins = props.allowPlugins ?? true;
   const normalizedQuery = query.trim().toLowerCase();
   const filteredInstruments = useMemo(
     () =>
@@ -45,10 +48,12 @@ export function PluginPicker(props: PluginPickerProps) {
   );
   const filteredPlugins = useMemo(
     () =>
-      props.plugins.filter(
-        (plugin) => plugin.role === props.role && matchesPluginQuery(plugin, query),
-      ),
-    [props.plugins, props.role, query],
+      allowPlugins
+        ? props.plugins.filter(
+            (plugin) => plugin.role === props.role && matchesPluginQuery(plugin, query),
+          )
+        : [],
+    [allowPlugins, props.plugins, props.role, query],
   );
   const roleLabel = props.role === 'instrument' ? 'instrument' : 'effect';
 
@@ -70,9 +75,13 @@ export function PluginPicker(props: PluginPickerProps) {
         type="text"
         placeholder={
           hasInstruments
-            ? 'Search instruments and plugins...'
+            ? allowPlugins
+              ? 'Search instruments and plugins...'
+              : 'Search instruments...'
             : hasNativeEffects
-              ? 'Search effects and plugins...'
+              ? allowPlugins
+                ? 'Search effects and plugins...'
+                : 'Search native effects...'
               : 'Search plugins...'
         }
         value={query}
@@ -97,7 +106,7 @@ export function PluginPicker(props: PluginPickerProps) {
             {!filteredInstruments.length && (
               <p className={styles.pluginPickerEmpty}>No instruments match your search.</p>
             )}
-            <strong>External Instruments</strong>
+            {allowPlugins && <strong>External Instruments</strong>}
           </>
         )}
         {hasNativeEffects && (
@@ -118,32 +127,36 @@ export function PluginPicker(props: PluginPickerProps) {
             {!filteredNativeEffects.length && (
               <p className={styles.pluginPickerEmpty}>No native effects match your search.</p>
             )}
-            <strong>VST3 Effects</strong>
+            {allowPlugins && <strong>VST3 Effects</strong>}
           </>
         )}
-        {!filteredPlugins.length && (
-          <p className={styles.pluginPickerEmpty}>
-            {hasInstruments
-              ? query.trim()
-                ? 'No external instruments match your search.'
-                : 'No VST3 instruments found.'
-              : query.trim()
-                ? `No VST3 ${roleLabel}s match your search.`
-                : `No VST3 ${roleLabel}s found.`}
-          </p>
+        {allowPlugins && (
+          <>
+            {!filteredPlugins.length && (
+              <p className={styles.pluginPickerEmpty}>
+                {hasInstruments
+                  ? query.trim()
+                    ? 'No external instruments match your search.'
+                    : 'No VST3 instruments found.'
+                  : query.trim()
+                    ? `No VST3 ${roleLabel}s match your search.`
+                    : `No VST3 ${roleLabel}s found.`}
+              </p>
+            )}
+            {filteredPlugins.map((plugin) => (
+              <button
+                key={plugin.id}
+                type="button"
+                className={styles.pluginPickerItem}
+                aria-label={`${plugin.name} — ${plugin.vendor ?? 'Unknown vendor'}`}
+                onClick={() => props.onSelectPlugin(plugin)}
+              >
+                <span>{plugin.name}</span>
+                <small>{plugin.vendor ?? 'Unknown vendor'}</small>
+              </button>
+            ))}
+          </>
         )}
-        {filteredPlugins.map((plugin) => (
-          <button
-            key={plugin.id}
-            type="button"
-            className={styles.pluginPickerItem}
-            aria-label={`${plugin.name} — ${plugin.vendor ?? 'Unknown vendor'}`}
-            onClick={() => props.onSelectPlugin(plugin)}
-          >
-            <span>{plugin.name}</span>
-            <small>{plugin.vendor ?? 'Unknown vendor'}</small>
-          </button>
-        ))}
       </div>
     </Modal>
   );

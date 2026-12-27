@@ -2,7 +2,7 @@ import { canonicalState, defaultHistory, defaultProjectState, defaultSession } f
 import { NativeCommandError } from '@/native/invoke';
 import type { NativeApi } from '@/native/native-api';
 import type { NativeEventApi } from '@/native/api/events';
-import { nativeApiMethodNames } from '@/native/api/native-implementation';
+import { nativeApiMethodNames } from './method-names';
 
 const hostConnection = {
   mode: 'disconnected',
@@ -16,6 +16,8 @@ const hostConnection = {
 type BrowserPreviewReads = Pick<
   NativeApi,
   | 'bootstrap'
+  | 'atComputer'
+  | 'output'
   | 'listHistory'
   | 'diffHistory'
   | 'getHostConnectionState'
@@ -50,6 +52,8 @@ const reads: BrowserPreviewReads = {
     scoreSync: { state: 'unlinked', projectId: defaultProjectState().activeProjectId },
     hostConnection,
   }),
+  atComputer: true,
+  output: null,
   listHistory: async () => {
     const history = defaultHistory();
     return { entries: [history.head], head: history.head.number, scoreBase: history.scoreBase };

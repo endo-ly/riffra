@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHostConnectionApi } from '@/native/api/host-connection';
 import type { HostConnectionBootstrap } from '@/native/api/host-connection';
 import { HostBridge } from '@/native/invoke';
+import { tauriHostChannel } from '@/native/channel/tauri-channel';
 import { bindSessionRuntime } from '@/session/runtime';
 import { createSession } from '@/session/session-context';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
@@ -56,10 +57,10 @@ describe('host', () => {
           resolveFirstReconnect = resolve;
         });
       }
-      if (command === 'verification') return Promise.resolve('connected');
+      if (command === 'dispatch_control') return Promise.resolve('connected');
       throw new Error(`unexpected command: ${command}`);
     });
-    const bridge = new HostBridge();
+    const bridge = new HostBridge(tauriHostChannel);
     const session = createSession(Object.assign(fake, createHostConnectionApi(bridge)));
     const mirror = () => session.store.getState().mirror;
     const { host } = session.actions;
@@ -76,7 +77,7 @@ describe('host', () => {
           bootstrap: { ...bootstrap, hostConnection: currentState },
         });
       }
-      if (command === 'verification') return Promise.resolve('connected');
+      if (command === 'dispatch_control') return Promise.resolve('connected');
       throw new Error(`unexpected command: ${command}`);
     });
     const secondReconnect = host.reconnect();
@@ -89,7 +90,9 @@ describe('host', () => {
 
     // Assert: the stale native response and command result are both discarded.
     await expect(firstReconnect).resolves.toBeNull();
-    await expect(bridge.invokeHost('verification')).resolves.toBe('connected');
+    await expect(
+      bridge.run((channel) => channel.dispatch({ command: 'audio.status', params: {} })),
+    ).resolves.toBe('connected');
     expect(mirror().hostConnection).toEqual(currentState);
     expect(mirror().hostReconnecting).toBe(false);
   });

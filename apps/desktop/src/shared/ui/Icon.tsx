@@ -3,6 +3,7 @@ export function Icon({ name, className }: { name: string; className?: string }) 
     search:
       'M11 4a7 7 0 1 0 4.9 12l4.55 4.55 1.4-1.4-4.55-4.55A7 7 0 0 0 11 4Zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z',
     stop: 'M7 7h10v10H7Z',
+    pause: 'M7 5h3.5v14H7V5Zm6.5 0H17v14h-3.5V5Z',
     play: 'M8 5.5v13l10.5-6.5Z',
     undo: 'M9 7H5.8l2.6-2.6L7 3 2 8l5 5 1.4-1.4L5.8 9H9a6 6 0 1 1-5.6 8h2.1A4 4 0 1 0 9 7Z',
     redo: 'M15 7h3.2l-2.6-2.6L17 3l5 5-5 5-1.4-1.4 2.6-2.6H15a6 6 0 1 0 5.6 8h-2.1A4 4 0 1 1 15 7Z',
@@ -17,6 +18,8 @@ export function Icon({ name, className }: { name: string; className?: string }) 
     pencil:
       'm4 16.8-.8 3.8 3.8-.8L18.7 8.1l-3-3L4 16.8Zm12.4-13.1 3 3 1.1-1.1a1.4 1.4 0 0 0 0-2l-1-1a1.4 1.4 0 0 0-2 0l-1.1 1.1Z',
     showcase: 'M3 4h18v13H3V4Zm2 2v9h14V6H5Zm5 1.5v6l5-3-5-3ZM8 19h8v2H8v-2Z',
+    mobile:
+      'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 2v14h10V4H7Zm4 15h2v1h-2v-1Z',
     cleanDisplay:
       'M4 4h6v2H7.4l3.3 3.3-1.4 1.4L6 7.4V10H4V4Zm10 0h6v6h-2V7.4l-3.3 3.3-1.4-1.4L16.6 6H14V4ZM4 14h2v2.6l3.3-3.3 1.4 1.4L7.4 18H10v2H4v-6Zm14 0h2v6h-6v-2h2.6l-3.3-3.3 1.4-1.4 3.3 3.3V14Z',
     exportVideo: 'M11 15V6.8L8.4 9.4 7 8l5-5 5 5-1.4 1.4L13 6.8V15h-2Zm-6 2h14v2H5v-2Z',

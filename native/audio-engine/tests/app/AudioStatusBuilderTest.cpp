@@ -2,6 +2,7 @@
 
 #include "app/AudioStatusBuilder.h"
 #include "device/MidiInputService.h"
+#include "device/OutputTap.h"
 #include "pipeline/AudioRenderPipeline.h"
 #include "support/TimelineTestSupport.h"
 #include "timeline/TimelineEngine.h"
@@ -69,8 +70,9 @@ TEST(AudioStatusBuilderTest, KeepsProjectMeterEpochAndCumulativeDiagnosticsConsi
     callback.metrics().recordBlock(newProjectEpoch, 0.1f, 0.3f, 0.25f, 0.35f, 0, 0);
 
     MidiInputService midi(callback.preview(), callback.audition(), timeline);
+    OutputTap outputTap;
     const auto status =
-        AudioStatusBuilder::currentStatus(manager, callback, midi.monitor(), timeline);
+        AudioStatusBuilder::currentStatus(manager, callback, outputTap, midi.monitor(), timeline);
     EXPECT_FLOAT_EQ(static_cast<float>(status.inputPeak), 0.1f);
     EXPECT_FLOAT_EQ(static_cast<float>(status.outputPeak), 0.3f);
 

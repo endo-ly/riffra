@@ -173,6 +173,8 @@ pub struct AudioStatus {
     /// Bitmask owned by the Native safety callback. Each bit identifies the
     /// owner that currently keeps the output muted.
     pub mute_reasons: u32,
+    /// Whether this computer's audio device output is silenced while a listener is listening elsewhere.
+    pub device_silenced: bool,
     /// Gain reduction reported by the native compressors of the active graph.
     pub internal_effect_meters: Vec<AudioInternalEffectMeter>,
     pub diagnostics: AudioDiagnostics,

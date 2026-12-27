@@ -20,6 +20,8 @@
 namespace riffra {
 
 class MidiInputService;
+class OutputTap;
+class OutputTapPublisher;
 class PluginEditorHost;
 class ProtocolOutput;
 class TimelineEngine;
@@ -33,6 +35,8 @@ public:
         juce::AudioFormatManager& formatManager;
         TimelineEngine& timelineEngine;
         AudioRenderPipeline& pipeline;
+        OutputTap& outputTap;
+        OutputTapPublisher& outputTapPublisher;
         AudioDeviceController& deviceController;
         MidiInputService& midiInputs;
         RuntimeLifecycleExecutor& runtimeLifecycle;
@@ -136,6 +140,8 @@ private:
     void handle(const SetAudioDriverCommand& command, CommandResponder responder);
     void handle(const StartArrangeRecordingCommand& command, CommandResponder responder);
     void handle(const StopArrangeRecordingCommand&, CommandResponder responder);
+    void handle(const OpenOutputTapCommand& command, CommandResponder responder);
+    void handle(const CloseOutputTapCommand&, CommandResponder responder);
 
     Context context;
     std::shared_ptr<PluginEditorHost> trackPluginEditor;

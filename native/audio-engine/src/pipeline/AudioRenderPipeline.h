@@ -11,6 +11,7 @@
 #include "preview/PluginAudition.h"
 #include "preview/PreviewEngine.h"
 #include "rig/RigEngine.h"
+#include "timeline/RealtimeFrame.h"
 
 namespace riffra {
 
@@ -87,6 +88,8 @@ public:
     }
     [[nodiscard]] double getSampleRate() const noexcept;
     [[nodiscard]] int getBlockSize() const noexcept;
+    /// Audio thread only. The audio clock at the end of the last processed block.
+    [[nodiscard]] AudioClock audioClock() const noexcept;
 
     [[nodiscard]] AudioMetrics& metrics() noexcept { return audioMetrics; }
     [[nodiscard]] const AudioMetrics& metrics() const noexcept { return audioMetrics; }

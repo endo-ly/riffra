@@ -4,6 +4,7 @@ import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { formatGainDb, formatPan } from '@/model/mix';
 import {
   selectTrackWork,
+  useAtComputer,
   useChannelMixValue,
   useMirror,
   useSessionApi,
@@ -15,6 +16,19 @@ import { memo, useState, type CSSProperties } from 'react';
 import styles from './Mixer.module.css';
 import { MixerEffectSlots } from './MixerEffectSlots';
 import { TrackMixerMeter } from './MixerMeter';
+
+interface ChannelSwitch {
+  field: 'muted' | 'solo' | 'armed';
+  label: string;
+  title: string;
+}
+
+const MIX_SWITCHES: readonly ChannelSwitch[] = [
+  { field: 'muted', label: 'M', title: 'Mute' },
+  { field: 'solo', label: 'S', title: 'Solo' },
+];
+const RECORD_SWITCH: ChannelSwitch = { field: 'armed', label: 'R', title: 'Record arm' };
+
 interface MixerTrackChannelStripProps {
   sessionId: string;
   track: Track;
@@ -37,9 +51,10 @@ export const MixerTrackChannelStrip = memo(function MixerTrackChannelStrip(
 ) {
   const api = useSessionApi();
   const sessionCommit = useSessionCommand();
+  const canRecord = useAtComputer();
   const { track } = props;
   const trackWork = useMirror((mirror) => selectTrackWork(mirror, track.id));
-  const [pendingSwitch, setPendingSwitch] = useState<'muted' | 'solo' | 'armed' | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<ChannelSwitch['field'] | null>(null);
   const gain = useChannelMixValue(track, 'gainDb', {
     sessionId: props.sessionId,
     onError: props.onError,
@@ -54,7 +69,7 @@ export const MixerTrackChannelStrip = memo(function MixerTrackChannelStrip(
   const hasAutomation = Boolean(
     props.volumeAutomation?.points.length || props.panAutomation?.points.length,
   );
-  const commitSwitch = async (field: 'muted' | 'solo' | 'armed') => {
+  const commitSwitch = async (field: ChannelSwitch['field']) => {
     if (props.disabled || pendingSwitch !== null) return;
     props.onSelect(track.id);
     setPendingSwitch(field);
@@ -148,31 +163,27 @@ export const MixerTrackChannelStrip = memo(function MixerTrackChannelStrip(
       </div>
 
       <div className={styles.switches} role="group" aria-label={`${track.name} mix switches`}>
-        {(
-          [
-            ['muted', 'M', 'Mute'],
-            ['solo', 'S', 'Solo'],
-            ['armed', 'R', 'Record arm'],
-          ] as const
-        ).map(([field, label, title]) => {
-          const active = pendingSwitch === field ? !trackWork[field] : trackWork[field];
-          return (
-            <button
-              key={field}
-              type="button"
-              aria-label={`${title} ${track.name}`}
-              aria-pressed={active}
-              className={active ? styles.switchActive : undefined}
-              disabled={props.disabled || pendingSwitch !== null}
-              onClick={(event) => {
-                event.stopPropagation();
-                void commitSwitch(field);
-              }}
-            >
-              {label}
-            </button>
-          );
-        })}
+        {(canRecord ? [...MIX_SWITCHES, RECORD_SWITCH] : MIX_SWITCHES).map(
+          ({ field, label, title }) => {
+            const active = pendingSwitch === field ? !trackWork[field] : trackWork[field];
+            return (
+              <button
+                key={field}
+                type="button"
+                aria-label={`${title} ${track.name}`}
+                aria-pressed={active}
+                className={active ? styles.switchActive : undefined}
+                disabled={props.disabled || pendingSwitch !== null}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void commitSwitch(field);
+                }}
+              >
+                {label}
+              </button>
+            );
+          },
+        )}
       </div>
     </article>
   );

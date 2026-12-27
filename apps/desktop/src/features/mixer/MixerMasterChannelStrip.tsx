@@ -1,6 +1,6 @@
 import { MASTER_GAIN_DB } from '@/model/mix';
 import type { CreativeSession } from '@/model/generated';
-import { useAudioMeters, useMasterGainValue, useMirror } from '@/session';
+import { useAtComputer, useAudioMeters, useMasterGainValue, useMirror } from '@/session';
 import { isOutputOverloadActive } from '@/model/audio-status';
 import { formatMeterLevel } from '@/features/mixer/model/meter-level';
 import { formatGainDb } from '@/model/mix';
@@ -22,6 +22,7 @@ interface MixerMasterChannelStripProps {
 }
 
 export function MixerMasterChannelStrip(props: MixerMasterChannelStripProps) {
+  const atComputer = useAtComputer();
   const meters = useAudioMeters();
   const previousClipCount = useRef<number | null>(null);
   const [clipLatched, setClipLatched] = useState(false);
@@ -69,9 +70,11 @@ export function MixerMasterChannelStrip(props: MixerMasterChannelStripProps) {
           onError={props.onError}
         />
         <div className={styles.stripActions}>
-          <button type="button" className={styles.mixdownButton} onClick={props.onOpenMixdown}>
-            Mixdown…
-          </button>
+          {atComputer && (
+            <button type="button" className={styles.mixdownButton} onClick={props.onOpenMixdown}>
+              Mixdown…
+            </button>
+          )}
           <button
             type="button"
             className={styles.autoButton}

@@ -52,6 +52,7 @@ function audioStatus(overrides: Partial<AudioStatus> = {}): AudioStatus {
     previewing: false,
     instrumentPreviewing: false,
     muteReasons: 0,
+    deviceSilenced: false,
     diagnostics: {
       realtime: {
         callbackCount: 0,

@@ -223,20 +223,29 @@ struct StartArrangeRecordingCommand final {
 
 struct StopArrangeRecordingCommand final {};
 
+struct OpenOutputTapCommand final {
+    bool silenceDevice = false;
+    std::uint64_t listenerGeneration = 0;
+};
+
+struct CloseOutputTapCommand final {};
+
 using ProjectionCommandSpec =
     std::variant<PrepareTimelineSnapshotCommand, CommitTimelineSnapshotCommand,
                  DiscardTimelineSnapshotCommand, WaitForTimelineIdleCommand, OpenRigCommand,
                  CloseRigCommand>;
 
-using EphemeralCommandSpec = std::variant<
-    TransportCommand, SetMidiListeningCommand, SetLiveMidiTargetCommand, SendTrackMidiCommand,
-    PanicTrackMidiCommand, PreviewMasterGainDbCommand, PreviewChannelMixCommand,
-    PreviewSendLevelCommand, PreviewAutomationValueCommand, SetInternalEffectPreviewParamsCommand,
-    PreviewDeviceParameterCommand, OpenPluginEditorCommand, ClosePluginEditorCommand,
-    OpenRigEditorCommand, CloseRigEditorCommand, PreviewSampleCommand, PreviewInstrumentCommand,
-    StopPreviewCommand, StopInstrumentPreviewCommand, OpenPluginAuditionCommand,
-    StartTakeComparisonCommand, SwitchTakeComparisonVariantCommand, StopTakeComparisonCommand,
-    StartArrangeRecordingCommand, StopArrangeRecordingCommand>;
+using EphemeralCommandSpec =
+    std::variant<TransportCommand, SetMidiListeningCommand, SetLiveMidiTargetCommand,
+                 SendTrackMidiCommand, PanicTrackMidiCommand, PreviewMasterGainDbCommand,
+                 PreviewChannelMixCommand, PreviewSendLevelCommand, PreviewAutomationValueCommand,
+                 SetInternalEffectPreviewParamsCommand, PreviewDeviceParameterCommand,
+                 OpenPluginEditorCommand, ClosePluginEditorCommand, OpenRigEditorCommand,
+                 CloseRigEditorCommand, PreviewSampleCommand, PreviewInstrumentCommand,
+                 StopPreviewCommand, StopInstrumentPreviewCommand, OpenPluginAuditionCommand,
+                 StartTakeComparisonCommand, SwitchTakeComparisonVariantCommand,
+                 StopTakeComparisonCommand, StartArrangeRecordingCommand,
+                 StopArrangeRecordingCommand, OpenOutputTapCommand, CloseOutputTapCommand>;
 
 using QueryCommandSpec = std::variant<StatusCommand, GetDeviceCommand>;
 
@@ -254,7 +263,7 @@ struct SidecarRequestSpec final {
 };
 
 /// Every command `type` accepted on stdin.
-inline constexpr std::array<std::string_view, 49> kSidecarCommandTypes{
+inline constexpr std::array<std::string_view, 51> kSidecarCommandTypes{
     "status",
     "setEmergencyMute",
     "setFeedbackProtection",
@@ -298,6 +307,8 @@ inline constexpr std::array<std::string_view, 49> kSidecarCommandTypes{
     "stopTakeComparison",
     "startArrangeRecording",
     "stopArrangeRecording",
+    "openOutputTap",
+    "closeOutputTap",
     "getDeviceStatus",
     "getDeviceParameters",
     "getDeviceParameterValueForText",
@@ -650,6 +661,14 @@ inline bool projectEphemeralCommand(const wire::EphemeralCommand& command,
     }
     if (std::holds_alternative<wire::EphemeralCommand::StopArrangeRecording>(command.value)) {
         output = StopArrangeRecordingCommand{};
+        return true;
+    }
+    if (const auto* c = std::get_if<wire::EphemeralCommand::OpenOutputTap>(&command.value)) {
+        output = OpenOutputTapCommand{c->silenceDevice, c->listenerGeneration};
+        return true;
+    }
+    if (std::holds_alternative<wire::EphemeralCommand::CloseOutputTap>(command.value)) {
+        output = CloseOutputTapCommand{};
         return true;
     }
     return failGraph(error, "command.type", "unknown ephemeral command");

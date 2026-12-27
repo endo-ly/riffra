@@ -112,6 +112,8 @@ int AudioRenderPipeline::getBlockSize() const noexcept {
     return activeBlockSize.load(std::memory_order_acquire);
 }
 
+AudioClock AudioRenderPipeline::audioClock() const noexcept { return timelineEngine.audioClock(); }
+
 bool AudioRenderPipeline::startInstrumentPreview(const juce::String& definitionJson,
                                                  const juce::String& definitionBaseDir,
                                                  InstrumentPreviewSpec spec, juce::String& error) {
@@ -207,6 +209,8 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
         if (graphMayRunWhileMuted)
             timelineEngine.mix(inputChannelData, numInputChannels, outputChannelData,
                                numOutputChannels, numSamples);
+        else
+            timelineEngine.advanceAudioClock(numSamples);
         silenceAndCommit(outputChannelData, numOutputChannels, numSamples, rawInputPeak,
                          projectEpoch);
         recordDuration();
@@ -217,6 +221,7 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
     if (feedbackDetector.consumeSuspected()) {
         feedbackSuspected.store(true, std::memory_order_release);
         tripProtection(MuteReason::FeedbackProtection);
+        timelineEngine.advanceAudioClock(numSamples);
         silenceAndCommit(outputChannelData, numOutputChannels, numSamples, rawInputPeak,
                          projectEpoch);
         recordDuration();

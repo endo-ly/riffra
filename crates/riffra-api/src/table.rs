@@ -17,6 +17,15 @@ use ts_rs::TS;
 pub struct CommandPolicy {
     pub scope: CommandScope,
     pub executor: CommandExecutor,
+    pub web_access: WebAccess,
+}
+
+/// Whether a browser-facing client may run a Control Command.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WebAccess {
+    Allowed,
+    ComputerOnly,
 }
 
 /// Whether a command is bound to the active Project.
@@ -56,21 +65,24 @@ macro_rules! control_commands {
                 $canonical:ident = $canonical_name:literal ($canonical_params:ty)
                     -> $canonical_output:ident,
                     $access:ident $(($batch:ident))?,
-                    $canonical_scope:ident $(($canonical_long:ident))?;
+                    $canonical_scope:ident $(($canonical_long:ident))?
+                    $(, web($canonical_web:ident))?;
             )*
         }
         project {
             $(
                 $project:ident = $project_name:literal ($project_params:ty)
                     -> $project_output:ident,
-                    $project_scope:ident $(($project_long:ident))?;
+                    $project_scope:ident $(($project_long:ident))?
+                    $(, web($project_web:ident))?;
             )*
         }
         runtime {
             $(
                 $runtime:ident = $runtime_name:literal ($runtime_params:ty)
                     -> $runtime_output:ident,
-                    $runtime_scope:ident $(($runtime_long:ident))?;
+                    $runtime_scope:ident $(($runtime_long:ident))?
+                    $(, web($runtime_web:ident))?;
             )*
         }
     ) => {
@@ -145,6 +157,7 @@ macro_rules! control_commands {
                                 executor: CommandExecutor::Canonical {
                                     access: control_commands!(@access $access $(($batch))?),
                                 },
+                                web_access: control_commands!(@web_canonical $($canonical_web)?),
                             },
                         )*
                     },
@@ -153,6 +166,7 @@ macro_rules! control_commands {
                             ProjectCommand::$project(_) => CommandPolicy {
                                 scope: control_commands!(@scope $project_scope $(($project_long))?),
                                 executor: CommandExecutor::Project,
+                                web_access: control_commands!(@web_project $($project_web)?),
                             },
                         )*
                     },
@@ -161,6 +175,7 @@ macro_rules! control_commands {
                             RuntimeCommand::$runtime(_) => CommandPolicy {
                                 scope: control_commands!(@scope $runtime_scope $(($runtime_long))?),
                                 executor: CommandExecutor::Runtime,
+                                web_access: control_commands!(@web_runtime $($runtime_web)?),
                             },
                         )*
                     },
@@ -198,6 +213,30 @@ macro_rules! control_commands {
                 $( $runtime_name => Some(control_commands!(@scope $runtime_scope $(($runtime_long))?)), )*
                 _ => None,
             }
+        }
+
+        /// Returns the browser access class of the command named `name`.
+        ///
+        /// Returns `None` for an unknown command. Commands whose access depends
+        /// on their params use [`ControlCommand::web_access`] or
+        /// [`web_access_for_params`].
+        pub fn command_web_access(name: &str) -> Option<WebAccess> {
+            match name {
+                $( $canonical_name => Some(control_commands!(@web_canonical $($canonical_web)?)), )*
+                $( $project_name => Some(control_commands!(@web_project $($project_web)?)), )*
+                $( $runtime_name => Some(control_commands!(@web_runtime $($runtime_web)?)), )*
+                _ => None,
+            }
+        }
+
+        /// Generates the TypeScript Web access map keyed by command wire name.
+        pub fn typescript_web_access_map() -> String {
+            let rows: &[(&str, WebAccess)] = &[
+                $( ($canonical_name, control_commands!(@web_canonical $($canonical_web)?)), )*
+                $( ($project_name, control_commands!(@web_project $($project_web)?)), )*
+                $( ($runtime_name, control_commands!(@web_runtime $($runtime_web)?)), )*
+            ];
+            render_web_access_map(rows)
         }
 
         /// Generates the params schema for one Control Command into `generator`.
@@ -260,6 +299,12 @@ macro_rules! control_commands {
     (@scope host) => { CommandScope::Host };
     (@scope project) => { CommandScope::Project { long_running: false } };
     (@scope project (long)) => { CommandScope::Project { long_running: true } };
+    (@web_canonical) => { WebAccess::Allowed };
+    (@web_canonical computer) => { WebAccess::ComputerOnly };
+    (@web_project) => { WebAccess::Allowed };
+    (@web_project computer) => { WebAccess::ComputerOnly };
+    (@web_runtime) => { WebAccess::ComputerOnly };
+    (@web_runtime browser) => { WebAccess::Allowed };
 }
 
 /// Any Control Command.
@@ -275,6 +320,42 @@ pub enum ControlCommand {
 }
 
 impl ControlCommand {
+    /// Returns whether a browser-facing client may run this command with its
+    /// current params.
+    pub fn web_access(&self) -> WebAccess {
+        match self {
+            Self::Canonical(CanonicalCommand::TrackUpdate(params))
+                if params.armed.is_some() || params.monitoring.is_some() =>
+            {
+                WebAccess::ComputerOnly
+            }
+            Self::Canonical(CanonicalCommand::InstrumentVst3Set(params))
+                if params.plugin_path.is_some() =>
+            {
+                WebAccess::ComputerOnly
+            }
+            Self::Canonical(CanonicalCommand::EffectAdd(params))
+                if params.plugin_path.is_some() =>
+            {
+                WebAccess::ComputerOnly
+            }
+            Self::Canonical(CanonicalCommand::InstrumentTrackCreate(params))
+                if matches!(&params.source, InstrumentTrackSource::Vst3 { .. }) =>
+            {
+                WebAccess::ComputerOnly
+            }
+            Self::Project(ProjectCommand::ProjectRebuildScore(params))
+                if params.path.is_some() || !params.bindings.is_empty() =>
+            {
+                WebAccess::ComputerOnly
+            }
+            Self::Runtime(RuntimeCommand::AnalysisInspect(params)) if params.path.is_some() => {
+                WebAccess::ComputerOnly
+            }
+            _ => self.policy().web_access,
+        }
+    }
+
     /// Wraps this command in a request envelope.
     pub fn into_request(
         self,
@@ -311,6 +392,65 @@ impl From<RuntimeCommand> for ControlCommand {
     fn from(command: RuntimeCommand) -> Self {
         Self::Runtime(command)
     }
+}
+
+/// Returns whether a browser-facing client may run `name` with raw `params`.
+///
+/// This reads only the param fields that change a command's access class, so a
+/// batch operation with name references or device bindings can be checked
+/// before the runtime resolves and decodes it.
+pub fn web_access_for_params(name: &str, params: &Value) -> Option<WebAccess> {
+    let access = command_web_access(name)?;
+    let restricted = match name {
+        "track.update" => has_non_null(params, "armed") || has_non_null(params, "monitoring"),
+        "instrument.vst3.set" | "effect.add" => has_non_null(params, "pluginPath"),
+        "instrument.track.create" => {
+            params.pointer("/source/kind").and_then(Value::as_str) == Some("vst3")
+                || params
+                    .pointer("/source/pluginPath")
+                    .is_some_and(|value| !value.is_null())
+        }
+        "project.rebuild-score" => {
+            has_non_null(params, "path")
+                || match params.get("bindings") {
+                    Some(Value::Object(bindings)) => !bindings.is_empty(),
+                    Some(Value::Null) | None => false,
+                    Some(_) => true,
+                }
+        }
+        "analysis.inspect" => has_non_null(params, "path"),
+        _ => false,
+    };
+    Some(if restricted {
+        WebAccess::ComputerOnly
+    } else {
+        access
+    })
+}
+
+fn has_non_null(params: &Value, key: &str) -> bool {
+    params
+        .as_object()
+        .and_then(|params| params.get(key))
+        .is_some_and(|value| !value.is_null())
+}
+
+fn render_web_access_map(rows: &[(&str, WebAccess)]) -> String {
+    let mut map = String::from(
+        "// This file was generated by `typescript_web_access_map`. Do not edit this file manually.\n\n\
+         export const controlCommandWebAccess = {\n",
+    );
+    for (name, access) in rows {
+        let value = match access {
+            WebAccess::Allowed => "allowed",
+            WebAccess::ComputerOnly => "computerOnly",
+        };
+        map.push_str(&format!("  '{name}': '{value}',\n"));
+    }
+    map.push_str(
+        "} as const;\n\nexport type ControlCommandWebAccess = typeof controlCommandWebAccess;\n",
+    );
+    map
 }
 
 fn render_result_map(rows: &[(&str, &str)]) -> String {
@@ -365,10 +505,10 @@ control_commands! {
         TrackRemove = "track.remove" (TrackIdParams) -> ArrangementMutation, mutation(batch), project;
         TrackDuplicate = "track.duplicate" (TrackIdParams) -> ArrangementMutation, mutation(batch), project;
         TrackReorder = "track.reorder" (TrackReorderParams) -> ArrangementMutation, mutation(batch), project;
-        TrackAudioInputSet = "track.audio-input.set" (AudioInputParams) -> ArrangementMutation, mutation(batch), project;
-        TrackAudioInputClear = "track.audio-input.clear" (TrackIdParams) -> ArrangementMutation, mutation(batch), project;
-        TrackMidiInputSet = "track.midi-input.set" (MidiInputParams) -> ArrangementMutation, mutation(batch), project;
-        TrackMidiInputClear = "track.midi-input.clear" (TrackIdParams) -> ArrangementMutation, mutation(batch), project;
+        TrackAudioInputSet = "track.audio-input.set" (AudioInputParams) -> ArrangementMutation, mutation(batch), project, web(computer);
+        TrackAudioInputClear = "track.audio-input.clear" (TrackIdParams) -> ArrangementMutation, mutation(batch), project, web(computer);
+        TrackMidiInputSet = "track.midi-input.set" (MidiInputParams) -> ArrangementMutation, mutation(batch), project, web(computer);
+        TrackMidiInputClear = "track.midi-input.clear" (TrackIdParams) -> ArrangementMutation, mutation(batch), project, web(computer);
         MarkerAdd = "music.marker.add" (MarkerAddParams) -> ArrangementMutation, mutation(batch), project;
         MarkerUpdate = "music.marker.update" (MarkerUpdateParams) -> ArrangementMutation, mutation(batch), project;
         MarkerRemove = "music.marker.remove" (MarkerIdParams) -> ArrangementMutation, mutation(batch), project;
@@ -376,8 +516,8 @@ control_commands! {
         TimebaseGetMap = "music.timebase.get-map" (EmptyParams) -> Timebase, read, project;
         MixdownGet = "render.settings.get" (EmptyParams) -> Mixdown, read, project;
         MixdownSet = "render.settings.set" (RenderSettingsPatch) -> ArrangementMutation, mutation(batch), project;
-        TrackExternalAudioInputSet = "track.external-audio-input.set" (TrackExternalAudioInputSetParams) -> ArrangementMutation, mutation(batch), project;
-        TrackExternalAudioInputClear = "track.external-audio-input.clear" (TrackIdParams) -> ArrangementMutation, mutation(batch), project;
+        TrackExternalAudioInputSet = "track.external-audio-input.set" (TrackExternalAudioInputSetParams) -> ArrangementMutation, mutation(batch), project, web(computer);
+        TrackExternalAudioInputClear = "track.external-audio-input.clear" (TrackIdParams) -> ArrangementMutation, mutation(batch), project, web(computer);
         InstrumentEventList = "clip.midi.instrument-event.list" (InstrumentEventClipParams) -> InstrumentEvents, read, project;
         InstrumentEventAdd = "clip.midi.instrument-event.add" (InstrumentEventAddParams) -> ArrangementMutation, mutation(batch), project;
         InstrumentEventSet = "clip.midi.instrument-event.set" (InstrumentEventSetParams) -> ArrangementMutation, mutation(batch), project;
@@ -443,20 +583,20 @@ control_commands! {
         MusicRegionUpdate = "music.region.update" (RegionUpdateParams) -> ArrangementMutation, mutation(batch), project;
         MusicRegionRemove = "music.region.remove" (RegionIdParams) -> ArrangementMutation, mutation(batch), project;
 
-        ScoreValidate = "score.validate" (ScoreDocumentParams) -> ScoreValidation, read, host;
-        ScoreInspect = "score.inspect" (ScoreInspectParams) -> ScoreInspection, read, host;
-        ScoreSpec = "score.spec" (ScoreSpecParams) -> ScoreSpec, read, host;
+        ScoreValidate = "score.validate" (ScoreDocumentParams) -> ScoreValidation, read, host, web(computer);
+        ScoreInspect = "score.inspect" (ScoreInspectParams) -> ScoreInspection, read, host, web(computer);
+        ScoreSpec = "score.spec" (ScoreSpecParams) -> ScoreSpec, read, host, web(computer);
 
-        AssetImportMidi = "asset.import-midi" (AssetImportParams) -> AssetId, read, project;
+        AssetImportMidi = "asset.import-midi" (AssetImportParams) -> AssetId, read, project, web(computer);
         InstrumentList = "instrument.list" (EmptyParams) -> InstrumentLibrary, read, host;
-        InstrumentSave = "instrument.save" (InstrumentSaveParams) -> InstrumentLibraryItem, read, host;
-        InstrumentExport = "instrument.export" (InstrumentExportParams) -> InstrumentExport, read, host;
+        InstrumentSave = "instrument.save" (InstrumentSaveParams) -> InstrumentLibraryItem, read, host, web(computer);
+        InstrumentExport = "instrument.export" (InstrumentExportParams) -> InstrumentExport, read, host, web(computer);
         InstrumentTrackCreate = "instrument.track.create" (InstrumentTrackCreateParams) -> ArrangementMutation, mutation, project;
         InstrumentApply = "instrument.apply" (InstrumentApplyParams) -> ArrangementMutation, mutation(batch), project;
         InstrumentMidiGet = "instrument.midi.get" (TrackIdParams) -> InstrumentMidi, read, project;
         InstrumentMidiSet = "instrument.midi.set" (InstrumentMidiSetParams) -> ArrangementMutation, mutation(batch), project;
         InstrumentVst3Set = "instrument.vst3.set" (PluginPathParams) -> ArrangementMutation, mutation(batch), project(long);
-        PluginStateImport = "plugin.state.import" (PluginStateImportParams) -> ArrangementMutation, mutation(batch), project;
+        PluginStateImport = "plugin.state.import" (PluginStateImportParams) -> ArrangementMutation, mutation(batch), project, web(computer);
         InstrumentClear = "instrument.clear" (TrackIdParams) -> ArrangementMutation, mutation(batch), project;
         EffectAdd = "effect.add" (EffectAddParams) -> ArrangementMutation, mutation(batch), project(long);
         InternalEffectSet = "effect.native.set" (InternalEffectSetParams) -> ArrangementMutation, mutation(batch), project;
@@ -464,9 +604,9 @@ control_commands! {
         EffectReorder = "effect.reorder" (EffectReorderParams) -> ArrangementMutation, mutation(batch), project;
         DeviceBypass = "device.bypass" (DeviceBypassParams) -> ArrangementMutation, mutation(batch), project;
         DeviceParameterSet = "device.parameter.set" (DeviceParameterSetParams) -> DeviceParameterMutation, mutation(batch), project(long);
-        MissingRelink = "missing.relink" (MissingRelinkParams) -> ArrangementMutation, mutation, project;
+        MissingRelink = "missing.relink" (MissingRelinkParams) -> ArrangementMutation, mutation, project, web(computer);
         MissingDisablePlugin = "missing.disable-plugin" (DeviceIdParams) -> ArrangementMutation, mutation, project;
-        MissingReplacePlugin = "missing.replace-plugin" (MissingPluginReplaceParams) -> ArrangementMutation, mutation, project(long);
+        MissingReplacePlugin = "missing.replace-plugin" (MissingPluginReplaceParams) -> ArrangementMutation, mutation, project(long), web(computer);
     }
     project {
         ProjectList = "project.list" (EmptyParams) -> ProjectState, host;
@@ -474,35 +614,35 @@ control_commands! {
         ProjectOpen = "project.open" (ProjectOpenParams) -> ProjectActivation, project;
         ProjectDelete = "project.delete" (ProjectDeleteParams) -> ProjectState, project;
         ProjectRename = "project.rename" (ProjectRenameParams) -> ProjectState, project;
-        ProjectImport = "project.import" (ProjectImportParams) -> ProjectActivation, project;
-        ProjectImportScore = "project.import-score" (ProjectImportScoreParams) -> ProjectActivation, project;
+        ProjectImport = "project.import" (ProjectImportParams) -> ProjectActivation, project, web(computer);
+        ProjectImportScore = "project.import-score" (ProjectImportScoreParams) -> ProjectActivation, project, web(computer);
         ProjectRebuildScore = "project.rebuild-score" (ProjectRebuildScoreParams) -> ScoreRebuild, project(long);
         ProjectRestoreScore = "project.restore-score" (EmptyParams) -> ScoreRestore, project;
-        ProjectScoreWritePluginState = "project.score.write-plugin-state" (ScoreWritePluginStateParams) -> ScoreFileWritten, project;
-        ProjectScoreWriteAudio = "project.score.write-audio" (ScoreWriteAudioParams) -> ScoreAudioWritten, project;
-        MusicExportMidi = "music.export-midi" (MidiExportParams) -> MidiExport, project;
-        ProjectExport = "project.export" (ProjectExportParams) -> ProjectExport, project;
-        ProjectExportScore = "project.export-score" (ProjectExportScoreParams) -> ScoreExport, project(long);
-        ProjectExportVisual = "project.export-visual" (ProjectExportVisualParams) -> VisualExport, project(long);
-        ProjectExportEvents = "project.export-events" (ProjectExportEventsParams) -> EventsExport, project(long);
+        ProjectScoreWritePluginState = "project.score.write-plugin-state" (ScoreWritePluginStateParams) -> ScoreFileWritten, project, web(computer);
+        ProjectScoreWriteAudio = "project.score.write-audio" (ScoreWriteAudioParams) -> ScoreAudioWritten, project, web(computer);
+        MusicExportMidi = "music.export-midi" (MidiExportParams) -> MidiExport, project, web(computer);
+        ProjectExport = "project.export" (ProjectExportParams) -> ProjectExport, project, web(computer);
+        ProjectExportScore = "project.export-score" (ProjectExportScoreParams) -> ScoreExport, project(long), web(computer);
+        ProjectExportVisual = "project.export-visual" (ProjectExportVisualParams) -> VisualExport, project(long), web(computer);
+        ProjectExportEvents = "project.export-events" (ProjectExportEventsParams) -> EventsExport, project(long), web(computer);
         ProjectVisualSnapshot = "project.visual-snapshot" (EmptyParams) -> VisualSnapshot, project;
     }
     runtime {
-        HostStatus = "host.status" (EmptyParams) -> HostStatus, host;
+        HostStatus = "host.status" (EmptyParams) -> HostStatus, host, web(browser);
         HostInfo = "host.info" (EmptyParams) -> HostInfo, host;
-        HostBootstrap = "host.bootstrap" (EmptyParams) -> HostBootstrap, host;
+        HostBootstrap = "host.bootstrap" (EmptyParams) -> HostBootstrap, host, web(browser);
         HostShutdown = "host.shutdown" (EmptyParams) -> Ok, host;
 
-        AuditionStart = "audition.start" (AuditionStartParams) -> AuditionStatus, project;
-        AuditionStop = "audition.stop" (EmptyParams) -> AuditionStatus, project;
+        AuditionStart = "audition.start" (AuditionStartParams) -> AuditionStatus, project, web(browser);
+        AuditionStop = "audition.stop" (EmptyParams) -> AuditionStatus, project, web(browser);
 
-        RuntimeProjectionGet = "audio.projection.get" (EmptyParams) -> RuntimeProjection, project;
-        RuntimeProjectionRetry = "audio.projection.retry" (EmptyParams) -> RuntimeProjection, project(long);
-        TransportPlay = "transport.play" (EmptyParams) -> Ok, project;
-        TransportPause = "transport.pause" (EmptyParams) -> Ok, project;
-        TransportStop = "transport.stop" (EmptyParams) -> Ok, project;
-        TransportGoToStart = "transport.go-to-start" (EmptyParams) -> Ok, project;
-        TransportSeek = "transport.seek" (SeekParams) -> Ok, project;
+        RuntimeProjectionGet = "audio.projection.get" (EmptyParams) -> RuntimeProjection, project, web(browser);
+        RuntimeProjectionRetry = "audio.projection.retry" (EmptyParams) -> RuntimeProjection, project(long), web(browser);
+        TransportPlay = "transport.play" (EmptyParams) -> Ok, project, web(browser);
+        TransportPause = "transport.pause" (EmptyParams) -> Ok, project, web(browser);
+        TransportStop = "transport.stop" (EmptyParams) -> Ok, project, web(browser);
+        TransportGoToStart = "transport.go-to-start" (EmptyParams) -> Ok, project, web(browser);
+        TransportSeek = "transport.seek" (SeekParams) -> Ok, project, web(browser);
         MasterGainPreview = "audio.master-gain.preview" (MasterGainParams) -> Ok, project;
         SendLevelPreview = "mixer.send.preview" (SendLevelPreviewParams) -> Ok, project;
         SidechainSendLevelPreview = "mixer.sidechain.preview" (SidechainSendLevelPreviewParams) -> Ok, project;
@@ -511,37 +651,37 @@ control_commands! {
         InternalEffectPreview = "effect.native.preview" (InternalEffectPreviewParams) -> Ok, project;
         DeviceParameterPreview = "device.parameter.preview" (DeviceParameterPreviewParams) -> Ok, project;
 
-        AudioStatus = "audio.status" (EmptyParams) -> AudioStatus, host;
-        AudioDiagnostics = "audio.diagnostics" (AudioDiagnosticsParams) -> AudioDiagnostics, host;
+        AudioStatus = "audio.status" (EmptyParams) -> AudioStatus, host, web(browser);
+        AudioDiagnostics = "audio.diagnostics" (AudioDiagnosticsParams) -> AudioDiagnostics, host, web(browser);
         AudioProbe = "audio.probe" (AudioProbeParams) -> AudioProbe, host;
         AudioChannelsProbe = "audio.probe-channels" (AudioChannelsProbeParams) -> DeviceChannels, host;
-        AudioRecover = "audio.recover" (EmptyParams) -> AudioStatus, host;
-        AudioStartupRetry = "audio.startup-retry" (EmptyParams) -> AudioStatus, host;
+        AudioRecover = "audio.recover" (EmptyParams) -> AudioStatus, host, web(browser);
+        AudioStartupRetry = "audio.startup-retry" (EmptyParams) -> AudioStatus, host, web(browser);
         AudioDriverGet = "audio.driver.get" (EmptyParams) -> AudioDriver, host;
         AudioDriverSet = "audio.driver.set" (AudioDriverConfig) -> AudioStatus, host;
-        EmergencyMute = "audio.emergency-mute" (MuteParams) -> AudioStatus, host;
-        FeedbackProtectionReset = "audio.feedback-protection.reset" (EmptyParams) -> AudioStatus, project;
-        OutputOverloadReset = "audio.output-overload.reset" (EmptyParams) -> AudioStatus, project;
-        AssetPreview = "asset.preview" (AssetPreviewParams) -> AudioStatus, host;
-        AssetPreviewStop = "asset.stop-preview" (EmptyParams) -> AudioStatus, host;
-        InstrumentPreview = "instrument.preview" (InstrumentIdParams) -> AudioStatus, host;
-        InstrumentPreviewStop = "instrument.preview.stop" (EmptyParams) -> AudioStatus, host;
+        EmergencyMute = "audio.emergency-mute" (MuteParams) -> AudioStatus, host, web(browser);
+        FeedbackProtectionReset = "audio.feedback-protection.reset" (EmptyParams) -> AudioStatus, project, web(browser);
+        OutputOverloadReset = "audio.output-overload.reset" (EmptyParams) -> AudioStatus, project, web(browser);
+        AssetPreview = "asset.preview" (AssetPreviewParams) -> AudioStatus, host, web(browser);
+        AssetPreviewStop = "asset.stop-preview" (EmptyParams) -> AudioStatus, host, web(browser);
+        InstrumentPreview = "instrument.preview" (InstrumentIdParams) -> AudioStatus, host, web(browser);
+        InstrumentPreviewStop = "instrument.preview.stop" (EmptyParams) -> AudioStatus, host, web(browser);
 
         MidiListeningEnable = "midi.listening.enable" (EmptyParams) -> AudioStatus, host;
         MidiListeningDisable = "midi.listening.disable" (EmptyParams) -> AudioStatus, host;
         MidiSend = "midi.send" (MidiSendParams) -> Ok, project;
         MidiTargetSet = "midi.target.set" (LiveMidiTargetParams) -> Ok, project;
-        MidiPanic = "midi.panic" (TrackIdParams) -> Ok, project;
+        MidiPanic = "midi.panic" (TrackIdParams) -> Ok, project, web(browser);
 
-        PluginCatalogList = "plugin.catalog.list" (EmptyParams) -> Plugins, host;
-        PluginCatalogRealtime = "plugin.catalog.realtime" (PluginRealtimeParams) -> Plugin, host;
-        PluginCatalogOwnScore = "plugin.catalog.own-score" (PluginOwnScoreParams) -> Plugin, host;
+        PluginCatalogList = "plugin.catalog.list" (EmptyParams) -> Plugins, host, web(browser);
+        PluginCatalogRealtime = "plugin.catalog.realtime" (PluginRealtimeParams) -> Plugin, host, web(browser);
+        PluginCatalogOwnScore = "plugin.catalog.own-score" (PluginOwnScoreParams) -> Plugin, host, web(browser);
         PluginScan = "plugin.scan" (PluginScanParams) -> PluginScan, host;
         PluginScanStart = "plugin.scan.start" (PluginScanParams) -> Job, host;
         PluginEditorOpen = "plugin.editor.open" (PluginEditorOpenParams) -> Ok, project;
         PluginAuditionOpen = "plugin.audition.open" (PluginAuditionParams) -> AudioStatus, host;
 
-        RigList = "rig.list" (EmptyParams) -> RigState, host;
+        RigList = "rig.list" (EmptyParams) -> RigState, host, web(browser);
         RigCreate = "rig.create" (RigCreateParams) -> RigState, host;
         RigUpdate = "rig.update" (RigUpdateParams) -> RigState, host;
         RigDuplicate = "rig.duplicate" (RigIdParams) -> RigState, host;
@@ -555,36 +695,36 @@ control_commands! {
         RigStart = "rig.start" (RigIdParams) -> RigState, host;
         RigStop = "rig.stop" (EmptyParams) -> RigState, host;
         RigEditorOpen = "rig.editor.open" (RigEditorOpenParams) -> Ok, host;
-        DeviceInspect = "device.inspect" (DeviceParams) -> DeviceInspection, project(long);
-        DeviceParameterList = "device.parameter.list" (DeviceParams) -> DeviceParameters, project(long);
-        DeviceParameterGet = "device.parameter.get" (DeviceParameterGetParams) -> DeviceParameter, project(long);
-        DeviceParameterFormat = "device.parameter.format" (DeviceParameterFormatParams) -> DeviceParameterText, project(long);
-        PluginPresetList = "plugin.preset.list" (DeviceParams) -> PluginPresets, project(long);
-        PluginPresetGet = "plugin.preset.get" (DeviceParams) -> PluginPreset, project(long);
-        PluginPresetSet = "plugin.preset.set" (PluginPresetSetParams) -> ArrangementMutation, project(long);
+        DeviceInspect = "device.inspect" (DeviceParams) -> DeviceInspection, project(long), web(browser);
+        DeviceParameterList = "device.parameter.list" (DeviceParams) -> DeviceParameters, project(long), web(browser);
+        DeviceParameterGet = "device.parameter.get" (DeviceParameterGetParams) -> DeviceParameter, project(long), web(browser);
+        DeviceParameterFormat = "device.parameter.format" (DeviceParameterFormatParams) -> DeviceParameterText, project(long), web(browser);
+        PluginPresetList = "plugin.preset.list" (DeviceParams) -> PluginPresets, project(long), web(browser);
+        PluginPresetGet = "plugin.preset.get" (DeviceParams) -> PluginPreset, project(long), web(browser);
+        PluginPresetSet = "plugin.preset.set" (PluginPresetSetParams) -> ArrangementMutation, project(long), web(browser);
         PluginStateGet = "plugin.state.get" (DeviceParams) -> PluginState, project(long);
         PluginStateSet = "plugin.state.set" (PluginStateSetParams) -> ArrangementMutation, project(long);
         PluginStateInspect = "plugin.state.inspect" (DeviceParams) -> PluginStateInspection, project(long);
         PluginStateRead = "plugin.state.read" (PluginStateReadParams) -> PluginStateRead, project(long);
         PluginStatePatch = "plugin.state.patch" (PluginStatePatchParams) -> ArrangementMutation, project(long);
-        MissingList = "missing.list" (EmptyParams) -> Missing, project;
+        MissingList = "missing.list" (EmptyParams) -> Missing, project, web(browser);
 
         RecordStart = "record.start" (RecordStartParams) -> AudioStatus, project;
-        RecordStop = "record.stop" (EmptyParams) -> RecordingStop, project;
-        RecordStatus = "record.status" (EmptyParams) -> AudioStatus, project;
-        RecordList = "record.list" (RecordListParams) -> Recordings, project;
-        RecordRename = "record.rename" (RecordRenameParams) -> RecordingId, project;
-        RecordArchive = "record.archive" (IdParams) -> RecordingId, project;
-        RecordPromote = "record.promote" (IdParams) -> RecordingId, project;
-        RecordTag = "record.tag" (LibraryTagParams) -> LibraryAsset, project;
-        RecordDelete = "record.delete" (IdParams) -> Ok, project;
-        RecordDuplicates = "record.duplicates" (EmptyParams) -> RecordingDuplicates, project;
-        TakeActivate = "take.activate" (TakeActivateParams) -> ArrangementMutation, project;
-        TakePlaceSeparateClip = "take.place-separate-clip" (TakeIdParams) -> ArrangementMutation, project;
-        TakeVariantSet = "clip.audio.take-variant.set" (TakeVariantParams) -> ArrangementMutation, project;
-        TakeComparisonStart = "take.comparison.start" (TakeIdParams) -> AudioStatus, project;
-        TakeComparisonSwitch = "take.comparison.switch" (TakeComparisonParams) -> AudioStatus, project;
-        TakeComparisonStop = "take.comparison.stop" (EmptyParams) -> AudioStatus, project;
+        RecordStop = "record.stop" (EmptyParams) -> RecordingStop, project, web(browser);
+        RecordStatus = "record.status" (EmptyParams) -> AudioStatus, project, web(browser);
+        RecordList = "record.list" (RecordListParams) -> Recordings, project, web(browser);
+        RecordRename = "record.rename" (RecordRenameParams) -> RecordingId, project, web(browser);
+        RecordArchive = "record.archive" (IdParams) -> RecordingId, project, web(browser);
+        RecordPromote = "record.promote" (IdParams) -> RecordingId, project, web(browser);
+        RecordTag = "record.tag" (LibraryTagParams) -> LibraryAsset, project, web(browser);
+        RecordDelete = "record.delete" (IdParams) -> Ok, project, web(browser);
+        RecordDuplicates = "record.duplicates" (EmptyParams) -> RecordingDuplicates, project, web(browser);
+        TakeActivate = "take.activate" (TakeActivateParams) -> ArrangementMutation, project, web(browser);
+        TakePlaceSeparateClip = "take.place-separate-clip" (TakeIdParams) -> ArrangementMutation, project, web(browser);
+        TakeVariantSet = "clip.audio.take-variant.set" (TakeVariantParams) -> ArrangementMutation, project, web(browser);
+        TakeComparisonStart = "take.comparison.start" (TakeIdParams) -> AudioStatus, project, web(browser);
+        TakeComparisonSwitch = "take.comparison.switch" (TakeComparisonParams) -> AudioStatus, project, web(browser);
+        TakeComparisonStop = "take.comparison.stop" (EmptyParams) -> AudioStatus, project, web(browser);
 
         RenderStart = "render.start" (RenderStartParams) -> Job, project;
         RenderStems = "render.stems" (RenderStemsParams) -> Job, project;
@@ -593,25 +733,25 @@ control_commands! {
         RenderExport = "render.export" (RenderExportParams) -> RenderExport, host;
         RenderList = "render.list" (EmptyParams) -> RenderList, host;
         RenderDelete = "render.delete" (RenderDeleteParams) -> RenderDelete, project;
-        JobGet = "job.get" (IdParams) -> Job, host;
-        JobCancel = "job.cancel" (IdParams) -> Job, host;
+        JobGet = "job.get" (IdParams) -> Job, host, web(browser);
+        JobCancel = "job.cancel" (IdParams) -> Job, host, web(browser);
         AnalysisMeasure = "analysis.measure" (AnalysisMeasureParams) -> Job, host;
         AnalysisLevels = "analysis.levels" (AnalysisLevelsParams) -> Job, host;
-        AnalysisInspect = "analysis.inspect" (AnalysisParams) -> Analysis, host;
+        AnalysisInspect = "analysis.inspect" (AnalysisParams) -> Analysis, host, web(browser);
 
-        LibrarySearch = "asset.search" (LibrarySearchParams) -> Library, host;
-        LibraryAssetUpdate = "asset.update" (LibraryTagParams) -> LibraryAsset, host;
-        LibraryRelated = "asset.related" (IdParams) -> Library, host;
-        LibraryInstrumentList = "library.instrument.list" (EmptyParams) -> InstrumentLibrary, host;
-        LibraryInstrumentFavoriteSet = "library.instrument.favorite.set" (InstrumentFavoriteParams) -> InstrumentLibraryItem, host;
-        LibraryInstrumentCategoryList = "library.instrument.category.list" (EmptyParams) -> InstrumentCategories, host;
-        LibraryInstrumentCategorySet = "library.instrument.category.set" (InstrumentCategoryParams) -> InstrumentLibraryItem, host;
-        LibraryInstrumentTagsSet = "library.instrument.tags.set" (InstrumentTagsParams) -> InstrumentLibraryItem, host;
-        LibraryInstrumentCollectionList = "library.instrument.collection.list" (EmptyParams) -> InstrumentCollections, host;
-        LibraryInstrumentCollectionCreate = "library.instrument.collection.create" (InstrumentCollectionCreateParams) -> InstrumentCollection, host;
-        LibraryInstrumentCollectionRename = "library.instrument.collection.rename" (InstrumentCollectionRenameParams) -> InstrumentCollection, host;
-        LibraryInstrumentCollectionDelete = "library.instrument.collection.delete" (InstrumentCollectionIdParams) -> Ok, host;
-        LibraryInstrumentCollectionMembershipSet = "library.instrument.collection.membership.set" (InstrumentCollectionMembershipParams) -> InstrumentLibraryItem, host;
+        LibrarySearch = "asset.search" (LibrarySearchParams) -> Library, host, web(browser);
+        LibraryAssetUpdate = "asset.update" (LibraryTagParams) -> LibraryAsset, host, web(browser);
+        LibraryRelated = "asset.related" (IdParams) -> Library, host, web(browser);
+        LibraryInstrumentList = "library.instrument.list" (EmptyParams) -> InstrumentLibrary, host, web(browser);
+        LibraryInstrumentFavoriteSet = "library.instrument.favorite.set" (InstrumentFavoriteParams) -> InstrumentLibraryItem, host, web(browser);
+        LibraryInstrumentCategoryList = "library.instrument.category.list" (EmptyParams) -> InstrumentCategories, host, web(browser);
+        LibraryInstrumentCategorySet = "library.instrument.category.set" (InstrumentCategoryParams) -> InstrumentLibraryItem, host, web(browser);
+        LibraryInstrumentTagsSet = "library.instrument.tags.set" (InstrumentTagsParams) -> InstrumentLibraryItem, host, web(browser);
+        LibraryInstrumentCollectionList = "library.instrument.collection.list" (EmptyParams) -> InstrumentCollections, host, web(browser);
+        LibraryInstrumentCollectionCreate = "library.instrument.collection.create" (InstrumentCollectionCreateParams) -> InstrumentCollection, host, web(browser);
+        LibraryInstrumentCollectionRename = "library.instrument.collection.rename" (InstrumentCollectionRenameParams) -> InstrumentCollection, host, web(browser);
+        LibraryInstrumentCollectionDelete = "library.instrument.collection.delete" (InstrumentCollectionIdParams) -> Ok, host, web(browser);
+        LibraryInstrumentCollectionMembershipSet = "library.instrument.collection.membership.set" (InstrumentCollectionMembershipParams) -> InstrumentLibraryItem, host, web(browser);
     }
 }
 
@@ -668,6 +808,83 @@ mod tests {
         }
         assert_eq!(command_params_schema("unknown.command"), None);
         assert_eq!(command_params_allow_omitted("unknown.command"), None);
+    }
+
+    #[test]
+    fn web_access_is_exhaustive_and_checks_params() {
+        // Arrange
+        let dynamic_cases = [
+            (
+                "effect.add",
+                json!({"owner": {"kind": "track", "id": "track:1"}, "native": {"effectType": {"kind": "delay"}}}),
+                json!({"owner": {"kind": "track", "id": "track:1"}, "pluginPath": "fx.vst3"}),
+            ),
+            (
+                "instrument.vst3.set",
+                json!({"trackId": "track:1", "pluginId": "bass-class"}),
+                json!({"trackId": "track:1", "pluginPath": "Keys.vst3"}),
+            ),
+            (
+                "instrument.track.create",
+                json!({"name": "Keys", "source": {"kind": "library", "instrumentId": "builtin:01-bass"}}),
+                json!({"name": "Keys", "source": {"kind": "vst3", "pluginPath": "Keys.vst3"}}),
+            ),
+            (
+                "track.update",
+                json!({"trackId": "track:1", "name": "Keys"}),
+                json!({"trackId": "track:1", "armed": true}),
+            ),
+            (
+                "project.rebuild-score",
+                json!({}),
+                json!({"path": "song.yaml"}),
+            ),
+            (
+                "analysis.inspect",
+                json!({"assetId": "asset:1"}),
+                json!({"path": "clip.wav"}),
+            ),
+        ];
+
+        // Act / Assert
+        for name in command_names() {
+            assert!(command_web_access(name).is_some(), "{name}");
+            assert!(web_access_for_params(name, &json!({})).is_some(), "{name}");
+        }
+        assert_eq!(command_web_access("unknown.command"), None);
+        assert_eq!(web_access_for_params("unknown.command", &json!({})), None);
+        assert_eq!(command_web_access("host.status"), Some(WebAccess::Allowed));
+        assert_eq!(
+            command_web_access("host.info"),
+            Some(WebAccess::ComputerOnly)
+        );
+        assert_eq!(
+            web_access_for_params(
+                "project.rebuild-score",
+                &json!({"bindings": {"lead": "lead.json"}})
+            ),
+            Some(WebAccess::ComputerOnly)
+        );
+        for (name, allowed_params, restricted_params) in dynamic_cases {
+            assert_eq!(
+                web_access_for_params(name, &allowed_params),
+                Some(WebAccess::Allowed),
+                "{name} safe"
+            );
+            assert_eq!(
+                web_access_for_params(name, &restricted_params),
+                Some(WebAccess::ComputerOnly),
+                "{name} restricted"
+            );
+            let allowed = ControlCommand::decode(name, allowed_params).unwrap();
+            let restricted = ControlCommand::decode(name, restricted_params).unwrap();
+            assert_eq!(allowed.web_access(), WebAccess::Allowed, "{name} safe");
+            assert_eq!(
+                restricted.web_access(),
+                WebAccess::ComputerOnly,
+                "{name} restricted"
+            );
+        }
     }
 
     #[test]

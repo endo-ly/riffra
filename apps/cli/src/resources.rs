@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 const BUILT_IN_INSTRUMENTS_ROOT_ENV: &str = "RIFFRA_BUILTIN_INSTRUMENTS_ROOT";
+const WEB_ROOT_ENV: &str = "RIFFRA_WEB_ROOT";
 const SHOWCASE_RESOURCES_ROOT_ENV: &str = "RIFFRA_SHOWCASE_RESOURCES_ROOT";
 
 /// Resolves the built-in instrument resources installed beside the `riffra`
@@ -14,6 +15,11 @@ pub fn built_in_instruments_root() -> Result<PathBuf, String> {
 /// executable.
 pub fn showcase_resources_root() -> Result<PathBuf, String> {
     resource_root(SHOWCASE_RESOURCES_ROOT_ENV, &["showcase"])
+}
+
+/// Resolves the web files installed beside the `riffra` executable.
+pub fn web_root() -> Result<PathBuf, String> {
+    resource_root(WEB_ROOT_ENV, &["web"])
 }
 
 fn resource_root(env_name: &str, relative: &[&str]) -> Result<PathBuf, String> {

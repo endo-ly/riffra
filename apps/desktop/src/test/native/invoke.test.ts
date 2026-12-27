@@ -1,5 +1,3 @@
-// @vitest-environment jsdom
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const tauriInvoke = vi.hoisted(() => vi.fn());
@@ -8,12 +6,8 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: tauriInvoke,
 }));
 
-import {
-  HostBridge,
-  HostConnectionChangedError,
-  NativeCommandError,
-  invoke,
-} from '@/native/invoke';
+import { HostBridge, HostConnectionChangedError, NativeCommandError } from '@/native/invoke';
+import { tauriHostChannel } from '@/native/channel/tauri-channel';
 import { asTrackId } from '@/model/ids';
 
 const mute = (muted: boolean) =>
@@ -36,17 +30,12 @@ describe('native invoke bridge', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     tauriInvoke.mockReset();
-    bridge = new HostBridge();
+    bridge = new HostBridge(tauriHostChannel);
     advanceHost();
-    Object.defineProperty(window, '__TAURI_INTERNALS__', {
-      configurable: true,
-      value: {},
-    });
   });
 
   afterEach(() => {
     vi.useRealTimers();
-    delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
   it('sends only the latest payload in one click burst', async () => {
@@ -62,24 +51,27 @@ describe('native invoke bridge', () => {
   });
 
   it('forwards independent commands without a frontend ordering policy', async () => {
-    let releaseParameter!: (value: unknown) => void;
-    const parameterCompletion = new Promise<unknown>((resolve) => {
-      releaseParameter = resolve;
+    let releaseStatus!: (value: unknown) => void;
+    const statusCompletion = new Promise<unknown>((resolve) => {
+      releaseStatus = resolve;
     });
-    tauriInvoke.mockImplementation((command: string) => {
-      if (command === 'set_track_device_parameter') return parameterCompletion;
-      return Promise.resolve({ command });
+    tauriInvoke.mockImplementation((_command: string, args: Record<string, unknown>) => {
+      if (args.command === 'audio.status') return statusCompletion;
+      return Promise.resolve({ command: args.command });
     });
 
-    const parameter = invoke('set_track_device_parameter');
-    const edit = invoke('update_track', { trackId: 'track:1' });
+    const status = bridge.dispatchControl({ command: 'audio.status', params: {} });
+    const edit = bridge.dispatchControl(mute(true));
 
-    expect(tauriInvoke).toHaveBeenNthCalledWith(1, 'set_track_device_parameter', {});
-    await expect(edit).resolves.toEqual({ command: 'update_track' });
-    expect(tauriInvoke).toHaveBeenNthCalledWith(2, 'update_track', { trackId: 'track:1' });
+    expect(tauriInvoke).toHaveBeenNthCalledWith(1, 'dispatch_control', {
+      command: 'audio.status',
+      params: {},
+    });
+    await expect(edit).resolves.toEqual({ command: 'track.update' });
+    expect(tauriInvoke).toHaveBeenNthCalledWith(2, 'dispatch_control', mute(true));
 
-    releaseParameter(undefined);
-    await expect(parameter).resolves.toEqual(undefined);
+    releaseStatus(undefined);
+    await expect(status).resolves.toEqual(undefined);
   });
 
   it('classifies unstructured Tauri failures as command failures', () => {
@@ -98,7 +90,7 @@ describe('native invoke bridge', () => {
               outcome === 'success' ? resolve({ revision: 7 }) : reject('native failure');
           }),
       );
-      const pending = bridge.invokeHost('dispatch_control', mute(true));
+      const pending = bridge.run((channel) => channel.dispatch(mute(true)));
       const rejection = expect(pending).rejects.toBeInstanceOf(HostConnectionChangedError);
 
       advanceHost();
@@ -120,9 +112,9 @@ describe('native invoke bridge', () => {
     };
     expect(bridge.adoptHostConnection(stale)).toBe(false);
     tauriInvoke.mockResolvedValue('ok');
-    await expect(bridge.invokeHost('dispatch_control')).resolves.toBe('ok');
+    await expect(bridge.run((channel) => channel.dispatch(mute(true)))).resolves.toBe('ok');
     expect(bridge.adoptHostConnection({ ...stale, generation })).toBe(true);
-    await expect(bridge.invokeHost('dispatch_control')).rejects.toBeInstanceOf(
+    await expect(bridge.run((channel) => channel.dispatch(mute(true)))).rejects.toBeInstanceOf(
       HostConnectionChangedError,
     );
   });

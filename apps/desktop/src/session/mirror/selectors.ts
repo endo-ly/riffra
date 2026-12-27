@@ -18,6 +18,17 @@ export const selectSession = (state: HostMirrorState) => selectCanonical(state)?
 export const selectWork = (state: HostMirrorState) => selectCanonical(state)?.work ?? null;
 export const selectTrackWork = (state: HostMirrorState, trackId: TrackId) =>
   selectWork(state)?.tracks[trackId] ?? DEFAULT_TRACK_WORK;
+const selectAnyTrackSoloed = (state: HostMirrorState): boolean => {
+  const session = selectSession(state);
+  const work = selectWork(state);
+  return (
+    session?.arrangement.tracks.some((track) => work?.tracks[track.id]?.solo ?? false) ?? false
+  );
+};
+export const selectTrackInaudible = (state: HostMirrorState, trackId: TrackId): boolean => {
+  const work = selectTrackWork(state, trackId);
+  return work.muted || (!work.solo && selectAnyTrackSoloed(state));
+};
 export const selectBusWork = (state: HostMirrorState, busId: string) =>
   selectWork(state)?.buses[busId] ?? DEFAULT_BUS_WORK;
 /** Display color of a Track: its own color, otherwise the palette entry for its position. */

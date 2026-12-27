@@ -1,0 +1,60 @@
+.transport {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.play {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--color-text-strong);
+  background: transparent;
+}
+
+.play:active:not(:disabled) {
+  opacity: 0.6;
+}
+
+.play svg {
+  width: var(--space-6);
+  height: var(--space-6);
+}
+
+.time {
+  min-width: 2.2em;
+  flex: none;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-emphasis);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.loop {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--color-text-secondary);
+  background: transparent;
+  background-clip: padding-box;
+  border: var(--space-1) solid transparent;
+  border-radius: var(--space-3);
+}
+
+.loop svg {
+  width: var(--space-5);
+  height: var(--space-5);
+}
+
+.loop[aria-pressed='true'] {
+  color: var(--color-accent);
+  background-color: var(--color-control-active);
+}

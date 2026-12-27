@@ -3,10 +3,12 @@ import type { AnalysisApi } from '@/native/api/analysis';
 import type { AuditionApi } from '@/native/api/audition';
 import type { AutomationApi } from '@/native/api/automation';
 import type { BootstrapApi } from '@/native/api/bootstrap';
+import type { ComputerApi } from '@/native/api/computer';
 import type { ClipApi } from '@/native/api/clips';
 import type { DeviceApi } from '@/native/api/devices';
 import type { NativeEventApi } from '@/native/api/events';
 import type { HostConnectionApi } from '@/native/api/host-connection';
+import type { OutputApi } from '@/native/api/output';
 import type { InstrumentLibraryApi } from '@/native/api/instruments';
 import type { JobApi } from '@/native/api/jobs';
 import type { LibraryApi } from '@/native/api/library';
@@ -26,6 +28,7 @@ import type { UpdaterApi } from '@/native/api/updater';
 export interface NativeApi
   extends
     BootstrapApi,
+    ComputerApi,
     NativeProjectApi,
     JobApi,
     LibraryApi,
@@ -47,5 +50,6 @@ export interface NativeApi
     MissingDependencyApi,
     RigApi,
     HostConnectionApi,
+    OutputApi,
     UpdaterApi,
     NativeEventApi {}

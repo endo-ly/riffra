@@ -30,9 +30,10 @@ import type {
 import { defaultHistory, defaultSession, defaultWork } from '@/native/preview/fixtures';
 import type { NativeApi } from '@/native/native-api';
 import { asDeviceId } from '@/model/ids';
-import { nativeApiMethodNames } from '@/native/api/native-implementation';
+import { nativeApiMethodNames } from '@/native/preview/method-names';
 import type { HostConnectionBootstrap } from '@/native/api/host-connection';
 import type { HostConnectionChangedEvent } from '@/native/api/host-connection';
+import type { HostOutput } from '@/native/output/host-output';
 
 type ResponseValue = unknown | ((...arguments_: unknown[]) => unknown);
 
@@ -76,6 +77,8 @@ function nativeEffectName(effectType: InternalEffectType): string {
 
 export interface FakeNativeApiOptions {
   bootstrapState?: Partial<BootstrapState>;
+  atComputer?: boolean;
+  output?: HostOutput | null;
   audio?: AudioStatus;
   recordings?: RecordingAsset[];
   plugins?: PluginEntry[];
@@ -143,6 +146,7 @@ export function fakeAudioStatus(overrides: Partial<AudioStatus> = {}): AudioStat
     previewing: false,
     instrumentPreviewing: false,
     muteReasons: 0,
+    deviceSilenced: false,
     diagnostics: {
       realtime: {
         callbackCount: 0,
@@ -195,6 +199,8 @@ interface EventPayloads {
 
 class FakeNativeControls {
   readonly calls: string[] = [];
+  atComputer: boolean;
+  output: HostOutput | null;
   readonly emergencyMuteRequests: boolean[] = [];
   audio: AudioStatus;
   runtimeProjection: RuntimeProjectionStatus;
@@ -217,6 +223,8 @@ class FakeNativeControls {
   private rigSequence = 0;
 
   constructor(options: FakeNativeApiOptions = {}) {
+    this.atComputer = options.atComputer ?? true;
+    this.output = options.output ?? null;
     this.audio = options.audio ?? fakeAudioStatus();
     this.recordings = options.recordings ?? [];
     this.plugins = options.plugins ?? [];

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { CreativeSession, MidiClip, MixBus, Track } from '@/model/generated';
 import { asClipId, asTrackId } from '@/model/ids';
 import { createSessionStore } from '@/session/store';
@@ -41,11 +41,13 @@ const bus: MixBus = {
   effects: [],
 };
 
+afterEach(() => localStorage.clear());
+
 describe('workspace', () => {
   it('switches between the Mixer and MIDI editor while keeping resize state coherent', () => {
     const api = createFakeNativeApi();
     const store = createSessionStore();
-    const workspace = createWorkspaceActions(store.updateView);
+    const workspace = createWorkspaceActions(store.updateView, null);
     const lower = () => store.getState().view.workspace.lower;
     const session = {
       ...api.bootstrapState.canonical.session,
@@ -95,7 +97,7 @@ describe('workspace', () => {
     // Arrange
     const api = createFakeNativeApi();
     const store = createSessionStore();
-    const workspace = createWorkspaceActions(store.updateView);
+    const workspace = createWorkspaceActions(store.updateView, null);
     const { canonical } = api.bootstrapState;
     const { arrangement } = canonical.session;
     const accept = (step: number, tracks: Track[], buses: MixBus[]) =>
@@ -138,7 +140,7 @@ describe('workspace', () => {
     // Arrange
     const api = createFakeNativeApi();
     const store = createSessionStore();
-    const workspace = createWorkspaceActions(store.updateView);
+    const workspace = createWorkspaceActions(store.updateView, null);
     store.dispatchHostEvent({ type: 'bootstrapped', boot: api.bootstrapState });
     workspace.focusTrack(track.id);
     workspace.openMidiEditor(clip.id);
@@ -149,7 +151,9 @@ describe('workspace', () => {
     workspace.setViewMode('showcase');
     workspace.setShowcaseColorMode('velocity');
     workspace.setShowcaseFrame('9:16');
+    workspace.setShowcaseThemeId('theme-a');
     workspace.setShowcaseClean(true);
+    expect(localStorage.getItem('riffra.showcaseTheme')).toBe('theme-a');
     const boot = structuredClone(api.bootstrapState);
 
     // Act
@@ -173,6 +177,7 @@ describe('workspace', () => {
         viewMode: 'showcase',
         showcaseColorMode: 'velocity',
         showcaseFrame: '9:16',
+        showcaseThemeId: 'theme-a',
         showcaseClean: true,
       },
       historyUi: initialViewState().historyUi,
@@ -183,7 +188,7 @@ describe('workspace', () => {
     // Arrange
     const api = createFakeNativeApi();
     const store = createSessionStore();
-    const workspace = createWorkspaceActions(store.updateView);
+    const workspace = createWorkspaceActions(store.updateView, null);
     const base = structuredClone(api.bootstrapState.canonical.session);
     base.arrangement.tracks = [{ ...track }];
     base.arrangement.midiClips = [{ ...clip }];

@@ -120,6 +120,33 @@ pub enum TransportError {
     UnsupportedPlatform,
 }
 
+/// Fills the length prefix reserved at the start of `frame` and sends it in one write.
+fn write_prefixed_frame<W>(writer: &mut W, mut frame: Vec<u8>) -> Result<(), TransportError>
+where
+    W: Write + ?Sized,
+{
+    let payload_size = frame.len() - LENGTH_PREFIX_SIZE;
+    check_frame_size(payload_size)?;
+    frame[..LENGTH_PREFIX_SIZE].copy_from_slice(&(payload_size as u32).to_le_bytes());
+    writer.write_all(&frame)?;
+    writer.flush()?;
+    Ok(())
+}
+
+/// Writes one length-prefixed raw payload frame.
+///
+/// # Errors
+/// Returns the size limit or I/O error of the frame. Nothing is written
+/// unless the payload fits within the frame size limit.
+pub fn write_frame_payload<W>(writer: &mut W, payload: &[u8]) -> Result<(), TransportError>
+where
+    W: Write + ?Sized,
+{
+    let mut frame = vec![0; LENGTH_PREFIX_SIZE];
+    frame.extend_from_slice(payload);
+    write_prefixed_frame(writer, frame)
+}
+
 /// Writes one length-prefixed JSON frame.
 ///
 /// # Errors
@@ -132,12 +159,7 @@ where
 {
     let mut frame = vec![0; LENGTH_PREFIX_SIZE];
     serde_json::to_writer(&mut frame, value)?;
-    let size = frame.len() - LENGTH_PREFIX_SIZE;
-    check_frame_size(size)?;
-    frame[..LENGTH_PREFIX_SIZE].copy_from_slice(&(size as u32).to_le_bytes());
-    writer.write_all(&frame)?;
-    writer.flush()?;
-    Ok(())
+    write_prefixed_frame(writer, frame)
 }
 
 /// Reads the undecoded payload of one length-prefixed frame.
@@ -228,7 +250,7 @@ where
 
 /// Cancels the pending synchronous I/O of one reader thread.
 #[cfg(windows)]
-pub fn cancel_synchronous_io(thread: &std::thread::JoinHandle<()>) {
+pub(crate) fn cancel_synchronous_io(thread: &std::thread::JoinHandle<()>) {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::IO::CancelSynchronousIo;
 

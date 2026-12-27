@@ -3,11 +3,13 @@ import type {
   AudioStatus,
   CreativeSession,
   Track,
+  TrackWork,
 } from '@/model/generated';
 import { formatGainDb, formatPan } from '@/model/mix';
 import {
   selectTrackColor,
   selectTrackWork,
+  useAtComputer,
   useChannelMixValue,
   useMirror,
   useSessionApi,
@@ -32,6 +34,7 @@ interface TrackInspectorProps {
 
 export function TrackInspector(props: TrackInspectorProps) {
   const api = useSessionApi();
+  const atComputer = useAtComputer();
   const sessionCommit = useSessionCommand();
   const trackWork = useMirror((mirror) => selectTrackWork(mirror, props.track.id));
   const displayColor = useMirror((mirror) => selectTrackColor(mirror, props.track.id));
@@ -146,103 +149,14 @@ export function TrackInspector(props: TrackInspectorProps) {
         </div>
       </section>
 
-      <section className={sharedStyles.section} aria-label="Track input">
-        <header className={sharedStyles.sectionHeader}>
-          <strong>INPUT</strong>
-        </header>
-        {instrumentTrack ? (
-          <div className={styles.controlPair}>
-            <select
-              className={sharedStyles.control}
-              aria-label="MIDI input"
-              value={trackWork.midiInput.deviceId ?? ''}
-              onChange={(event) =>
-                commit(
-                  api.setTrackMidiInput(props.track.id, {
-                    ...trackWork.midiInput,
-                    deviceId: event.currentTarget.value || undefined,
-                  }),
-                )
-              }
-            >
-              <option value="">All Inputs</option>
-              {props.audio.midiInputs.map((device) => (
-                <option key={device.id} value={device.id}>
-                  {device.name}
-                </option>
-              ))}
-            </select>
-            <select
-              className={sharedStyles.control}
-              aria-label="MIDI channel"
-              value={trackWork.midiInput.channel ?? ''}
-              onChange={(event) =>
-                commit(
-                  api.setTrackMidiInput(props.track.id, {
-                    ...trackWork.midiInput,
-                    channel: event.currentTarget.value
-                      ? Number(event.currentTarget.value)
-                      : undefined,
-                  }),
-                )
-              }
-            >
-              <option value="">All Ch</option>
-              {Array.from({ length: 16 }, (_, index) => index + 1).map((channel) => (
-                <option key={channel} value={channel}>
-                  Ch {channel}
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : (
-          <div className={sharedStyles.rows}>
-            <select
-              className={sharedStyles.control}
-              aria-label="Audio input"
-              value={trackWork.audioInput?.channelIndex ?? ''}
-              onChange={(event) =>
-                commit(
-                  api.setTrackAudioInput(
-                    props.track.id,
-                    event.currentTarget.value === '' ? null : Number(event.currentTarget.value),
-                  ),
-                )
-              }
-            >
-              <option value="">None</option>
-              {props.audio.inputChannels.map((channel) => (
-                <option key={channel.index} value={channel.index}>
-                  {channel.name}
-                </option>
-              ))}
-              {trackWork.audioInput &&
-                !props.audio.inputChannels.some(
-                  (channel) => channel.index === trackWork.audioInput?.channelIndex,
-                ) && (
-                  <option value={trackWork.audioInput.channelIndex}>
-                    Input {trackWork.audioInput.channelIndex + 1} · Unavailable
-                  </option>
-                )}
-            </select>
-            <div className={sharedStyles.labeledRow}>
-              <span className={sharedStyles.rowLabel}>Monitor</span>
-              <div className={sharedStyles.segmented} role="group" aria-label="Monitoring">
-                {(['off', 'auto', 'on'] as const).map((monitoring) => (
-                  <button
-                    type="button"
-                    key={monitoring}
-                    aria-pressed={trackWork.monitoring === monitoring}
-                    onClick={() => commit(api.updateTrack(props.track.id, { monitoring }))}
-                  >
-                    {monitoring === 'off' ? 'Off' : monitoring === 'auto' ? 'Auto' : 'On'}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-      </section>
+      {atComputer && (
+        <TrackInputSection
+          track={props.track}
+          trackWork={trackWork}
+          audio={props.audio}
+          commit={commit}
+        />
+      )}
 
       <section className={sharedStyles.section} aria-label="Track devices">
         <header className={sharedStyles.sectionHeader}>
@@ -269,5 +183,117 @@ export function TrackInspector(props: TrackInspectorProps) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Where a Track records from, and whether its input is heard. */
+function TrackInputSection({
+  track,
+  trackWork,
+  audio,
+  commit,
+}: Pick<TrackInspectorProps, 'track' | 'audio'> & {
+  trackWork: TrackWork;
+  commit: (operation: Promise<ArrangementMutationResult>) => void;
+}) {
+  const api = useSessionApi();
+  return (
+    <section className={sharedStyles.section} aria-label="Track input">
+      <header className={sharedStyles.sectionHeader}>
+        <strong>INPUT</strong>
+      </header>
+      {track.kind === 'instrument' ? (
+        <div className={styles.controlPair}>
+          <select
+            className={sharedStyles.control}
+            aria-label="MIDI input"
+            value={trackWork.midiInput.deviceId ?? ''}
+            onChange={(event) =>
+              commit(
+                api.setTrackMidiInput(track.id, {
+                  ...trackWork.midiInput,
+                  deviceId: event.currentTarget.value || undefined,
+                }),
+              )
+            }
+          >
+            <option value="">All Inputs</option>
+            {audio.midiInputs.map((device) => (
+              <option key={device.id} value={device.id}>
+                {device.name}
+              </option>
+            ))}
+          </select>
+          <select
+            className={sharedStyles.control}
+            aria-label="MIDI channel"
+            value={trackWork.midiInput.channel ?? ''}
+            onChange={(event) =>
+              commit(
+                api.setTrackMidiInput(track.id, {
+                  ...trackWork.midiInput,
+                  channel: event.currentTarget.value
+                    ? Number(event.currentTarget.value)
+                    : undefined,
+                }),
+              )
+            }
+          >
+            <option value="">All Ch</option>
+            {Array.from({ length: 16 }, (_, index) => index + 1).map((channel) => (
+              <option key={channel} value={channel}>
+                Ch {channel}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : (
+        <div className={sharedStyles.rows}>
+          <select
+            className={sharedStyles.control}
+            aria-label="Audio input"
+            value={trackWork.audioInput?.channelIndex ?? ''}
+            onChange={(event) =>
+              commit(
+                api.setTrackAudioInput(
+                  track.id,
+                  event.currentTarget.value === '' ? null : Number(event.currentTarget.value),
+                ),
+              )
+            }
+          >
+            <option value="">None</option>
+            {audio.inputChannels.map((channel) => (
+              <option key={channel.index} value={channel.index}>
+                {channel.name}
+              </option>
+            ))}
+            {trackWork.audioInput &&
+              !audio.inputChannels.some(
+                (channel) => channel.index === trackWork.audioInput?.channelIndex,
+              ) && (
+                <option value={trackWork.audioInput.channelIndex}>
+                  Input {trackWork.audioInput.channelIndex + 1} · Unavailable
+                </option>
+              )}
+          </select>
+          <div className={sharedStyles.labeledRow}>
+            <span className={sharedStyles.rowLabel}>Monitor</span>
+            <div className={sharedStyles.segmented} role="group" aria-label="Monitoring">
+              {(['off', 'auto', 'on'] as const).map((monitoring) => (
+                <button
+                  type="button"
+                  key={monitoring}
+                  aria-pressed={trackWork.monitoring === monitoring}
+                  onClick={() => commit(api.updateTrack(track.id, { monitoring }))}
+                >
+                  {monitoring === 'off' ? 'Off' : monitoring === 'auto' ? 'Auto' : 'On'}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

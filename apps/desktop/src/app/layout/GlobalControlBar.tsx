@@ -3,6 +3,7 @@ import type { AudioStatus } from '@/model/generated';
 import {
   selectHostReady,
   useActiveSession,
+  useAtComputer,
   useAudioFeedbackSuspected,
   useMirror,
   useSessionActions,
@@ -27,6 +28,7 @@ import styles from './GlobalControlBar.module.css';
 interface GlobalControlBarProps {
   onOpenCommand: () => void;
   onOpenAudioSettings: () => void;
+  onOpenMobileView?: () => void;
   audioSettingsOpen: boolean;
 }
 
@@ -41,6 +43,7 @@ const VIEW_MODES: readonly {
 ];
 
 export function GlobalControlBar(ui: GlobalControlBarProps) {
+  const atComputer = useAtComputer();
   const hostConnected = useMirror(selectHostReady);
   const projectSwitching = useMirror((mirror) => mirror.projectSwitching);
   const audio = useMirror((mirror) => mirror.audioStatus);
@@ -121,13 +124,17 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
             </div>
           </fieldset>
         )}
-        <span className={styles.divider} aria-hidden="true" />
-        <fieldset
-          className={clsx(styles.rigControls, styles.hostBoundControls)}
-          disabled={!props.hostConnected}
-        >
-          <RigControl />
-        </fieldset>
+        {atComputer && (
+          <>
+            <span className={styles.divider} aria-hidden="true" />
+            <fieldset
+              className={clsx(styles.rigControls, styles.hostBoundControls)}
+              disabled={!props.hostConnected}
+            >
+              <RigControl />
+            </fieldset>
+          </>
+        )}
         <span className={styles.divider} aria-hidden="true" />
         <div className={styles.viewModeControls} role="group" aria-label="View mode">
           {VIEW_MODES.map((option) => (
@@ -143,6 +150,17 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
             </button>
           ))}
         </div>
+        {props.onOpenMobileView && (
+          <button
+            type="button"
+            className={styles.mobileViewButton}
+            aria-label="Mobile view"
+            title="Switch to the mobile view"
+            onClick={props.onOpenMobileView}
+          >
+            <Icon name="mobile" />
+          </button>
+        )}
       </div>
 
       <fieldset
@@ -168,27 +186,29 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
           >
             <Icon name="search" />
           </button>
-          <button
-            type="button"
-            className={clsx(
-              styles.audioStatus,
-              styles[props.audio.state],
-              props.audioSettingsOpen && styles.open,
-            )}
-            disabled={props.projectSwitching}
-            onClick={props.onOpenAudioSettings}
-            aria-label={`Open Audio Settings: ${audioStateLabel}`}
-            aria-haspopup="dialog"
-            aria-expanded={props.audioSettingsOpen}
-            title="Open Audio Settings"
-            data-audio-settings-trigger
-          >
-            <span className={styles.audioStatusDot} />
-            <span className={styles.audioStatusText}>
-              <strong>{audioStateLabel}</strong>
-              {audioDetail && <small>{audioDetail}</small>}
-            </span>
-          </button>
+          {atComputer && (
+            <button
+              type="button"
+              className={clsx(
+                styles.audioStatus,
+                styles[props.audio.state],
+                props.audioSettingsOpen && styles.open,
+              )}
+              disabled={props.projectSwitching}
+              onClick={props.onOpenAudioSettings}
+              aria-label={`Open Audio Settings: ${audioStateLabel}`}
+              aria-haspopup="dialog"
+              aria-expanded={props.audioSettingsOpen}
+              title="Open Audio Settings"
+              data-audio-settings-trigger
+            >
+              <span className={styles.audioStatusDot} />
+              <span className={styles.audioStatusText}>
+                <strong>{audioStateLabel}</strong>
+                {audioDetail && <small>{audioDetail}</small>}
+              </span>
+            </button>
+          )}
         </div>
         <button
           type="button"

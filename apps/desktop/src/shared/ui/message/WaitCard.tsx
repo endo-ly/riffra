@@ -1,6 +1,7 @@
 import { InlineMessage } from './InlineMessage';
 import { Progress, type ProgressValue } from './Progress';
 import { ToneIcon } from './ToneIcon';
+import { Spinner } from '../Spinner';
 import styles from './WaitCard.module.css';
 
 export interface WaitCardProps {
@@ -27,11 +28,7 @@ export function WaitCard({
   return (
     <section className={styles.card} role="status" aria-busy={waiting} aria-label={title}>
       <header className={styles.header}>
-        {waiting ? (
-          <span className={styles.spinner} aria-hidden="true" />
-        ) : (
-          <ToneIcon tone="warning" />
-        )}
+        {waiting ? <Spinner /> : <ToneIcon tone="warning" />}
         <strong className={styles.title}>{title}</strong>
       </header>
       <p className={styles.message}>{message}</p>

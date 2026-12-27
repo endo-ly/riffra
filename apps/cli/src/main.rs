@@ -7,6 +7,7 @@ mod mcp;
 mod output;
 mod resources;
 mod serve;
+mod web;
 
 use args::{Cli, CliCommand, RequestError};
 use attached::AttachedBackend;
@@ -144,7 +145,51 @@ fn main() {
     }
 }
 
+fn init_stderr_logging() {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_target(false)
+        .without_time()
+        .init();
+}
+
+fn connect_host(
+    host: Option<&str>,
+    origin: RequestOrigin,
+) -> Result<std::sync::Arc<HostSessionClient>, String> {
+    let selected =
+        client::select_host(host, HostDiscoveryRetryPolicy::NONE).map_err(|error| error.message)?;
+    tracing::info!(
+        instance_id = selected.registration.instance_id,
+        "connected to Riffra Host"
+    );
+    Ok(std::sync::Arc::new(HostSessionClient::from_discovery(
+        selected, origin,
+    )))
+}
+
+fn reject_process_mode_combinations(mode: &str, cli: &Cli) -> Result<(), RunFailure> {
+    if cli.attach {
+        return Err(format!("{mode} cannot be combined with --attach").into());
+    }
+    if cli.data_root.is_some() {
+        return Err(format!("{mode} cannot be combined with --data-root").into());
+    }
+    if cli.interactive {
+        return Err(format!("{mode} cannot be combined with --interactive").into());
+    }
+    Ok(())
+}
+
 fn run(cli: Cli) -> Result<(), RunFailure> {
+    if let Some(CliCommand::Mcp) = cli.command.as_ref() {
+        reject_process_mode_combinations("mcp", &cli)?;
+        return mcp::run(cli.host.as_deref()).map_err(RunFailure::Local);
+    }
+    if let Some(CliCommand::Web(args)) = cli.command.as_ref() {
+        reject_process_mode_combinations("web", &cli)?;
+        return web::run(args, cli.host.as_deref()).map_err(RunFailure::Local);
+    }
     if cli.interactive && cli.command.is_some() {
         return Err("--interactive cannot be combined with a one-shot command".into());
     }
@@ -242,15 +287,6 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
             args.clone(),
         );
     }
-    if let Some(CliCommand::Mcp) = cli.command.as_ref() {
-        if attach {
-            return Err("mcp cannot be combined with --attach".into());
-        }
-        if data_root.is_some() {
-            return Err("mcp cannot be combined with --data-root".into());
-        }
-        return mcp::run(host_id.as_deref()).map_err(RunFailure::Local);
-    }
     if let Some((job_id, timeout_ms)) = job_wait {
         if !attach {
             return Err("job wait requires --attach".into());
@@ -264,6 +300,7 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         let attached = AttachedBackend::from_client(HostSessionClient::connect(
             host_id.as_deref(),
             HostDiscoveryRetryPolicy::CLI,
+            RequestOrigin::Agent,
         )?);
         return wait_and_write_job(&attached, &job_id, timeout_ms);
     }
@@ -280,6 +317,7 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         let attached = AttachedBackend::from_client(HostSessionClient::connect(
             host_id.as_deref(),
             HostDiscoveryRetryPolicy::CLI,
+            RequestOrigin::Agent,
         )?);
         return start_audition(&attached, args);
     }
@@ -295,6 +333,7 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         let attached = AttachedBackend::from_client(HostSessionClient::connect(
             host_id.as_deref(),
             HostDiscoveryRetryPolicy::CLI,
+            RequestOrigin::Agent,
         )?);
         if interactive {
             return attached.run_interactive().map_err(RunFailure::Local);

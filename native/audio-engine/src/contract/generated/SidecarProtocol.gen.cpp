@@ -872,6 +872,49 @@ static void encodeInline_EphemeralCommand_StopArrangeRecording(
     static_cast<void>(value);
 }
 
+static bool decodeInline_EphemeralCommand_OpenOutputTap(const juce::var& value,
+                                                        const juce::String& path,
+                                                        EphemeralCommand::OpenOutputTap& output,
+                                                        juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "silenceDevice", path, fieldValue0, error)) return false;
+    {
+        if (!decodeBoolValue(fieldValue0, childPath(path, "silenceDevice"), output.silenceDevice,
+                             error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "listenerGeneration", path, fieldValue21, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue21, childPath(path, "listenerGeneration"),
+                                 output.listenerGeneration, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "silenceDevice", "listenerGeneration"}, error);
+}
+
+static void encodeInline_EphemeralCommand_OpenOutputTap(
+    JsonObjectWriter& writer, const EphemeralCommand::OpenOutputTap& value) {
+    writer.set("silenceDevice", juce::var(value.silenceDevice));
+    writer.set("listenerGeneration", juce::var(static_cast<juce::int64>(value.listenerGeneration)));
+}
+
+static bool decodeInline_EphemeralCommand_CloseOutputTap(const juce::var& value,
+                                                         const juce::String& path,
+                                                         EphemeralCommand::CloseOutputTap& output,
+                                                         juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_EphemeralCommand_CloseOutputTap(
+    JsonObjectWriter& writer, const EphemeralCommand::CloseOutputTap& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
 static bool decodeInline_LifecycleCommand_SetEmergencyMute(
     const juce::var& value, const juce::String& path, LifecycleCommand::SetEmergencyMute& output,
     juce::String& error) {
@@ -2385,27 +2428,34 @@ static bool decodeInline_SidecarEvent_AudioStatus(const juce::var& value, const 
             return false;
     }
     juce::var fieldValue567;
-    if (!readRequiredField(value, "internalEffectMeters", path, fieldValue567, error)) return false;
+    if (!readRequiredField(value, "deviceSilenced", path, fieldValue567, error)) return false;
     {
-        if (!fieldValue567.isArray())
+        if (!decodeBoolValue(fieldValue567, childPath(path, "deviceSilenced"),
+                             output.deviceSilenced, error))
+            return false;
+    }
+    juce::var fieldValue588;
+    if (!readRequiredField(value, "internalEffectMeters", path, fieldValue588, error)) return false;
+    {
+        if (!fieldValue588.isArray())
             return fail(error, childPath(path, "internalEffectMeters"), "expected array");
         {
-            const auto& items568 = *fieldValue567.getArray();
+            const auto& items589 = *fieldValue588.getArray();
             output.internalEffectMeters.clear();
-            output.internalEffectMeters.resize(static_cast<std::size_t>(items568.size()));
-            for (int index568 = 0; index568 < items568.size(); ++index568) {
+            output.internalEffectMeters.resize(static_cast<std::size_t>(items589.size()));
+            for (int index589 = 0; index589 < items589.size(); ++index589) {
                 if (!decodeWireInternalEffectMeter(
-                        items568.getReference(index568),
-                        elementPath(childPath(path, "internalEffectMeters"), index568),
-                        output.internalEffectMeters[static_cast<std::size_t>(index568)], error))
+                        items589.getReference(index589),
+                        elementPath(childPath(path, "internalEffectMeters"), index589),
+                        output.internalEffectMeters[static_cast<std::size_t>(index589)], error))
                     return false;
             }
         }
     }
-    juce::var fieldValue588;
-    if (!readRequiredField(value, "diagnostics", path, fieldValue588, error)) return false;
+    juce::var fieldValue609;
+    if (!readRequiredField(value, "diagnostics", path, fieldValue609, error)) return false;
     {
-        if (!decodeWireAudioDiagnostics(fieldValue588, childPath(path, "diagnostics"),
+        if (!decodeWireAudioDiagnostics(fieldValue609, childPath(path, "diagnostics"),
                                         output.diagnostics, error))
             return false;
     }
@@ -2438,6 +2488,7 @@ static bool decodeInline_SidecarEvent_AudioStatus(const juce::var& value, const 
                          "previewing",
                          "instrumentPreviewing",
                          "muteReasons",
+                         "deviceSilenced",
                          "internalEffectMeters",
                          "diagnostics"},
                         error);
@@ -2508,6 +2559,7 @@ static void encodeInline_SidecarEvent_AudioStatus(JsonObjectWriter& writer,
     writer.set("previewing", juce::var(value.previewing));
     writer.set("instrumentPreviewing", juce::var(value.instrumentPreviewing));
     writer.set("muteReasons", juce::var(static_cast<juce::int64>(value.muteReasons)));
+    writer.set("deviceSilenced", juce::var(value.deviceSilenced));
     writer.set("internalEffectMeters",
                encodeArray(value.internalEffectMeters, [](const auto& item) -> juce::var {
                    return encodeWireInternalEffectMeter(item);
@@ -2985,6 +3037,59 @@ static void encodeInline_SidecarEvent_Fault(JsonObjectWriter& writer,
     writer.set("details", juce::var(value.details));
 }
 
+static bool decodeInline_SidecarEvent_OutputBlock(const juce::var& value, const juce::String& path,
+                                                  SidecarEvent::OutputBlock& output,
+                                                  juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "sampleRate", path, fieldValue0, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue0, childPath(path, "sampleRate"), output.sampleRate,
+                                 error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "clockGeneration", path, fieldValue21, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue21, childPath(path, "clockGeneration"),
+                                 output.clockGeneration, error))
+            return false;
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "listenerGeneration", path, fieldValue42, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue42, childPath(path, "listenerGeneration"),
+                                 output.listenerGeneration, error))
+            return false;
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "audioClockSample", path, fieldValue63, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue63, childPath(path, "audioClockSample"),
+                                 output.audioClockSample, error))
+            return false;
+    }
+    juce::var fieldValue84;
+    if (!readRequiredField(value, "samples", path, fieldValue84, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue84, childPath(path, "samples"), output.samples, error))
+            return false;
+    }
+    return finishObject(value, path,
+                        {"type", "sampleRate", "clockGeneration", "listenerGeneration",
+                         "audioClockSample", "samples"},
+                        error);
+}
+
+static void encodeInline_SidecarEvent_OutputBlock(JsonObjectWriter& writer,
+                                                  const SidecarEvent::OutputBlock& value) {
+    writer.set("sampleRate", juce::var(static_cast<juce::int64>(value.sampleRate)));
+    writer.set("clockGeneration", juce::var(static_cast<juce::int64>(value.clockGeneration)));
+    writer.set("listenerGeneration", juce::var(static_cast<juce::int64>(value.listenerGeneration)));
+    writer.set("audioClockSample", juce::var(static_cast<juce::int64>(value.audioClockSample)));
+    writer.set("samples", juce::var(value.samples));
+}
+
 static bool decodeInline_SidecarResponse_AudioStatus(const juce::var& value,
                                                      const juce::String& path,
                                                      SidecarResponse::AudioStatus& output,
@@ -3289,27 +3394,34 @@ static bool decodeInline_SidecarResponse_AudioStatus(const juce::var& value,
             return false;
     }
     juce::var fieldValue567;
-    if (!readRequiredField(value, "internalEffectMeters", path, fieldValue567, error)) return false;
+    if (!readRequiredField(value, "deviceSilenced", path, fieldValue567, error)) return false;
     {
-        if (!fieldValue567.isArray())
+        if (!decodeBoolValue(fieldValue567, childPath(path, "deviceSilenced"),
+                             output.deviceSilenced, error))
+            return false;
+    }
+    juce::var fieldValue588;
+    if (!readRequiredField(value, "internalEffectMeters", path, fieldValue588, error)) return false;
+    {
+        if (!fieldValue588.isArray())
             return fail(error, childPath(path, "internalEffectMeters"), "expected array");
         {
-            const auto& items568 = *fieldValue567.getArray();
+            const auto& items589 = *fieldValue588.getArray();
             output.internalEffectMeters.clear();
-            output.internalEffectMeters.resize(static_cast<std::size_t>(items568.size()));
-            for (int index568 = 0; index568 < items568.size(); ++index568) {
+            output.internalEffectMeters.resize(static_cast<std::size_t>(items589.size()));
+            for (int index589 = 0; index589 < items589.size(); ++index589) {
                 if (!decodeWireInternalEffectMeter(
-                        items568.getReference(index568),
-                        elementPath(childPath(path, "internalEffectMeters"), index568),
-                        output.internalEffectMeters[static_cast<std::size_t>(index568)], error))
+                        items589.getReference(index589),
+                        elementPath(childPath(path, "internalEffectMeters"), index589),
+                        output.internalEffectMeters[static_cast<std::size_t>(index589)], error))
                     return false;
             }
         }
     }
-    juce::var fieldValue588;
-    if (!readRequiredField(value, "diagnostics", path, fieldValue588, error)) return false;
+    juce::var fieldValue609;
+    if (!readRequiredField(value, "diagnostics", path, fieldValue609, error)) return false;
     {
-        if (!decodeWireAudioDiagnostics(fieldValue588, childPath(path, "diagnostics"),
+        if (!decodeWireAudioDiagnostics(fieldValue609, childPath(path, "diagnostics"),
                                         output.diagnostics, error))
             return false;
     }
@@ -3342,6 +3454,7 @@ static bool decodeInline_SidecarResponse_AudioStatus(const juce::var& value,
                          "previewing",
                          "instrumentPreviewing",
                          "muteReasons",
+                         "deviceSilenced",
                          "internalEffectMeters",
                          "diagnostics"},
                         error);
@@ -3412,6 +3525,7 @@ static void encodeInline_SidecarResponse_AudioStatus(JsonObjectWriter& writer,
     writer.set("previewing", juce::var(value.previewing));
     writer.set("instrumentPreviewing", juce::var(value.instrumentPreviewing));
     writer.set("muteReasons", juce::var(static_cast<juce::int64>(value.muteReasons)));
+    writer.set("deviceSilenced", juce::var(value.deviceSilenced));
     writer.set("internalEffectMeters",
                encodeArray(value.internalEffectMeters, [](const auto& item) -> juce::var {
                    return encodeWireInternalEffectMeter(item);
@@ -4560,6 +4674,19 @@ bool decodeEphemeralCommand(const juce::var& value, const juce::String& path,
         output.value = std::move(variant);
         return true;
     }
+    if (tag == "openOutputTap") {
+        EphemeralCommand::OpenOutputTap variant;
+        if (!decodeInline_EphemeralCommand_OpenOutputTap(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "closeOutputTap") {
+        EphemeralCommand::CloseOutputTap variant;
+        if (!decodeInline_EphemeralCommand_CloseOutputTap(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
     return fail(error, childPath(path, "type"), "unknown value \"" + tag + "\"");
 }
 
@@ -4744,6 +4871,18 @@ juce::var encodeEphemeralCommand(const EphemeralCommand& value) {
                 JsonObjectWriter writer;
                 writer.set("type", juce::var("stopArrangeRecording"));
                 encodeInline_EphemeralCommand_StopArrangeRecording(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::OpenOutputTap& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("openOutputTap"));
+                encodeInline_EphemeralCommand_OpenOutputTap(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::CloseOutputTap& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("closeOutputTap"));
+                encodeInline_EphemeralCommand_CloseOutputTap(writer, variant);
                 return writer.build();
             },
         },
@@ -6757,27 +6896,34 @@ bool decodeWireAudioStatus(const juce::var& value, const juce::String& path,
             return false;
     }
     juce::var fieldValue567;
-    if (!readRequiredField(value, "internalEffectMeters", path, fieldValue567, error)) return false;
+    if (!readRequiredField(value, "deviceSilenced", path, fieldValue567, error)) return false;
     {
-        if (!fieldValue567.isArray())
+        if (!decodeBoolValue(fieldValue567, childPath(path, "deviceSilenced"),
+                             output.deviceSilenced, error))
+            return false;
+    }
+    juce::var fieldValue588;
+    if (!readRequiredField(value, "internalEffectMeters", path, fieldValue588, error)) return false;
+    {
+        if (!fieldValue588.isArray())
             return fail(error, childPath(path, "internalEffectMeters"), "expected array");
         {
-            const auto& items568 = *fieldValue567.getArray();
+            const auto& items589 = *fieldValue588.getArray();
             output.internalEffectMeters.clear();
-            output.internalEffectMeters.resize(static_cast<std::size_t>(items568.size()));
-            for (int index568 = 0; index568 < items568.size(); ++index568) {
+            output.internalEffectMeters.resize(static_cast<std::size_t>(items589.size()));
+            for (int index589 = 0; index589 < items589.size(); ++index589) {
                 if (!decodeWireInternalEffectMeter(
-                        items568.getReference(index568),
-                        elementPath(childPath(path, "internalEffectMeters"), index568),
-                        output.internalEffectMeters[static_cast<std::size_t>(index568)], error))
+                        items589.getReference(index589),
+                        elementPath(childPath(path, "internalEffectMeters"), index589),
+                        output.internalEffectMeters[static_cast<std::size_t>(index589)], error))
                     return false;
             }
         }
     }
-    juce::var fieldValue588;
-    if (!readRequiredField(value, "diagnostics", path, fieldValue588, error)) return false;
+    juce::var fieldValue609;
+    if (!readRequiredField(value, "diagnostics", path, fieldValue609, error)) return false;
     {
-        if (!decodeWireAudioDiagnostics(fieldValue588, childPath(path, "diagnostics"),
+        if (!decodeWireAudioDiagnostics(fieldValue609, childPath(path, "diagnostics"),
                                         output.diagnostics, error))
             return false;
     }
@@ -6809,6 +6955,7 @@ bool decodeWireAudioStatus(const juce::var& value, const juce::String& path,
                          "previewing",
                          "instrumentPreviewing",
                          "muteReasons",
+                         "deviceSilenced",
                          "internalEffectMeters",
                          "diagnostics"},
                         error);
@@ -6879,6 +7026,7 @@ juce::var encodeWireAudioStatus(const WireAudioStatus& value) {
     writer.set("previewing", juce::var(value.previewing));
     writer.set("instrumentPreviewing", juce::var(value.instrumentPreviewing));
     writer.set("muteReasons", juce::var(static_cast<juce::int64>(value.muteReasons)));
+    writer.set("deviceSilenced", juce::var(value.deviceSilenced));
     writer.set("internalEffectMeters",
                encodeArray(value.internalEffectMeters, [](const auto& item) -> juce::var {
                    return encodeWireInternalEffectMeter(item);
@@ -7177,6 +7325,12 @@ bool decodeSidecarEvent(const juce::var& value, const juce::String& path, Sideca
         output.value = std::move(variant);
         return true;
     }
+    if (tag == "outputBlock") {
+        SidecarEvent::OutputBlock variant;
+        if (!decodeInline_SidecarEvent_OutputBlock(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
     return fail(error, childPath(path, "type"), "unknown value \"" + tag + "\"");
 }
 
@@ -7228,6 +7382,12 @@ juce::var encodeSidecarEvent(const SidecarEvent& value) {
                               JsonObjectWriter writer;
                               writer.set("type", juce::var("fault"));
                               encodeInline_SidecarEvent_Fault(writer, variant);
+                              return writer.build();
+                          },
+                          [](const SidecarEvent::OutputBlock& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("type", juce::var("outputBlock"));
+                              encodeInline_SidecarEvent_OutputBlock(writer, variant);
                               return writer.build();
                           },
                       },

@@ -27,7 +27,8 @@ interface MidiEditorToolbarProps {
   onVelocityCommit: (value: number) => void;
   previewEnabled: boolean;
   previewAvailable: boolean;
-  onTogglePreview: () => void;
+  /** Absent where notes cannot be previewed. */
+  onTogglePreview?: () => void;
   ghostsVisible: boolean;
   onToggleGhosts: () => void;
   onTimeZoom: (direction: -1 | 1) => void;
@@ -112,16 +113,20 @@ export function MidiEditorToolbar({
         onCommit={onVelocityCommit}
       />
       <ToolbarDivider />
-      <ToolbarToggle
-        icon="speaker"
-        ariaLabel="Preview"
-        active={previewEnabled}
-        disabled={!previewAvailable}
-        title={
-          previewAvailable ? 'Preview notes on the active instrument' : 'Audio runtime unavailable'
-        }
-        onClick={onTogglePreview}
-      />
+      {onTogglePreview && (
+        <ToolbarToggle
+          icon="speaker"
+          ariaLabel="Preview"
+          active={previewEnabled}
+          disabled={!previewAvailable}
+          title={
+            previewAvailable
+              ? 'Preview notes on the active instrument'
+              : 'Audio runtime unavailable'
+          }
+          onClick={onTogglePreview}
+        />
+      )}
       <ToolbarToggle
         icon="ghostNotes"
         ariaLabel="Reference notes"

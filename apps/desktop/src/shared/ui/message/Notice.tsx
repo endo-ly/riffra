@@ -17,7 +17,7 @@ interface NoticeAction {
 interface NoticeProps {
   tone: NoticeTone;
   title: string;
-  message: ReactNode;
+  message?: ReactNode;
   actions?: readonly NoticeAction[];
   /** Progress of the background work the notice reports. */
   progress?: ProgressValue;
@@ -38,7 +38,7 @@ export function Notice({ tone, title, message, actions = [], progress, details }
       <div className={styles.row}>
         <ToneIcon tone={tone} />
         <strong className={styles.title}>{title}</strong>
-        <span className={styles.message}>{message}</span>
+        {message && <span className={styles.message}>{message}</span>}
         {progress && (
           <span className={styles.progress}>
             <Progress {...progress} />

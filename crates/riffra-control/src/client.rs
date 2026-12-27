@@ -1,10 +1,13 @@
+use crate::output::{OutputFrame, OutputFramePayload, decode_output_frame};
 use crate::registry::LocalHostRegistration;
 use crate::transport::{self, ReadWrite, TransportError};
 use crate::{
-    ControlRequest, ControlResponse, EndpointDescriptor, HelloRequest, HelloResponse,
-    HostEventFrame, RequestTimeoutProfile,
+    ControlRequest, ControlResponse, EndpointDescriptor, ErrorCode, HelloRequest, HelloResponse,
+    HostEventFrame, ProtocolError, RequestTimeoutProfile,
 };
+use std::ops::ControlFlow;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -30,6 +33,8 @@ pub enum LocalHostClientError {
     Handshake(String),
     #[error("local Host returned a response for request {actual}, expected {expected}")]
     ResponseMismatch { expected: String, actual: String },
+    #[error("local Host reported a protocol error: {0}")]
+    Protocol(ProtocolError),
 }
 
 /// Client for one verified local Host that reuses handshaken command streams
@@ -279,6 +284,18 @@ impl LocalHostClient {
         LocalHostEventStream::connect(self.descriptor.clone())
     }
 
+    /// Opens a separate connection receiving the engine's final output.
+    ///
+    /// # Errors
+    /// Fails when the Host cannot be reached, rejects the connection, or does
+    /// not complete the handshake properly.
+    pub fn open_output_stream(
+        &self,
+        silence_device: bool,
+    ) -> Result<LocalHostOutputStream, LocalHostClientError> {
+        LocalHostOutputStream::connect(self.descriptor.clone(), silence_device)
+    }
+
     fn open_command_stream(
         &self,
         handshake_timeout: Duration,
@@ -314,21 +331,6 @@ pub struct LocalHostEventStream {
     stream: Box<dyn ReadWrite>,
 }
 
-/// A handle that can interrupt a blocked local event-stream reader.
-///
-/// Closing alone may leave a synchronous Windows pipe read blocked; pair it
-/// with [`transport::cancel_synchronous_io`] on the reader thread.
-pub struct LocalHostEventStreamHandle {
-    stream: Box<dyn ReadWrite>,
-}
-
-impl LocalHostEventStreamHandle {
-    /// Closes the associated event connection.
-    pub fn close(&self) {
-        self.stream.close_stream();
-    }
-}
-
 impl std::fmt::Debug for LocalHostEventStream {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -352,17 +354,190 @@ impl LocalHostEventStream {
         Ok(transport::read_frame(&mut *self.stream)?)
     }
 
-    /// Creates a separate close handle for the event connection.
-    pub fn close_handle(&self) -> Result<LocalHostEventStreamHandle, LocalHostClientError> {
-        self.stream
-            .try_clone_stream()
-            .map(|stream| LocalHostEventStreamHandle { stream })
-            .map_err(|error| LocalHostClientError::Transport(TransportError::Io(error)))
-    }
-
     /// Returns the Host descriptor verified during the event handshake.
     pub fn descriptor(&self) -> &EndpointDescriptor {
         &self.descriptor
+    }
+}
+
+/// Server-to-client engine output stream for one Host connection.
+pub struct LocalHostOutputStream {
+    descriptor: EndpointDescriptor,
+    stream: Box<dyn ReadWrite>,
+}
+
+impl std::fmt::Debug for LocalHostOutputStream {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LocalHostOutputStream")
+            .field("descriptor", &self.descriptor)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LocalHostOutputStream {
+    fn connect(
+        descriptor: EndpointDescriptor,
+        silence_device: bool,
+    ) -> Result<Self, LocalHostClientError> {
+        let mut stream = transport::connect(descriptor.endpoint())?;
+        transport::write_frame(&mut *stream, &HelloRequest::output(silence_device))?;
+        let handshake: serde_json::Value =
+            transport::read_frame_within(&mut *stream, HANDSHAKE_TIMEOUT)?;
+        if handshake.get("type").and_then(serde_json::Value::as_str) == Some("hello") {
+            let hello: HelloResponse = serde_json::from_value(handshake).map_err(|error| {
+                LocalHostClientError::Handshake(format!(
+                    "Host output handshake was invalid: {error}"
+                ))
+            })?;
+            verify_hello(&descriptor, hello)?;
+        } else {
+            let response: ControlResponse = serde_json::from_value(handshake).map_err(|error| {
+                LocalHostClientError::Handshake(format!(
+                    "Host output handshake was invalid: {error}"
+                ))
+            })?;
+            let error = response.error.unwrap_or_else(|| {
+                ProtocolError::new(
+                    ErrorCode::HostUnavailable,
+                    "Host output connection was rejected",
+                )
+            });
+            return Err(LocalHostClientError::Protocol(error));
+        }
+        Ok(Self { descriptor, stream })
+    }
+
+    /// Blocks until the next output block, replacement, or connection close.
+    pub fn recv(&mut self) -> Result<OutputFrame, LocalHostClientError> {
+        loop {
+            let payload = transport::read_frame_payload(&mut *self.stream)?;
+            match decode_output_frame(&payload).map_err(|error| {
+                LocalHostClientError::Protocol(ProtocolError::new(
+                    ErrorCode::CommandFailed,
+                    error.to_string(),
+                ))
+            })? {
+                OutputFramePayload::Keepalive => continue,
+                OutputFramePayload::Replaced => return Ok(OutputFrame::Replaced),
+                OutputFramePayload::Block(block) => return Ok(OutputFrame::Block(block)),
+            }
+        }
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A server-to-client Host stream that [`StreamReader`] can read.
+pub trait HostStream: sealed::Sealed + Send + 'static {
+    /// One item read from the stream.
+    type Item: Send + 'static;
+
+    /// Blocks until the next item arrives or the stream ends.
+    fn recv(&mut self) -> Result<Self::Item, LocalHostClientError>;
+
+    /// Duplicates the stream handle so a blocked reader can be interrupted.
+    fn close_handle(&self) -> Result<Box<dyn ReadWrite>, LocalHostClientError>;
+}
+
+impl sealed::Sealed for LocalHostEventStream {}
+
+impl HostStream for LocalHostEventStream {
+    type Item = HostEventFrame;
+
+    fn recv(&mut self) -> Result<Self::Item, LocalHostClientError> {
+        LocalHostEventStream::recv(self)
+    }
+
+    fn close_handle(&self) -> Result<Box<dyn ReadWrite>, LocalHostClientError> {
+        self.stream
+            .try_clone_stream()
+            .map_err(|error| LocalHostClientError::Transport(TransportError::Io(error)))
+    }
+}
+
+impl sealed::Sealed for LocalHostOutputStream {}
+
+impl HostStream for LocalHostOutputStream {
+    type Item = OutputFrame;
+
+    fn recv(&mut self) -> Result<Self::Item, LocalHostClientError> {
+        LocalHostOutputStream::recv(self)
+    }
+
+    fn close_handle(&self) -> Result<Box<dyn ReadWrite>, LocalHostClientError> {
+        self.stream
+            .try_clone_stream()
+            .map_err(|error| LocalHostClientError::Transport(TransportError::Io(error)))
+    }
+}
+
+/// Reads one Host stream on a background thread until it ends or is dropped.
+pub struct StreamReader {
+    stop: Arc<AtomicBool>,
+    closer: Box<dyn ReadWrite>,
+    reader: Option<std::thread::JoinHandle<()>>,
+}
+
+impl StreamReader {
+    /// Spawns a thread that reads `stream` and delivers each item or failure to `on_item`.
+    ///
+    /// # Errors
+    /// Fails when a close handle for `stream` cannot be created or the reader thread cannot start.
+    pub fn spawn<S: HostStream>(
+        name: &str,
+        mut stream: S,
+        mut on_item: impl FnMut(Result<S::Item, LocalHostClientError>) -> ControlFlow<()>
+        + Send
+        + 'static,
+    ) -> Result<Self, LocalHostClientError> {
+        let closer = stream.close_handle()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader_stop = Arc::clone(&stop);
+        let reader = std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                loop {
+                    let next = HostStream::recv(&mut stream);
+                    if reader_stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let stream_ended = next.is_err();
+                    if on_item(next).is_break() || stream_ended {
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| LocalHostClientError::Transport(TransportError::Io(error)))?;
+        Ok(Self {
+            stop,
+            closer,
+            reader: Some(reader),
+        })
+    }
+}
+
+impl Drop for StreamReader {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let Some(handle) = self.reader.take() else {
+            return;
+        };
+        for _ in 0..100 {
+            self.closer.close_stream();
+            #[cfg(windows)]
+            transport::cancel_synchronous_io(&handle);
+            if handle.is_finished() {
+                let _ = handle.join();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // A reader stuck in a driver read cannot be joined without blocking the
+        // caller; detach it so the bounded shutdown path returns.
+        drop(handle);
     }
 }
 
@@ -584,10 +759,19 @@ mod tests {
     }
 
     #[test]
-    fn event_reader_stops_in_finite_time_when_the_connection_closes() {
+    fn dropping_the_event_reader_stops_a_blocked_reader() {
+        struct ReaderExited(Arc<AtomicBool>);
+        impl Drop for ReaderExited {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+
         let descriptor = EndpointDescriptor::new(new_instance_id(), std::process::id());
         let mut listener = LocalControlListener::bind(descriptor.endpoint()).unwrap();
         let server_descriptor = descriptor.clone();
+        let release_server = Arc::new(AtomicBool::new(false));
+        let server_release = Arc::clone(&release_server);
         let server = thread::spawn(move || {
             let mut stream = listener.accept().unwrap();
             let hello: HelloRequest = transport::read_frame(&mut stream).unwrap();
@@ -598,37 +782,34 @@ mod tests {
             )
             .unwrap();
             // Hold the connection open without ever sending an event.
-            thread::sleep(Duration::from_secs(10));
+            while !server_release.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(20));
+            }
         });
 
-        let mut events = LocalHostEventStream::connect(descriptor).unwrap();
-        let closer = events.close_handle().unwrap();
-        let reader = thread::Builder::new()
-            .name("riffra-test-event-reader".into())
-            .spawn(move || {
-                loop {
-                    if events.recv().is_err() {
-                        break;
-                    }
-                }
-            })
-            .unwrap();
-        // Give the reader time to enter its blocking read before closing.
+        let events = LocalHostEventStream::connect(descriptor).unwrap();
+        let exited = Arc::new(AtomicBool::new(false));
+        let reader_exited = ReaderExited(Arc::clone(&exited));
+        let reader = StreamReader::spawn("riffra-test-event-reader", events, move |_| {
+            let _ = &reader_exited;
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        // Give the reader time to enter its blocking read before dropping it.
         thread::sleep(Duration::from_millis(200));
 
-        closer.close();
-        #[cfg(windows)]
-        transport::cancel_synchronous_io(&reader);
+        let started = Instant::now();
+        drop(reader);
 
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !reader.is_finished() {
-            assert!(
-                Instant::now() < deadline,
-                "the event reader did not stop within its deadline"
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
-        reader.join().unwrap();
+        assert!(
+            exited.load(Ordering::Acquire),
+            "the reader thread is still running"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "dropping the reader took too long"
+        );
+        release_server.store(true, Ordering::Release);
         server.join().unwrap();
     }
 }

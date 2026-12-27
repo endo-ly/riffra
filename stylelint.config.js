@@ -39,6 +39,7 @@ export default {
         'apps/desktop/src/features/timeline/TimelineRuler.module.css',
         'apps/desktop/src/features/timeline/TrackHeader.module.css',
         'apps/desktop/src/features/timeline/TimelineClip.module.css',
+        'apps/desktop/src/features/timeline/content/ClipContent.module.css',
         'apps/desktop/src/features/timeline/AutomationLane.module.css',
         'apps/desktop/src/features/midi-editor/MidiEditorPanel.module.css',
         'apps/desktop/src/features/midi-editor/PianoKeyboard.module.css',

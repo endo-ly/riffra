@@ -29,6 +29,10 @@ instrumentPreviewing: boolean,
  */
 muteReasons: number, 
 /**
+ * Whether this computer's audio device output is silenced while a listener is listening elsewhere.
+ */
+deviceSilenced: boolean, 
+/**
  * Gain reduction reported by the native compressors of the active graph.
  */
 internalEffectMeters: Array<AudioInternalEffectMeter>, diagnostics: AudioDiagnostics, message: string, };

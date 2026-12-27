@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import App from '@/app/App';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
+import { renderDesktopApp } from '@/test/support/desktop-app';
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -28,7 +28,7 @@ describe('Host startup', () => {
       hostConnection: { mode: 'disconnected', generation: 0, reason: 'Host is starting' },
     });
     const user = userEvent.setup();
-    render(<App api={api} />);
+    renderDesktopApp(api);
     expect(await screen.findByText('Starting the Host…')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument();
 

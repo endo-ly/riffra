@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VisualSnapshot } from '@riffra/visual-renderer';
-import App from '@/app/App';
 import type * as Dialog from '@/native/dialog';
 import { saveVisualExportFolder } from '@/native/dialog';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
+import { renderDesktopApp } from '@/test/support/desktop-app';
 
 vi.mock('@/native/dialog', async (importOriginal) => ({
   ...(await importOriginal<typeof Dialog>()),
@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 function renderApp(api: FakeNativeApi) {
-  render(<App api={api} />);
+  renderDesktopApp(api);
 }
 
 async function waitForShell() {
@@ -185,7 +185,7 @@ describe('Showcase integration', () => {
     // Assert
     await waitFor(() => expect(snapshotCalls(api)).toBe(1));
     await waitFor(() =>
-      expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument(),
+      expect(document.querySelector('[data-showcase-workspace] [data-theme]')).toBeInTheDocument(),
     );
 
     // Act
@@ -196,7 +196,9 @@ describe('Showcase integration', () => {
       expect(document.querySelector('[data-showcase-workspace]')).not.toBeInTheDocument(),
     );
     expect(snapshotCalls(api)).toBe(1);
-    expect(document.querySelector('[data-theme="studio-console"]')).not.toBeInTheDocument();
+    expect(
+      document.querySelector('[data-showcase-workspace] [data-theme]'),
+    ).not.toBeInTheDocument();
   });
 
   it('keeps the previous snapshot while a newer one is loading', async () => {
@@ -220,7 +222,7 @@ describe('Showcase integration', () => {
     await waitForShell();
     fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
     await waitFor(() =>
-      expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument(),
+      expect(document.querySelector('[data-showcase-workspace] [data-theme]')).toBeInTheDocument(),
     );
 
     // Act
@@ -231,11 +233,11 @@ describe('Showcase integration', () => {
 
     // Assert: the previous snapshot stays visible while the newer one loads.
     await waitFor(() => expect(calls).toBe(2));
-    expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-showcase-workspace] [data-theme]')).toBeInTheDocument();
     expect(screen.queryByText('Preparing Showcase…')).not.toBeInTheDocument();
     resolveSecond(first);
     await waitFor(() =>
-      expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument(),
+      expect(document.querySelector('[data-showcase-workspace] [data-theme]')).toBeInTheDocument(),
     );
   });
 
@@ -286,7 +288,9 @@ describe('Showcase integration', () => {
     // Assert
     await waitFor(() => expect(snapshotCalls(api)).toBe(1));
     expect(await screen.findByText('Nothing to visualize yet')).toBeInTheDocument();
-    expect(document.querySelector('[data-theme="studio-console"]')).not.toBeInTheDocument();
+    expect(
+      document.querySelector('[data-showcase-workspace] [data-theme]'),
+    ).not.toBeInTheDocument();
   });
 
   it('replaces the history buttons with the frame, clean display, and export controls', async () => {
@@ -370,12 +374,12 @@ describe('Showcase integration', () => {
     const root = async () => {
       const element = await screen.findByText('', { selector: '.sc-root' });
       return {
-        layout: element.dataset.layout,
+        arrangement: element.dataset.arrangement,
         colorSelectHidden: element.querySelector<HTMLElement>('.sc-color-mode')?.hidden,
       };
     };
     await waitFor(async () =>
-      expect(await root()).toEqual({ layout: 'free', colorSelectHidden: false }),
+      expect(await root()).toEqual({ arrangement: 'wide', colorSelectHidden: false }),
     );
 
     // Act
@@ -383,7 +387,7 @@ describe('Showcase integration', () => {
 
     // Assert
     await waitFor(async () =>
-      expect(await root()).toEqual({ layout: '9:16', colorSelectHidden: true }),
+      expect(await root()).toEqual({ arrangement: 'vertical', colorSelectHidden: true }),
     );
 
     // Act
@@ -392,7 +396,7 @@ describe('Showcase integration', () => {
 
     // Assert
     await waitFor(async () =>
-      expect(await root()).toEqual({ layout: 'free', colorSelectHidden: true }),
+      expect(await root()).toEqual({ arrangement: 'wide', colorSelectHidden: true }),
     );
   });
 
