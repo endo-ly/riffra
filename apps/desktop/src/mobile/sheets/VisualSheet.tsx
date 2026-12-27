@@ -19,8 +19,8 @@ export function VisualSheet() {
           onChange={setShowcaseColorMode}
         />
       </div>
-      <div className={styles.themes}>
-        <ThemePicker />
+      <div className={styles.themePicker}>
+        <ThemePicker large />
       </div>
     </>
   );

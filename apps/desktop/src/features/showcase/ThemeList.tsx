@@ -4,11 +4,15 @@ import { Icon } from '@/shared/ui/Icon';
 import styles from './ThemeList.module.css';
 
 /** Every Showcase theme with its description, the current one marked. */
-export function ThemeList() {
+export function ThemeList({ large = false }: { large?: boolean }) {
   const current = visualThemeEntry(useView((view) => view.workspace.showcaseThemeId));
   const { setShowcaseThemeId } = useSessionActions().workspace;
   return (
-    <div className={styles.themes} role="group" aria-label="Showcase theme">
+    <div
+      className={large ? `${styles.themes} ${styles.large}` : styles.themes}
+      role="group"
+      aria-label="Showcase theme"
+    >
       {VISUAL_THEMES.map(({ id, name, description }) => (
         <button
           key={id}

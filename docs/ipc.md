@@ -210,7 +210,7 @@ Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)、`riff
 {"type":"hello","role":"output","silenceDevice":true}
 ```
 
-`output` 接続だけは、`hello` のあとを JSON ではなくバイト列で送る。数値はリトルエンディアンとする。
+`output` 接続だけは、`hello` のあとを JSON ではなくバイト列で送る。数値はリトルエンディアンとする。フレームのエンコードと検証は `riffra-control` の共通契約を使う。
 
 | フレームの長さ | 内容                                                                                                                                                    |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -255,7 +255,7 @@ Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)、`riff
 
 ### 9.1 公開する範囲
 
-すべての命令を `web_access`(`apps/cli/src/web/commands.rs`)で `Allowed` と `ComputerOnly` に分け、`ComputerOnly` は拒否する。画面も同じ範囲の操作を隠す([ui-ux.md](ui-ux.md)「PC の前でだけ使う操作」)。
+すべての命令を `riffra-api` の `WebAccess` 分類で `Allowed` と `ComputerOnly` に分け、`ComputerOnly` は拒否する。画面も同じ範囲の操作を隠す([ui-ux.md](ui-ux.md)「PC の前でだけ使う操作」)。
 
 | 規則                               | 理由                                                      |
 | ---------------------------------- | --------------------------------------------------------- |

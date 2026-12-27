@@ -36,7 +36,7 @@ use riffra_api::params::{
     AudioDriverConfig, DeviceParameterPreviewParams, InternalEffectPreviewParams,
     InternalEffectSetParams, NativeEffectAddSpec, RenderOptions, RenderRange, RenderStemsParams,
 };
-use riffra_api::{ControlCommand, ControlOutput, typescript_result_map};
+use riffra_api::{ControlCommand, ControlOutput, typescript_result_map, typescript_web_access_map};
 use riffra_core::{
     Arrangement, AssetId, AudioClip, AudioClipMove, AudioClipPatch, AudioInputRoute,
     AudioTakeVariant, AutomationInterpolation, AutomationLane, AutomationPoint, AutomationTarget,
@@ -208,6 +208,11 @@ fn export_types() {
         typescript_result_map(),
     )
     .expect("ControlCommandResults bindings");
+    std::fs::write(
+        "../src/model/generated/ControlCommandWebAccess.ts",
+        typescript_web_access_map(),
+    )
+    .expect("ControlCommandWebAccess bindings");
     let visual_cfg = Config::new()
         .with_out_dir("../../../packages/visual-renderer/src/generated")
         .with_large_int("number");

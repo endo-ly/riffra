@@ -3,7 +3,7 @@ import { isAudioEngineUsable } from '@/model/audio-status';
 import { useMirror, useSessionContext } from '../session-context';
 import { decidePlayback, hostOutputKind } from './listening';
 
-export interface PlaybackControl {
+interface PlaybackControl {
   readonly kind: 'play' | 'pause' | 'busy';
   readonly label: string;
   readonly title: string;

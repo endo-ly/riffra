@@ -126,6 +126,29 @@ export class WebHostChannel implements HostChannel {
     void this.startAttempt();
   }
 
+  /** Releases connection attempts and window/document subscriptions owned by this channel. */
+  dispose(): void {
+    this.retry.reset();
+    window.removeEventListener('online', this.handleOnline);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    const attempt = this.attempt;
+    this.attempt = null;
+    if (attempt) {
+      attempt.socket.onopen = null;
+      attempt.socket.onmessage = null;
+      attempt.socket.onclose = null;
+      attempt.socket.close();
+      const error = new NativeCommandError({
+        code: 'hostUnavailable',
+        message: 'Host connection was closed.',
+      });
+      attempt.opened.reject(error);
+      attempt.result.reject(error);
+    }
+    this.listeners.clear();
+    this.output.dispose();
+  }
+
   async dispatch(command: ControlCommand): Promise<unknown> {
     if (DRAG_PREVIEW_COMMANDS.has(command.command)) return undefined;
     if (command.command === 'transport.seek' || command.command === 'transport.go-to-start') {

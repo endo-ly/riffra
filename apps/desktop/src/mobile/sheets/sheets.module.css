@@ -90,11 +90,7 @@
   background: var(--color-accent);
 }
 
-/* The theme list is set in the sizes of the desktop panels; a phone reads one step larger. */
-.themes {
-  --font-size-small: var(--font-size-title);
-  --font-size-micro: var(--font-size-emphasis);
-  --radius-sm: var(--radius-lg);
+.themePicker {
   margin-top: var(--space-2);
 }
 

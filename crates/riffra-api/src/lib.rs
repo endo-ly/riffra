@@ -16,6 +16,7 @@ pub use decode::{CommandDecodeError, attach_input_value, decode_params, json_poi
 pub use output::{ControlOutput, ControlOutputType};
 pub use table::{
     CanonicalAccess, CanonicalCommand, CommandExecutor, CommandPolicy, CommandScope,
-    ControlCommand, ProjectCommand, RuntimeCommand, batchable_command_names, command_names,
-    command_params_allow_omitted, command_params_subschema, command_scope, typescript_result_map,
+    ControlCommand, ProjectCommand, RuntimeCommand, WebAccess, batchable_command_names,
+    command_names, command_params_allow_omitted, command_params_subschema, command_scope,
+    command_web_access, typescript_result_map, typescript_web_access_map, web_access_for_params,
 };

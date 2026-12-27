@@ -29,6 +29,18 @@
   line-height: 1.5;
 }
 
+.large .theme {
+  border-radius: var(--radius-lg);
+}
+
+.large .theme strong {
+  font-size: var(--font-size-title);
+}
+
+.large .theme small {
+  font-size: var(--font-size-emphasis);
+}
+
 .theme svg {
   grid-column: 2;
   grid-row: 1 / span 2;

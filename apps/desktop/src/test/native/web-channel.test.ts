@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostBootstrap, HostConnectionChangedEvent, ProjectState } from '@/model/generated';
 import { defaultSession } from '@/native/preview/fixtures';
+import { deferred } from '@/native/connection';
 import { WebHostChannel } from '@/native/channel/web-channel';
 import { NativeCommandError } from '@/native/invoke';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
@@ -39,14 +40,6 @@ class FakeWebSocket {
     this.closed = true;
     this.onclose?.({ code: 1000, reason: '' } as CloseEvent);
   }
-}
-
-function deferred<T>() {
-  let resolve: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
 }
 
 function response(value: unknown, status = 200) {
@@ -96,6 +89,13 @@ interface FetchCall {
 }
 
 const fetchMock = vi.fn();
+const channels: WebHostChannel[] = [];
+
+function createChannel(): WebHostChannel {
+  const channel = new WebHostChannel();
+  channels.push(channel);
+  return channel;
+}
 
 function calls(): FetchCall[] {
   return fetchMock.mock.calls.map(([, init]) => {
@@ -119,7 +119,7 @@ async function startChannel(
     }
     return response({ ok: true });
   });
-  const channel = new WebHostChannel();
+  const channel = createChannel();
   await channel.listen<HostConnectionChangedEvent>('host-connection-changed', (event) =>
     events.push(event),
   );
@@ -135,6 +135,7 @@ describe('WebHostChannel', () => {
   });
 
   afterEach(() => {
+    for (const channel of channels.splice(0)) channel.dispose();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -309,7 +310,7 @@ describe('WebHostChannel', () => {
       if (command === 'project.open') return openResponse.then((value) => response(value));
       return response({ ok: true });
     });
-    const channel = new WebHostChannel();
+    const channel = createChannel();
     const socket = FakeWebSocket.instances[0]!;
     socket.open();
     await flush();

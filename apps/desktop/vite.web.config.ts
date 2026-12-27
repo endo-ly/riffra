@@ -7,9 +7,13 @@ const webUser = process.env.RIFFRA_WEB_USER ?? '';
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-    },
+    alias: [
+      {
+        find: '@/native/dialog',
+        replacement: fileURLToPath(new URL('./src/native/dialog.browser.ts', import.meta.url)),
+      },
+      { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+    ],
   },
   publicDir: 'public-web',
   build: {

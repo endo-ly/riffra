@@ -1,5 +1,4 @@
-import { tauriHostChannel } from '@/native/channel/tauri-channel';
-import { HostBridge } from '@/native/invoke';
+import type { HostBridge } from '@/native/invoke';
 import type { NativeApi } from '@/native/native-api';
 import { createAnalysisApi } from './analysis';
 import { createAudioApi } from './audio';
@@ -24,9 +23,9 @@ import { createTakeApi } from './takes';
 import { createTimelineApi } from './timeline';
 import { createTrackApi } from './tracks';
 import { createTransportApi } from './transport';
-import { updaterApi } from './updater';
+import type { UpdaterApi } from './updater';
 
-export function createNativeApi(bridge: HostBridge): NativeApi {
+export function createNativeApi(bridge: HostBridge, updater: UpdaterApi): NativeApi {
   return {
     atComputer: bridge.atComputer,
     output: bridge.output,
@@ -51,14 +50,8 @@ export function createNativeApi(bridge: HostBridge): NativeApi {
     ...createRecordingApi(bridge),
     ...createRenderApi(bridge),
     ...createTransportApi(bridge),
-    ...updaterApi,
+    ...updater,
     ...createEventApi(bridge),
     ...createHostConnectionApi(bridge),
   };
 }
-
-export const nativeApiMethodNames = Object.entries(
-  createNativeApi(new HostBridge(tauriHostChannel)),
-)
-  .filter(([, value]) => typeof value === 'function')
-  .map(([name]) => name) as (keyof NativeApi)[];

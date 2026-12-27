@@ -13,10 +13,10 @@ const ThemeList = lazy(() =>
 );
 
 /** Chooses the Showcase theme for this device; fills whatever surface it is placed on. */
-export function ThemePicker() {
+export function ThemePicker({ large = false }: { large?: boolean }) {
   return (
     <Suspense fallback={null}>
-      <ThemeList />
+      <ThemeList large={large} />
     </Suspense>
   );
 }

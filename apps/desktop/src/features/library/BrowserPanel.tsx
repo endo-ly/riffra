@@ -49,7 +49,8 @@ export function BrowserPanel({ onApply }: { onApply: (placement: BrowserPlacemen
   const projectSwitching = useMirror((mirror) => mirror.projectSwitching);
   const { catalog } = useSessionActions();
   const instrumentCatalog = useSessionQuery('catalogInstruments');
-  const plugins = useSessionQuery('catalogPlugins').data ?? NO_PLUGINS;
+  const catalogPlugins = useSessionQuery('catalogPlugins').data ?? NO_PLUGINS;
+  const plugins = atComputer ? catalogPlugins : NO_PLUGINS;
   const recordings = useSessionQuery('recordings').data ?? NO_RECORDINGS;
   const selection = useView((view) => view.workspace.selection);
   const [query, setQuery] = useState('');

@@ -4,7 +4,12 @@ import { canonicalState, defaultSession, defaultWork } from '@/native/preview/fi
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import { createTestSession } from '@/test/support/session-provider';
 import { asTrackId } from '@/model/ids';
-import { selectBusWork, selectTrackColor, selectTrackWork } from '@/session/mirror/selectors';
+import {
+  selectBusWork,
+  selectTrackColor,
+  selectTrackInaudible,
+  selectTrackWork,
+} from '@/session/mirror/selectors';
 import { TRACK_COLOR_PALETTE } from '@/model/track-color';
 
 const first = asTrackId('track:first');
@@ -40,6 +45,23 @@ it('reads the work state of a Track or Bus, and the default when it has no entry
   expect(selectTrackWork(state, second)).toBe(DEFAULT_TRACK_WORK);
   expect(selectBusWork(state, 'bus:group').solo).toBe(true);
   expect(selectBusWork(state, 'bus:other')).toBe(DEFAULT_BUS_WORK);
+});
+
+it('marks a Track inaudible when muted or while another Track is soloed', () => {
+  // Arrange
+  const work = defaultWork();
+  work.tracks[first] = { ...DEFAULT_TRACK_WORK, solo: true };
+  const state = mirrorWith(work);
+
+  // Act / Assert
+  expect(selectTrackInaudible(state, first)).toBe(false);
+  expect(selectTrackInaudible(state, second)).toBe(true);
+
+  work.tracks[first] = { ...DEFAULT_TRACK_WORK, muted: true };
+  work.tracks[second] = { ...DEFAULT_TRACK_WORK };
+  const muted = mirrorWith(work);
+  expect(selectTrackInaudible(muted, first)).toBe(true);
+  expect(selectTrackInaudible(muted, second)).toBe(false);
 });
 
 it('colors a Track by its own color, otherwise by its position in the palette', () => {

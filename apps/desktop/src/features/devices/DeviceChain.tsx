@@ -64,6 +64,7 @@ export function DeviceChain(props: DeviceChainProps) {
       {(picker === 'effect' || replaceTarget || (picker === 'instrument' && track)) && (
         <PluginPicker
           plugins={props.plugins}
+          allowPlugins={atComputer}
           role={replaceTarget?.role ?? (picker === 'instrument' ? 'instrument' : 'effect')}
           instruments={picker === 'instrument' && !replaceTarget ? props.instruments : undefined}
           onSelectInstrument={

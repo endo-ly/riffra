@@ -4,9 +4,9 @@ import { HostOutputStoppedError, type HostOutputState } from '@/native/output/ho
 import type { NativeApi } from '@/native/native-api';
 import type { SessionStore } from '../store';
 
-export type PlaybackAction = 'play' | 'pause' | 'connect' | 'stopTransport' | 'stopOutput';
+type PlaybackAction = 'play' | 'pause' | 'connect' | 'stopTransport' | 'stopOutput';
 
-export interface PlaybackDecision {
+interface PlaybackDecision {
   readonly action: PlaybackAction;
   readonly busy: boolean;
   readonly disabled: boolean;

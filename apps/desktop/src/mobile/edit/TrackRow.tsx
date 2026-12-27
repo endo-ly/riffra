@@ -5,7 +5,7 @@ import { buildTrackTimeline } from '@/features/timeline/model/timeline-layout';
 import type { AudioAnalysis, ProjectTimebase, Track, TrackId } from '@/model/generated';
 import type { TrackClips } from '@/model/session-read-model';
 import { resolveTrackColor } from '@/model/track-color';
-import { selectTrackWork, selectWork, useMirror } from '@/session';
+import { selectTrackInaudible, selectTrackWork, useMirror } from '@/session';
 import { useTrackSwitches } from '../hooks/useTrackSwitches';
 import styles from './TrackRow.module.css';
 
@@ -30,9 +30,7 @@ export const TrackRow = memo(function TrackRow({
   onOpen,
 }: TrackRowProps) {
   const color = useMirror((mirror) => selectTrackWork(mirror, track.id).color);
-  const soloActive = useMirror((mirror) =>
-    Object.values(selectWork(mirror)?.tracks ?? {}).some((work) => work?.solo),
-  );
+  const inaudible = useMirror((mirror) => selectTrackInaudible(mirror, track.id));
   const { muted, solo, toggleMuted, toggleSolo } = useTrackSwitches(track.id);
   const timeline = useMemo(() => buildTrackTimeline(clips, timebase), [clips, timebase]);
   const clipStyle = (item: { key: string; startTick: number; endTick: number }) =>
@@ -46,7 +44,7 @@ export const TrackRow = memo(function TrackRow({
     <section
       className={styles.row}
       aria-label={track.name}
-      data-inaudible={muted || (soloActive && !solo) || undefined}
+      data-inaudible={inaudible || undefined}
       style={
         {
           '--track-color': resolveTrackColor(color, index),

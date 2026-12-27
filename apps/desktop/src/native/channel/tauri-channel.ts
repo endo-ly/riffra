@@ -7,13 +7,11 @@ import type {
   HostConnectionState,
 } from '@/model/generated';
 import { HostConnectionChangedError, NativeCommandError } from '@/native/invoke';
+import type { UpdaterApi } from '@/native/api/updater';
 import type { HostChannel } from './host-channel';
 
 /** Invokes a Desktop shell command and turns failures into structured errors. */
-export async function invokeTauri<T>(
-  command: string,
-  args: Record<string, unknown> = {},
-): Promise<T> {
+async function invokeTauri<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   try {
     return await tauriInvoke<T>(command, args);
   } catch (error) {
@@ -35,5 +33,12 @@ export const tauriHostChannel: HostChannel = {
   importMidiBytes: (name, bytes) => invokeTauri<AssetId>('import_midi_bytes', { name, bytes }),
   listen<T>(event: string, callback: (payload: T) => void) {
     return tauriListen<T>(event, ({ payload }) => callback(payload));
+  },
+};
+
+export const tauriUpdaterApi: UpdaterApi = {
+  checkForAppUpdate: () => invokeTauri<string | null>('check_for_app_update'),
+  installAppUpdate: async () => {
+    await invokeTauri('install_app_update');
   },
 };

@@ -55,7 +55,7 @@ async fn run(socket: WebSocket, stream: LocalHostOutputStream, cancel: Cancellat
         OUTPUT_READER_THREAD,
         RelayChannel::Broadcast(OUTPUT_CHANNEL_CAPACITY),
         |frame| match frame {
-            OutputFrame::Block(bytes) => SocketMessage::Binary(bytes),
+            OutputFrame::Block(block) => SocketMessage::Binary(block.encode_payload()),
             OutputFrame::Replaced => SocketMessage::Close(REPLACED_CLOSE_CODE),
         },
     )

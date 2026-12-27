@@ -9,6 +9,8 @@ import { canonicalState, defaultHistory, defaultSession } from '@/native/preview
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import { createTestSession, renderWithSession } from '@/test/support/session-provider';
 
+const originalScrollIntoView = Element.prototype.scrollIntoView;
+
 const revision = (number: number): RevisionMeta => ({
   number,
   createdAtMs: 1_700_000_000_000 + number * 60_000,
@@ -31,6 +33,11 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  if (originalScrollIntoView) {
+    Element.prototype.scrollIntoView = originalScrollIntoView;
+  } else {
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  }
 });
 
 it('loops the change once, then only swaps the version that is heard', async () => {

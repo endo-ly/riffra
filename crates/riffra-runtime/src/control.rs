@@ -2,10 +2,11 @@ use crate::host::HostState;
 use crate::host::output::OutputListener;
 use riffra_control::{
     ConnectionRole, ControlRequest, EndpointDescriptor, ErrorCode, HelloRequest, HelloResponse,
-    HostIdentity, LocalControlEndpoint, LocalHostRegistration, LocalHostRegistry, ProtocolError,
-    publish_endpoint, remove_endpoint_if_matches, transport,
+    HostIdentity, LocalControlEndpoint, LocalHostRegistration, LocalHostRegistry,
+    OUTPUT_KEEPALIVE_PAYLOAD, OUTPUT_REPLACED_PAYLOAD, OutputBlock as WireOutputBlock,
+    ProtocolError, publish_endpoint, remove_endpoint_if_matches, transport,
 };
-use riffra_engine::audio::{OutputBlock, OutputBlockCloseReason, OutputBlockReceive};
+use riffra_engine::audio::{OutputBlockCloseReason, OutputBlockReceive};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -213,32 +214,31 @@ fn serve_output_client(listener: OutputListener, stream: &mut dyn transport::Rea
     loop {
         match listener.recv_timeout(OUTPUT_KEEPALIVE_INTERVAL) {
             OutputBlockReceive::Block(block) => {
-                if transport::write_frame_payload(stream, &output_frame_payload(&block)).is_err() {
+                let Ok(block) = WireOutputBlock::new(
+                    block.sample_rate,
+                    block.clock_generation as u32,
+                    block.audio_clock_sample,
+                    block.samples,
+                ) else {
+                    return;
+                };
+                if transport::write_frame_payload(stream, &block.encode_payload()).is_err() {
                     return;
                 }
             }
             OutputBlockReceive::Timeout => {
-                if transport::write_frame_payload(stream, &[]).is_err() {
+                if transport::write_frame_payload(stream, OUTPUT_KEEPALIVE_PAYLOAD).is_err() {
                     return;
                 }
             }
             OutputBlockReceive::Closed(reason) => {
                 if reason == OutputBlockCloseReason::Replaced {
-                    let _ = transport::write_frame_payload(stream, &[1]);
+                    let _ = transport::write_frame_payload(stream, OUTPUT_REPLACED_PAYLOAD);
                 }
                 return;
             }
         }
     }
-}
-
-fn output_frame_payload(block: &OutputBlock) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(16 + block.samples.len());
-    payload.extend_from_slice(&block.sample_rate.to_le_bytes());
-    payload.extend_from_slice(&(block.clock_generation as u32).to_le_bytes());
-    payload.extend_from_slice(&block.audio_clock_sample.to_le_bytes());
-    payload.extend_from_slice(&block.samples);
-    payload
 }
 
 fn handle_command_client(state: Weak<HostState>, stream: &mut Box<dyn transport::ReadWrite>) {

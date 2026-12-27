@@ -173,6 +173,26 @@ describe('BrowserPanel', () => {
     });
   });
 
+  it('leaves VST3 plug-ins out for a browser client', async () => {
+    // Arrange
+    const api = createFakeNativeApi({
+      atComputer: false,
+      instruments: [bass],
+      plugins: [verb],
+    });
+
+    // Act
+    await renderBrowser({ api, plugins: [verb] });
+
+    // Assert
+    expect(screen.queryByRole('treeitem', { name: /^Effects/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('treeitem', { name: /^Space Verb/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('treeitem', { name: /^Unclassified Plug-ins/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('treeitem', { name: /^Bass/ })).toBeInTheDocument();
+  });
+
   it('opens instrument and effect plug-ins from their rows instead of previewing them', async () => {
     // Arrange
     const user = userEvent.setup();

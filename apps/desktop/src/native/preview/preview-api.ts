@@ -2,7 +2,7 @@ import { canonicalState, defaultHistory, defaultProjectState, defaultSession } f
 import { NativeCommandError } from '@/native/invoke';
 import type { NativeApi } from '@/native/native-api';
 import type { NativeEventApi } from '@/native/api/events';
-import { nativeApiMethodNames } from '@/native/api/native-implementation';
+import { nativeApiMethodNames } from './method-names';
 
 const hostConnection = {
   mode: 'disconnected',

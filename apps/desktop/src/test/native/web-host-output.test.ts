@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlaybackBlockMessage } from '@/native/output/playout-messages';
+import { encodeOutputFrame } from '@/test/support/output-frame';
 import { WebHostOutput } from '@/native/output/web-host-output';
 
 class FakeAudioWorkletNode {
@@ -69,25 +70,26 @@ class FakeWebSocket {
 }
 
 function outputBlock(audioClockSample: number, clockGeneration: number): ArrayBuffer {
-  const frames = 4;
-  const buffer = new ArrayBuffer(16 + frames * 4);
-  const view = new DataView(buffer);
-  view.setUint32(0, 48_000, true);
-  view.setUint32(4, clockGeneration, true);
-  view.setBigUint64(8, BigInt(audioClockSample), true);
-  for (let index = 0; index < frames; index += 1) {
-    view.setInt16(16 + index * 4, 1000, true);
-    view.setInt16(18 + index * 4, -1000, true);
-  }
-  return buffer;
+  return encodeOutputFrame({
+    kind: 'block',
+    sampleRate: 48_000,
+    clockGeneration,
+    audioClockSample,
+    left: new Int16Array(4).fill(1000),
+    right: new Int16Array(4).fill(-1000),
+  });
 }
 
 const flush = async (turns = 10) => {
   for (let index = 0; index < turns; index += 1) await Promise.resolve();
 };
 
+const outputs: WebHostOutput[] = [];
+
 function createOutput() {
-  return new WebHostOutput({ blockHeard: vi.fn(), bufferedChanged: vi.fn() });
+  const output = new WebHostOutput({ blockHeard: vi.fn(), bufferedChanged: vi.fn() });
+  outputs.push(output);
+  return output;
 }
 
 describe('WebHostOutput', () => {
@@ -100,6 +102,7 @@ describe('WebHostOutput', () => {
   });
 
   afterEach(() => {
+    for (const output of outputs.splice(0)) output.dispose();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -203,6 +206,32 @@ describe('WebHostOutput', () => {
     retrySocket.open();
     await flush();
     expect(output.state.kind).toBe('listening');
+    output.stop();
+  });
+
+  it('ignores keepalive frames and stops on an explicit replacement frame', async () => {
+    // Arrange
+    const output = createOutput();
+    const started = output.start(false);
+    await flush();
+    const socket = FakeWebSocket.instances[0]!;
+    socket.open();
+    await started;
+    const node = FakeAudioWorkletNode.instances[0]!;
+
+    // Act: a keepalive carries no audio and changes nothing.
+    socket.receive(encodeOutputFrame({ kind: 'keepalive' }));
+
+    // Assert
+    expect(node.port.postMessage).not.toHaveBeenCalled();
+    expect(output.state.kind).toBe('listening');
+
+    // Act: an explicit replacement notice ends this listener like the 4001 close.
+    socket.receive(encodeOutputFrame({ kind: 'replaced' }));
+
+    // Assert
+    expect(output.state.kind).toBe('idle');
+    expect(socket.closed).toBe(true);
     output.stop();
   });
 

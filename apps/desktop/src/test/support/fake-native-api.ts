@@ -30,7 +30,7 @@ import type {
 import { defaultHistory, defaultSession, defaultWork } from '@/native/preview/fixtures';
 import type { NativeApi } from '@/native/native-api';
 import { asDeviceId } from '@/model/ids';
-import { nativeApiMethodNames } from '@/native/api/native-implementation';
+import { nativeApiMethodNames } from '@/native/preview/method-names';
 import type { HostConnectionBootstrap } from '@/native/api/host-connection';
 import type { HostConnectionChangedEvent } from '@/native/api/host-connection';
 import type { HostOutput } from '@/native/output/host-output';

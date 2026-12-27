@@ -1,3 +1,4 @@
+use crate::output::{OutputFrame, OutputFramePayload, decode_output_frame};
 use crate::registry::LocalHostRegistration;
 use crate::transport::{self, ReadWrite, TransportError};
 use crate::{
@@ -359,15 +360,6 @@ impl LocalHostEventStream {
     }
 }
 
-/// One frame received from a Host output stream.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum OutputFrame {
-    /// A block with a 16-byte little-endian header followed by stereo samples.
-    Block(Vec<u8>),
-    /// Another listener replaced this connection.
-    Replaced,
-}
-
 /// Server-to-client engine output stream for one Host connection.
 pub struct LocalHostOutputStream {
     descriptor: EndpointDescriptor,
@@ -420,19 +412,15 @@ impl LocalHostOutputStream {
     pub fn recv(&mut self) -> Result<OutputFrame, LocalHostClientError> {
         loop {
             let payload = transport::read_frame_payload(&mut *self.stream)?;
-            match payload.len() {
-                0 => continue,
-                1 if payload[0] == 1 => return Ok(OutputFrame::Replaced),
-                1 => {
-                    return Err(LocalHostClientError::Protocol(ProtocolError::new(
-                        ErrorCode::CommandFailed,
-                        format!(
-                            "Host output stream ended with unknown reason {}",
-                            payload[0]
-                        ),
-                    )));
-                }
-                _ => return Ok(OutputFrame::Block(payload)),
+            match decode_output_frame(&payload).map_err(|error| {
+                LocalHostClientError::Protocol(ProtocolError::new(
+                    ErrorCode::CommandFailed,
+                    error.to_string(),
+                ))
+            })? {
+                OutputFramePayload::Keepalive => continue,
+                OutputFramePayload::Replaced => return Ok(OutputFrame::Replaced),
+                OutputFramePayload::Block(block) => return Ok(OutputFrame::Block(block)),
             }
         }
     }

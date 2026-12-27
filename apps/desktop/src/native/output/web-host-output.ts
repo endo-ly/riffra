@@ -1,12 +1,12 @@
 import { deferred, ReconnectTimer, webSocketUrl, type Deferred } from '@/native/connection';
 import { logNativeError } from '@/native/invoke';
 import { HostOutputStoppedError, type HostOutput, type HostOutputState } from './host-output';
+import { decodeOutputFrame } from './output-frame';
 import type { PlaybackFromWorkletMessage, PlaybackToWorkletMessage } from './playout-messages';
 import workletUrl from './playout.worklet.ts?worker&url';
 
 const PROCESSOR_NAME = 'riffra-playout';
 const SOCKET_OPEN = 1;
-const SAMPLE_SCALE = 1 / 32_768;
 const INITIAL_FAILURE_REASON = 'The computer could not send its sound to this device.';
 const SILENCE_RETRY_MS = 1_000;
 
@@ -122,6 +122,14 @@ export class WebHostOutput implements HostOutput {
     if (this.transportPlaying === playing) return;
     this.transportPlaying = playing;
     this.updateWakeLock();
+  }
+
+  /** Stops output and releases window/document subscriptions owned by this listener. */
+  dispose(): void {
+    window.removeEventListener('online', this.handleOnline);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.stop();
+    this.listeners.clear();
   }
 
   private beginAttempt(silenceDevice: boolean, previous: OutputConnection | null): void {
@@ -247,27 +255,20 @@ export class WebHostOutput implements HostOutput {
       this.failConnection(connection, new Error('Host output sent an unexpected frame.'));
       return;
     }
-    if (data.byteLength === 0) return;
-    if (data.byteLength < 16 || (data.byteLength - 16) % 4 !== 0) {
-      this.failConnection(connection, new Error('Host output sent an unreadable block.'));
+    let frame;
+    try {
+      frame = decodeOutputFrame(data);
+    } catch (error) {
+      this.failConnection(
+        connection,
+        error instanceof Error ? error : new Error('Host output sent an unreadable block.'),
+      );
       return;
     }
-    const view = new DataView(data);
-    const sampleRate = view.getUint32(0, true);
-    const clockGeneration = view.getUint32(4, true);
-    const audioClockSample = Number(view.getBigUint64(8, true));
-    if (sampleRate === 0) {
-      this.failConnection(connection, new Error('Host output reported a zero sample rate.'));
+    if (frame.kind === 'keepalive') return;
+    if (frame.kind === 'replaced') {
+      if (this.isCurrent(connection) && !connection.replacedBySelf) this.handleReplaced();
       return;
-    }
-    const frames = (data.byteLength - 16) / 4;
-    const left = new Float32Array(frames);
-    const right = new Float32Array(frames);
-    let offset = 16;
-    for (let index = 0; index < frames; index += 1) {
-      left[index] = view.getInt16(offset, true) * SAMPLE_SCALE;
-      right[index] = view.getInt16(offset + 2, true) * SAMPLE_SCALE;
-      offset += 4;
     }
     const node = this.workletNode;
     if (!node) {
@@ -276,13 +277,13 @@ export class WebHostOutput implements HostOutput {
     }
     const message: PlaybackToWorkletMessage = {
       type: 'block',
-      left,
-      right,
-      sampleRate,
-      clockGeneration,
-      audioClockSample,
+      left: frame.left,
+      right: frame.right,
+      sampleRate: frame.sampleRate,
+      clockGeneration: frame.clockGeneration,
+      audioClockSample: frame.audioClockSample,
     };
-    node.port.postMessage(message, [left.buffer, right.buffer]);
+    node.port.postMessage(message, [frame.left.buffer, frame.right.buffer]);
   }
 
   private handleSocketClose(connection: OutputConnection, event: CloseEvent): void {
@@ -302,7 +303,9 @@ export class WebHostOutput implements HostOutput {
   }
 
   private handleReplaced(): void {
+    const connection = this.connection;
     this.connection = null;
+    if (connection) this.closeConnectionSocket(connection);
     this.retry.clear();
     this.clearSilenceRetry();
     this.established = false;

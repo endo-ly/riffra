@@ -579,6 +579,7 @@ if(BUILD_TESTING)
   target_sources(riffra-audio-tests PRIVATE
     tests/app/AudioCommandDispatcherTest.cpp
     tests/app/AudioStatusBuilderTest.cpp
+    tests/app/OutputTapPublisherTest.cpp
     tests/app/RuntimeLifecycleExecutorTest.cpp
     tests/automation/AutomationRuntimeTest.cpp
     tests/concurrency/BoundedMpmcQueueTest.cpp
