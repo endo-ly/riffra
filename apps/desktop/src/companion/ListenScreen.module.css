@@ -1,0 +1,61 @@
+.screen {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.versions {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.versionField {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.slotLabel {
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-emphasis);
+  font-weight: 600;
+  text-align: center;
+}
+
+.select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--space-6) 0 var(--space-2);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-emphasis);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-1);
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-sm);
+}
+
+.switch {
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-emphasis);
+  font-weight: 600;
+  background: transparent;
+  border-radius: var(--radius-sm);
+}
+
+.switch[aria-pressed='true'] {
+  color: var(--color-accent);
+  background: var(--color-control-active);
+}

@@ -299,8 +299,8 @@ Desktop の `AppShell` は `useSessionRuntime()` と `useWorkstationStartup()` �
 ### 6.4 試聴ファイルの用意
 
 - `AuditionApi` に `renderAudition(params: AuditionRenderParams)` を足す
-- `session/commands/jobs.ts` の `finished` を `waitForJob(store, jobId, hostScope)` として切り出し、`createJobRunner` と下の処理で使う
-- `session/commands/audition-files.ts` に `createAuditionFileActions` を置き、`actions.auditionFiles` として公開する。`render(revision)` は `audition.render` を実行し、終わったらジョブ ID を、取り消し・切断なら `null` を返す。失敗は `notify` で示す
+- `session/commands/jobs.ts` の `finished` を `waitForJob(store, jobId, hostScope, signal?)` として切り出し、`createJobRunner` と下の処理で使う
+- `session/commands/audition-files.ts` に `createAuditionFileActions` を置き、`actions.auditionFiles` として公開する。`render(revision, signal)` は `audition.render` を実行し、終わったらジョブ ID を、取り消し・切断なら `null` を返す。失敗は `notify` で示す
 - 書き出しの途中で切れたら、つなぎ直した後に同じ要求を送る。Host は作成中のジョブか、できているファイルを返すので、二重には書き出さない
 - `native/channel/web-channel.ts` が `auditionAudioUrl(jobId)` を公開し、経路の文字列をここだけに置く
 

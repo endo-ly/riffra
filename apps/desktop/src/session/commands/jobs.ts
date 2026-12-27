@@ -5,27 +5,30 @@ import { errorText } from '@/shared/errors';
 import { notify } from '@/shared/notify';
 import type { HostScope } from '../mirror/types';
 import type { SessionStore } from '../store';
+import { until } from '../until';
+
+/** Resolves to the terminal status of a job, or `null` once its Host is gone or the wait is aborted. */
+export function waitForJob(
+  store: SessionStore,
+  jobId: string,
+  hostScope: HostScope,
+  signal?: AbortSignal,
+): Promise<BackgroundJobStatus | null> {
+  return until(
+    store,
+    (mirror) => {
+      if (mirror.hostScope !== hostScope) return null;
+      const status = mirror.jobsById[jobId];
+      return status && isTerminalJobState(status.state) ? status : undefined;
+    },
+    signal,
+  ).then((value) => value ?? null);
+}
 
 /** Runs one user-started job at a time, followed through the Host's job events. */
 export function createJobRunner(api: Pick<NativeApi, 'cancelBackgroundJob'>, store: SessionStore) {
   let starting = false;
   const mirror = () => store.getState().mirror;
-
-  /** Resolves to the terminal status of a job, or `null` once its Host is gone. */
-  const finished = (jobId: string, hostScope: HostScope) =>
-    new Promise<BackgroundJobStatus | null>((resolve) => {
-      let unsubscribe: (() => void) | null = null;
-      const check = () => {
-        const current = mirror();
-        const status = current.jobsById[jobId];
-        const gone = current.hostScope !== hostScope;
-        if (!gone && !(status && isTerminalJobState(status.state))) return false;
-        unsubscribe?.();
-        resolve(gone ? null : (status ?? null));
-        return true;
-      };
-      if (!check()) unsubscribe = store.subscribe(check);
-    });
 
   return {
     async run<J extends Exclude<BackgroundJobStatus, { kind: 'audition' }>>(
@@ -51,7 +54,7 @@ export function createJobRunner(api: Pick<NativeApi, 'cancelBackgroundJob'>, sto
       if (!mirror().jobsById[started.id])
         store.dispatchHostEvent({ type: 'jobStatusChanged', status: started });
       store.dispatchHostEvent({ type: 'foregroundJobChanged', jobId: started.id });
-      const status = await finished(started.id, hostScope);
+      const status = await waitForJob(store, started.id, hostScope);
       if (!status) return false;
       setTimeout(() => {
         if (mirror().hostScope === hostScope && mirror().foregroundJobId === status.id)

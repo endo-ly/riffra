@@ -5,14 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "npm run typecheck && vite build",
+    "build": "npm run typecheck && vite build && npm run build:companion",
     "preview": "vite preview",
     "test": "vitest run",
     "dev:tauri": "node ../../scripts/dev/ensure-desktop.mjs && tauri dev",
     "build:tauri": "node ../../scripts/dev/build-desktop.mjs",
     "release:tauri": "node ../../scripts/release/release-desktop.mjs",
     "gen:types": "node ../../scripts/gen/types.mjs",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "build:companion": "vite build --config vite.companion.config.ts"
   },
   "dependencies": {
     "@riffra/visual-renderer": "*",

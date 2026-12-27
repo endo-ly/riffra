@@ -43,6 +43,7 @@ import {
   withHistoryUi,
 } from '../view/actions';
 import type { SessionCommit } from './commit';
+import { createAuditionFileActions } from './audition-files';
 import { createJobRunner } from './jobs';
 import { createProjectActions } from './project';
 import { createTransportActions } from './transport';
@@ -70,6 +71,7 @@ export function createSessionActions(
     queries.invalidate(mirror(), definition);
 
   const jobs = createJobRunner(api, store);
+  const auditionFiles = createAuditionFileActions(api, store);
   const transport = createTransportActions(api, store);
   const project = createProjectActions(api, store, commit);
 
@@ -593,6 +595,7 @@ export function createSessionActions(
     appUpdate,
     runtime,
     jobs,
+    auditionFiles,
     workspace: createWorkspaceActions(store.updateView),
   };
 }

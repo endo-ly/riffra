@@ -27,12 +27,13 @@ const TAURI_RESTRICTED_PATHS = [
 ];
 
 const LAYER_FORBIDDEN_IMPORTS = {
-  app: [],
-  features: ['app'],
-  session: ['app', 'features', 'styles'],
-  native: ['app', 'features', 'session', 'shared'],
-  shared: ['app', 'features', 'session', 'native'],
-  model: ['app', 'features', 'session', 'native', 'shared', 'styles'],
+  app: ['companion'],
+  companion: ['app', 'features'],
+  features: ['app', 'companion'],
+  session: ['app', 'features', 'styles', 'companion'],
+  native: ['app', 'features', 'session', 'shared', 'companion'],
+  shared: ['app', 'features', 'session', 'native', 'companion'],
+  model: ['app', 'features', 'session', 'native', 'shared', 'styles', 'companion'],
 };
 
 function layerImportPatterns(fromLayer, forbiddenLayers) {
@@ -104,6 +105,7 @@ export default tseslint.config(
     ignores: [
       'dist',
       'apps/desktop/dist',
+      'apps/desktop/build',
       'coverage',
       'node_modules',
       'target',
@@ -160,6 +162,7 @@ export default tseslint.config(
     },
   },
   desktopLayerConfig('app', [SESSION_INTERNAL_PATTERN]),
+  desktopLayerConfig('companion', [SESSION_INTERNAL_PATTERN]),
   ...FEATURE_NAMES.map((feature) =>
     desktopLayerConfig(
       'features',

@@ -1,9 +1,11 @@
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -79,6 +81,22 @@ function stageShowcaseResources() {
   for (const [source, name] of files) {
     copyFileSync(join(repositoryRoot, source), join(showcaseRoot, name));
   }
+}
+
+/**
+ * Builds the Companion and stages its static files as the
+ * "riffra-resources/companion" resource the web gateway serves.
+ */
+function stageCompanionResources() {
+  execSync('npm run build:companion --workspace @riffra/desktop', {
+    cwd: repositoryRoot,
+    stdio: 'inherit',
+  });
+  const companionRoot = join(resourcesRoot, 'companion');
+  rmSync(companionRoot, { recursive: true, force: true });
+  cpSync(join(repositoryRoot, 'apps/desktop/build/companion'), companionRoot, {
+    recursive: true,
+  });
 }
 
 function sidecarPaths(targetTriple) {
@@ -327,6 +345,7 @@ function main() {
   const targetTriple = getRustHostTriple();
   stageRiffraCli({ configuration: 'dev' });
   stageShowcaseResources();
+  stageCompanionResources();
   const inputFingerprint = nativeInputFingerprint();
   const resources = inspectResources();
   const sidecars = inspectSidecars({ targetTriple, inputFingerprint });

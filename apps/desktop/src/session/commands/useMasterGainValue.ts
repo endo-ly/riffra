@@ -5,7 +5,12 @@ import { usePreviewedValue } from './usePreviewedValue';
 
 export function useMasterGainValue(
   session: CreativeSession,
-  options: { disabled?: boolean; onError?: (message: string) => void } = {},
+  options: {
+    disabled?: boolean;
+    /** Sends Runtime previews while dragging; off for clients that only commit. */
+    preview?: boolean;
+    onError?: (message: string) => void;
+  } = {},
 ) {
   const { api } = useSessionContext();
   const read = useCallback(
@@ -18,7 +23,7 @@ export function useMasterGainValue(
     target: 'master:gainDb',
     read,
     submit: (value) => api.setMasterGainDb(value),
-    preview: (value) => api.previewMasterGainDb(value),
+    preview: options.preview === false ? undefined : (value) => api.previewMasterGainDb(value),
     disabled: options.disabled,
     onError: options.onError,
   });

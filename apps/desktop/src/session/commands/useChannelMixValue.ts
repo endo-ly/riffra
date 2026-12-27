@@ -10,7 +10,13 @@ type MixParameter = 'gainDb' | 'pan';
 export function useChannelMixValue(
   channel: Track | MixBus,
   parameter: MixParameter,
-  options: { sessionId: string; disabled?: boolean; onError?: (message: string) => void },
+  options: {
+    sessionId: string;
+    disabled?: boolean;
+    /** Sends Runtime previews while dragging; off for clients that only commit. */
+    preview?: boolean;
+    onError?: (message: string) => void;
+  },
 ) {
   const { api } = useSessionContext();
   const owner = useMemo(
@@ -41,6 +47,7 @@ export function useChannelMixValue(
     (value: number) => api.previewChannelMix(owner, { [parameter]: value }),
     [api, owner, parameter],
   );
+  const previewValue = options.preview === false ? undefined : preview;
 
   return usePreviewedValue({
     value: channel[parameter],
@@ -48,7 +55,7 @@ export function useChannelMixValue(
     target: `${owner.kind}:${owner.id}:${parameter}`,
     read,
     submit,
-    preview,
+    preview: previewValue,
     disabled: options.disabled,
     onError: options.onError,
   });
