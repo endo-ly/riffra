@@ -12,12 +12,13 @@ Riffra を構成するプロセス間、および Host と外部クライアン�
 - [6. 境界D: オフラインレンダリング](#6-境界d-オフラインレンダリング)
 - [7. 境界E: デバイスプローブとプラグインスキャン](#7-境界e-デバイスプローブとプラグインスキャン)
 - [8. 境界F: Local Client と Riffra Host 制御](#8-境界f-local-client-と-riffra-host-制御)
+- [9. 境界G: Companion と `riffra web`](#9-境界g-companion-と-riffra-web)
 
 ---
 
 ## 1. 境界の全体像
 
-処理の性質に応じて 6 つの境界を使い分ける。低遅延の音声は C、一括オフライン処理は D、列挙・スキャンは E、Desktop 画面の往復は A・B、Host の外部操作は F が担う。
+処理の性質に応じて 7 つの境界を使い分ける。低遅延の音声は C、一括オフライン処理は D、列挙・スキャンは E、Desktop 画面の往復は A・B、Host の外部操作は F、Companion への公開は G が担う。
 
 ```mermaid
 flowchart TB
@@ -33,6 +34,8 @@ flowchart TB
     SERVE -->|"D: JSON 1行"| ENGINE_RENDER["riffra-engine --render"]
     SERVE -->|"E: JSON 1行"| ENGINE_PROBE["riffra-engine --probe / --scan"]
     CLI["CLI / MCP / 外部クライアント"] -->|"F: Pipe / Socket"| SERVE
+    COMP["Companion (端末のブラウザ)"] <-->|"G: HTTPS / WSS (Tailscale Serve)"| WEB["riffra web"]
+    WEB -->|"F: Pipe / Socket"| SERVE
 ```
 
 | 境界 | 方向                      | 方式                                            | 用途                                                     |
@@ -43,6 +46,7 @@ flowchart TB
 | D    | Runtime → レンダー        | 子プロセス stdin/stdout (JSON 1 行)             | オフラインレンダリング(1 要求 1 プロセス)                |
 | E    | Rust ↔ プローブ・スキャン | 子プロセス stdout (JSON 1 行)                   | デバイス・チャンネル列挙、VST3 スキャン                  |
 | F    | 外部クライアント ↔ Host   | Named Pipe / Unix Domain Socket (長さ付き JSON) | Host の正準状態・Runtime 操作と Host event 購読          |
+| G    | Companion ↔ `riffra web`  | HTTPS / WSS(Tailscale Serve が終端)             | Companion の画面、命令の実行、通知と試聴ファイルの配信   |
 
 子プロセスの stdout はプロトコル通信専用とする。VST3 を読み込む子プロセスは起動時に自身の標準出力を stderr へ切り離し、第三者コードの出力がプロトコル行へ混入するのを防ぐ。
 
@@ -50,7 +54,7 @@ flowchart TB
 
 ## 2. Control Command 共通契約
 
-Desktop(境界A)と Local Client(境界F)の制作操作は、単一の命令体系である Control Command に集約する。
+Desktop(境界A)・Companion(境界G)・Local Client(境界F)の制作操作は、単一の命令体系である Control Command に集約する。
 
 | 性質     | 値                                       | 契約                                                                                                                 |
 | -------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -196,7 +200,7 @@ Host のレンダリングジョブは要求ごとに `riffra-engine --render` �
 
 ## 8. 境界F: Local Client と Riffra Host 制御
 
-Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)は同じ Host Control Server 境界を使う。接続時は `hello` フレームで `command`(要求と応答)または `events`(通知購読)の役割を宣言する。
+Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)、`riffra web` は同じ Host Control Server 境界を使う。接続時は `hello` フレームで `command`(要求と応答)または `events`(通知購読)の役割を宣言する。
 
 ```json
 {"type":"hello","role":"command"}
@@ -205,7 +209,7 @@ Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)は同�
 
 | 項目               | 契約                                                                                                                                                                                                                                                                                            |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 探索と接続         | CLI と MCP は `host.json` / current-user registry、Desktop は自身の DataRoot の `host.json` から探索する。再接続時は新接続の準備後に世代を更新し、旧接続の遅延イベントを破棄する                                                                                                                |
+| 探索と接続         | CLI・MCP・`riffra web` は `host.json` / current-user registry、Desktop は自身の DataRoot の `host.json` から探索する。再接続時は新接続の準備後に世代を更新し、旧接続の遅延イベントを破棄する                                                                                                    |
 | 起動と終了         | Host を起動・停止する側は [architecture.md](architecture.md)「2.1 プロセス構成」に従う                                                                                                                                                                                                          |
 | DataRoot の競合    | 使用中の DataRoot では `riffra serve` が終了コード 3 で終わる                                                                                                                                                                                                                                   |
 | 停止処理           | プラグイン状態の保存を含めて 60 秒以内。その間の要求には `hostUnavailable` を返す                                                                                                                                                                                                               |
@@ -215,7 +219,7 @@ Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)は同�
 | プロジェクト固定   | Project に紐づく要求は `expectedProjectId` で対象を固定し、Live Host は欠落を `invalidRequest`、不一致を `conflict` として扱う                                                                                                                                                                  |
 | 軽量照会と正準取得 | `session inspect` / `track list` / `device inspect` / `music.note.*` で構造を把握し、全体取得には `session get` / `plugin.state.get` を使う。`session get` と正準状態の応答は VST3 プラグイン状態の本体を含まず、デバイス ID ごとの短いハッシュを返し、状態本体は `plugin.state.get` で取得する |
 | 原子的な一括編集   | `session.apply` で複数操作を 1 回の変更として確定し、長時間命令中の状態競合は `conflict` で中止する                                                                                                                                                                                             |
-| 非同期ジョブ       | `render.*` と `analysis.measure` は Job ID を返し、`job get` / `job cancel` で制御する。失敗時は中間生成物を破棄する                                                                                                                                                                            |
+| 非同期ジョブ       | `render.*`・`audition.render` と `analysis.measure` は Job ID を返し、`job get` / `job cancel` で制御する。失敗時は中間生成物を破棄する                                                                                                                                                         |
 
 | エラーコード         | 発生条件                                                              |
 | -------------------- | --------------------------------------------------------------------- |
@@ -224,3 +228,28 @@ Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)は同�
 | `conflict`           | `expectedProjectId` 不一致、または長期命令の実行中に正準状態が変化    |
 | `hostUnavailable`    | Attached クライアントが Host へ接続できない、または Host が停止処理中 |
 | `runtimeUnavailable` | Safe Mode や Standalone など、要求された Runtime を利用できない       |
+
+---
+
+## 9. 境界G: Companion と `riffra web`
+
+`riffra web` は、稼働中の Host を Companion に公開する Host クライアントである。制作状態を持たず、Host を起動しない。待ち受けは loopback に限り、公開 URL は HTTPS だけを受け付ける(開発時は localhost の HTTP を許す)。通信の暗号化・証明書・利用者の確認は Tailscale Serve に委ねる。操作は既存の Control Command をそのまま転送し、Companion 専用の編集命令は持たない。送信元は人(`person`)として扱う。
+
+### 9.1 公開する範囲
+
+公開する命令は許可した一覧に限り、新しい命令は一覧に加えるまで公開されない。ファイルのパスを受け取る命令、PC の再生や機材を動かす命令、Host を止める命令は公開しない。ドラッグ中の一時値も公開しない。一時値は確定か復元の命令が届くまで現役グラフに残るため、通信が切れると PC で確定値と違う音が鳴り続ける。
+
+Project に属する命令は、端末が見ている Project ID を必須とし、Host の今の Project では補わない。端末の表示と違う曲を編集することを防ぐ。
+
+### 9.2 要求の確認
+
+静的ファイルを含むすべての要求に、経路を問わず同じ確認を行う。外れた要求には、理由を区別できない同じ拒否を返す。
+
+- `Host` と、書き込みと WebSocket では `Origin` が、公開 URL と一致すること。PC や端末のブラウザで開いた無関係なページが、loopback や DNS の付け替えを通じて要求を送ることを防ぐ
+- Tailscale のログイン名が、許可した利用者と一致すること。ログイン名のヘッダーは Tailscale Serve が付け、外から来た同名のヘッダーは取り除かれる。タグ付きの端末には付かないため拒否される
+
+### 9.3 通知と試聴ファイル
+
+通知は、接続ごとに Host の購読を 1 本開いて WebSocket へ流す。Companion が使わない高頻度の値は送らない。WebSocket が開いていることは Host とつながっていることを意味し、購読を開けなければ確立せず、切れたら閉じる。受け取りの遅い端末の詰まりは Host の購読へ伝わり、追いつけない購読を切る規則がそのまま働く。Companion は、つなぎ直すたびに全体の状態を取り直す。
+
+試聴ファイルは、ジョブ ID で要求を受け、Host の応答から得たパスのファイルだけを返す。要求からパスは受け取らない。

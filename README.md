@@ -2,7 +2,7 @@
 
 **AI と人間が同じセッションで音楽を作る、ローカル完結型の AI ファースト DAW。**
 
-デスクトップ GUI、ヘッドレス CLI、MCP サーバー、独自楽譜言語 Score YAML が単一の制作状態を共有します。演奏や録音から、AI による作曲・編曲・ミキシング・オフラインレンダリング・映像向け可視化までを、クラウドに頼らず手元の環境で完結できます。
+デスクトップ GUI、手元の端末から使う Companion、ヘッドレス CLI、MCP サーバー、独自楽譜言語 Score YAML が単一の制作状態を共有します。演奏や録音から、AI による作曲・編曲・ミキシング・オフラインレンダリング・映像向け可視化までを、クラウドに頼らず手元の環境で完結できます。
 
 ## 目次
 
@@ -20,13 +20,15 @@
 従来の DAW で AI と協調するには、MIDI の書き出しと取り込みを繰り返すか、GUI を外から自動操作するしかありませんでした。Riffra は最初から **人と AI が同じ Host とセッションを共有する構造** として設計されています。
 
 ```text
-Desktop GUI ──┐
-MCP Server  ──┼──▶ Riffra Host ──▶ Audio Engine / Offline Render
-Headless CLI ─┘     └─ 正準状態・履歴・保存
+Desktop GUI  ──┐
+MCP Server   ──┤
+Headless CLI ──┼──▶ Riffra Host ──▶ Audio Engine / Offline Render
+Companion    ──┘     └─ 正準状態・履歴・保存
 ```
 
 - **双方向の共同制作**: GUI で作りかけた曲の続きを AI が MCP や CLI 経由で編曲し、AI が組んだ構成を GUI で開いて演奏・仕上げられます。AI 側の変更は起動中の GUI へ即座に反映されます
 - **版の履歴と試聴**: 人間・AI・Score ファイルの変更はすべて単一の履歴に記録されます。Undo / Redo に加え、任意の版同士の差分確認や、再生位置を保ったまま過去の版を聴き比べる試聴も行えます
+- **手元の端末から同じセッション**: Companion から同じ Host の曲を聴き、ミックスを整え、2 つの版を A / B で聴き比べられます
 - **ローカル完結**: プロジェクト、録音、素材、履歴、プラグイン状態はすべて手元のディスクに保存され、制作にネットワーク接続を必要としません
 
 ## Score YAML — AI 親和性の高い楽譜言語
@@ -116,6 +118,7 @@ Riffra には編集画面とは別に、楽曲を観賞・録画向けに全幅�
 | 入り口           | 用途                                                                                                                         |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | **Desktop GUI**  | 演奏、低遅延監視、録音、タイムライン編集、音作り、Showcase 表示を行うメインアプリケーション                                  |
+| **Companion**    | 手元のスマートフォンから、同じ Host の曲を聴き、ミックスを整え、A / B で聴き比べる                                           |
 | **MCP サーバー** | Claude や Codex などの MCP クライアントへ `riffra mcp` を登録し、stdio 経由で起動中の Host を操作                            |
 | **CLI**          | `riffra` によるワンショット操作、`--interactive` の JSON Lines 対話、ヘッドレス Host 常駐 `serve`、既存 Host 接続 `--attach` |
 
@@ -131,6 +134,23 @@ MCP クライアントからはインストール済みの `riffra.exe` を指�
   }
 }
 ```
+
+### Companion を使う
+
+手元のスマートフォンから同じ Host の曲を聴くときは、PC で Host と `riffra web` を起動し、Tailscale Serve で公開します。
+
+```powershell
+riffra --data-root ./riffra-data serve
+riffra web --origin https://<machine>.<tailnet>.ts.net --allow-user <login>
+tailscale serve --bg --https=443 http://127.0.0.1:4820
+```
+
+`riffra web` は起動中の Host に接続し、Host を自分では起動しません。`--origin` には端末で開く URL、`--allow-user` には接続を許す Tailscale のログイン名を渡します。Tailscale の HTTPS を有効にしてから、端末を Tailscale に接続し、Chrome で `--origin` の URL を開いてホーム画面に追加します。
+
+- PC がスリープすると Companion から使えなくなります
+- Desktop が起動した Host は Desktop を閉じると終わります。Desktop を閉じた後も Companion を使うときは、`riffra serve` を先に起動し、Desktop はそこへ接続します
+- Tailscale の HTTPS を有効にすると、PC の完全なホスト名が証明書の公開記録に載ります。知られて困る名前を付けないでください
+- `riffra web` が動いているあいだは Desktop の更新が拒否されます。更新の前に `riffra web` を止めてください
 
 ## ドキュメント
 
