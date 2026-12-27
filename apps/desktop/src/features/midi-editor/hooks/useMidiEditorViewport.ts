@@ -69,10 +69,15 @@ export function useMidiEditorViewport(
   // The ruler and velocity lane sit outside the scrolling viewport, so their
   // content follows the lane scroll through transform updates.
   const lastScrollLeftRef = useRef(0);
+  const lastScrollStepRef = useRef(0);
   const syncScrollContent = useCallback((scrollLeft: number) => {
-    setScrollStep(toViewportStep(scrollLeft));
     if (scrollLeft === lastScrollLeftRef.current) return;
     lastScrollLeftRef.current = scrollLeft;
+    const nextStep = toViewportStep(scrollLeft);
+    if (nextStep !== lastScrollStepRef.current) {
+      lastScrollStepRef.current = nextStep;
+      setScrollStep(nextStep);
+    }
     if (rulerContentRef.current) {
       rulerContentRef.current.style.transform = `translate3d(${-scrollLeft}px, 0, 0)`;
     }
@@ -82,7 +87,14 @@ export function useMidiEditorViewport(
   }, []);
   // A frame that scrolls also renders the notes it reveals, before it paints.
   const syncScrollFrame = useCallback(
-    (scrollLeft: number) => flushSync(() => syncScrollContent(scrollLeft)),
+    (scrollLeft: number) => {
+      if (scrollLeft === lastScrollLeftRef.current) return;
+      if (toViewportStep(scrollLeft) !== lastScrollStepRef.current) {
+        flushSync(() => syncScrollContent(scrollLeft));
+      } else {
+        syncScrollContent(scrollLeft);
+      }
+    },
     [syncScrollContent],
   );
 
@@ -100,7 +112,7 @@ export function useMidiEditorViewport(
           ? viewport.clientWidth / 2
           : Math.max(0, Math.min(viewport.clientWidth, clientX - bounds.left));
       const tick = Math.max(0, (viewport.scrollLeft + cursor - LANE_LABEL_WIDTH) / pixelsPerTick);
-      setPixelsPerTick(bounded);
+      flushSync(() => setPixelsPerTick(bounded));
       requestAnimationFrame(() => {
         applyProgrammaticScroll(
           viewport,

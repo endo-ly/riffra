@@ -69,5 +69,54 @@ TEST(AutomationRuntimeTest, LinearAmplitudeTransitionAndBalanceRemainContinuousA
     EXPECT_FLOAT_EQ(step.valueAt(50, 0.0f), -9.0f);
 }
 
+TEST(AutomationRuntimeTest, ChangesInRangeDetectsRampsStepsAndFlatSegments) {
+    // Arrange
+    AutomationRuntime lane;
+
+    // Act / Assert: empty and single-point lanes are always constant.
+    EXPECT_FALSE(lane.changesInRange(0, 256));
+    lane.setPoints({{100, 0.5f}});
+    EXPECT_FALSE(lane.changesInRange(0, 256));
+    EXPECT_FALSE(lane.changesInRange(100, 256));
+
+    // Flat multi-point lane stays constant across every block.
+    lane.setPoints({{0, 0.5f}, {128, 0.5f}, {512, 0.5f}});
+    EXPECT_FALSE(lane.changesInRange(-64, 0));
+    EXPECT_FALSE(lane.changesInRange(0, 256));
+    EXPECT_FALSE(lane.changesInRange(256, 512));
+    EXPECT_FALSE(lane.changesInRange(512, 768));
+
+    // Linear ramp changes across its span and on the block starting at its endpoint.
+    lane.setPoints({{0, 0.0f}, {256, 1.0f}});
+    EXPECT_FALSE(lane.changesInRange(-128, 0));
+    EXPECT_TRUE(lane.changesInRange(0, 128));
+    EXPECT_TRUE(lane.changesInRange(64, 192));
+    EXPECT_TRUE(lane.changesInRange(256, 384));
+    EXPECT_FALSE(lane.changesInRange(384, 512));
+
+    // Linear ramp starting at endSample - 1 has not moved yet inside [0, 256).
+    lane.setPoints({{0, 0.0f}, {255, 0.0f}, {500, 1.0f}});
+    EXPECT_FALSE(lane.changesInRange(0, 256));
+    EXPECT_TRUE(lane.changesInRange(256, 512));
+
+    // Stepped lane changes only on the block containing the transition sample.
+    lane.setPoints({{0, 0.0f}, {256, 1.0f}}, true);
+    EXPECT_FALSE(lane.changesInRange(0, 256));
+    EXPECT_TRUE(lane.changesInRange(256, 512));
+    EXPECT_FALSE(lane.changesInRange(512, 768));
+
+    // Duplicate-timestamp step inside a linear lane triggers on its transition block only.
+    lane.setPoints({{0, 0.0f}, {100, 0.0f}, {100, 1.0f}, {500, 1.0f}});
+    EXPECT_FALSE(lane.changesInRange(0, 64));
+    EXPECT_TRUE(lane.changesInRange(64, 128));
+    EXPECT_FALSE(lane.changesInRange(128, 192));
+
+    // Linear sawtooth ramp returning to its starting value at a duplicate timestamp still changes.
+    lane.setPoints({{0, 0.0f}, {100, 1.0f}, {100, 0.0f}});
+    EXPECT_TRUE(lane.changesInRange(0, 128));
+    EXPECT_TRUE(lane.changesInRange(100, 128));
+    EXPECT_FALSE(lane.changesInRange(128, 256));
+}
+
 }  // namespace
 }  // namespace riffra

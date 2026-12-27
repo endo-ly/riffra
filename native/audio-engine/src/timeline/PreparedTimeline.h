@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -79,6 +80,54 @@ struct PreparedTimeline final {
         std::optional<PendingPluginReuse> pendingInstrumentReuse;
     };
 
+    /// Precomputed dependency graph and runtime scratch for lock-free track dispatch.
+    struct TrackDag final {
+        struct DispatchEntry final {
+            std::uint32_t costUs = 0;
+            std::uint32_t index = 0;
+        };
+
+        struct Node final {
+            Track* track = nullptr;
+            /// Number of unique upstream tracks that must finish before this track runs.
+            std::uint32_t dependencyCount = 0;
+            /// Downstream track indices unblocked when this track finishes.
+            std::vector<std::uint32_t> dependents;
+            /// Sidechain routes feeding this track's effects, in deterministic graph order.
+            std::vector<MixerRoute*> incomingSidechainRoutes;
+        };
+
+        std::vector<Node> nodes;
+        /// Node indices with zero upstream dependencies.
+        std::vector<std::uint32_t> roots;
+        /// Cached heaviest-first root dispatch order.
+        std::vector<std::uint32_t> sortedRoots;
+        std::vector<DispatchEntry> sortedEntries;
+        std::uint32_t sortedGeneration = 0;
+        bool orderValid = false;
+        /// Preallocated per-block runtime scratch (sized to `nodes.size()`).
+        std::unique_ptr<std::atomic<std::uint32_t>[]> remainingDependencies;
+        std::unique_ptr<std::atomic<std::uint32_t>[]> readySlots;
+
+        void prepare() {
+            roots.clear();
+            for (std::uint32_t index = 0; index < static_cast<std::uint32_t>(nodes.size());
+                 ++index) {
+                if (nodes[index].dependencyCount == 0) roots.push_back(index);
+            }
+            sortedRoots = roots;
+            sortedEntries.resize(roots.size());
+            sortedGeneration = 0;
+            orderValid = false;
+            remainingDependencies =
+                nodes.empty() ? nullptr
+                              : std::make_unique<std::atomic<std::uint32_t>[]>(nodes.size());
+            readySlots = nodes.empty()
+                             ? nullptr
+                             : std::make_unique<std::atomic<std::uint32_t>[]>(nodes.size());
+        }
+    };
+
     /// Assigned by the registry when the graph is committed.
     std::uint64_t serial = 0;
     juce::String projectId;
@@ -100,7 +149,7 @@ struct PreparedTimeline final {
     GraphSummary summary;
     MixerRuntime mixer;
     std::vector<std::unique_ptr<Track>> tracks;
-    std::vector<std::vector<Track*>> processingStages;
+    TrackDag trackDag;
     std::int64_t mixEndSample = 0;
     std::int64_t fadeOutSamples = 0;
     std::vector<std::int64_t> timebaseChangeSamples;

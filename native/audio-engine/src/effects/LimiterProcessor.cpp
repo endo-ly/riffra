@@ -94,7 +94,7 @@ void LimiterProcessor::process(const InternalEffectBlock& block) noexcept {
 
             const auto peak = detector.process(line[0][newest], line[1][newest]);
             const auto gain = followGain(std::max(1.0, peak / ceilingGain.next()));
-            reductionMeter.record(gainToDecibels(gain));
+            reductionMeter.record(gain == 1.0 ? 0.0 : gainToDecibels(gain));
 
             const auto delayed = frameIndex(latency);
             for (auto channel = 0; channel < channelCount; ++channel) {

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <numbers>
+#include <utility>
 
 namespace riffra::effects {
 namespace {
@@ -17,20 +18,22 @@ namespace {
 
 }  // namespace
 
-void TruePeakDetector::prepare(const double sampleRate) {
+void TruePeakDetector::prepare(const double sampleRate) noexcept {
     const auto factor = oversamplingFactor(sampleRate);
-    interpolation.resize(static_cast<std::size_t>(factor) - 1);
-    for (std::size_t phase = 0; phase < interpolation.size(); ++phase) {
-        auto& taps = interpolation[phase];
+    phaseCount = static_cast<std::size_t>(factor) - 1;
+    interpolation = {};
+    for (std::size_t phase = 0; phase < phaseCount; ++phase) {
         auto sum = 0.0;
         for (auto tap = 0; tap < kTaps; ++tap) {
             const auto distance = tap - kDelay + static_cast<double>(phase + 1) / factor;
             const auto window = 0.5 * (1.0 + std::cos(std::numbers::pi * distance / kDelay));
             const auto angle = std::numbers::pi * distance;
-            taps[static_cast<std::size_t>(tap)] = window * std::sin(angle) / angle;
-            sum += taps[static_cast<std::size_t>(tap)];
+            const auto coefficient = window * std::sin(angle) / angle;
+            interpolation[static_cast<std::size_t>(tap)][phase] = coefficient;
+            sum += coefficient;
         }
-        for (auto& coefficient : taps) coefficient /= sum;
+        for (auto tap = 0; tap < kTaps; ++tap)
+            interpolation[static_cast<std::size_t>(tap)][phase] /= sum;
     }
     reset();
 }
@@ -42,17 +45,23 @@ void TruePeakDetector::reset() noexcept {
 }
 
 double TruePeakDetector::interpolatedPeak() const noexcept {
-    auto peak = 0.0;
-    for (const auto& channel : recent) {
-        const auto* const samples = channel.data() + newest;
-        for (const auto& taps : interpolation) {
-            auto value = 0.0;
-            for (auto tap = 0; tap < kTaps; ++tap)
-                value += taps[static_cast<std::size_t>(tap)] * samples[tap];
-            peak = std::max(peak, std::abs(value));
+    const auto evaluate = [&]<std::size_t... Phase>(std::index_sequence<Phase...>) noexcept {
+        auto peak = 0.0;
+        for (const auto& channel : recent) {
+            const auto* const samples = channel.data() + newest;
+            std::array<double, sizeof...(Phase)> values{};
+            for (auto tap = 0; tap < kTaps; ++tap) {
+                const auto sample = samples[tap];
+                const auto* const row = interpolation[static_cast<std::size_t>(tap)].data();
+                ((values[Phase] += row[Phase] * sample), ...);
+            }
+            ((peak = std::max(peak, std::abs(values[Phase]))), ...);
         }
-    }
-    return peak;
+        return peak;
+    };
+    if (phaseCount == 7) return evaluate(std::make_index_sequence<7>{});
+    if (phaseCount == 3) return evaluate(std::make_index_sequence<3>{});
+    return evaluate(std::make_index_sequence<1>{});
 }
 
 double TruePeakDetector::process(const double left, const double right) noexcept {

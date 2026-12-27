@@ -22,6 +22,7 @@ struct MixerChannel final {
     juce::String id;
     std::vector<EffectDeviceSpec> effectSpecs;
     std::vector<PluginParameterAutomation> deviceAutomation;
+    DeviceAutomationPreviewTracker deviceAutomationPreviews;
     std::shared_ptr<PluginChain> effects = std::make_shared<PluginChain>();
     PluginChainAlignment effectAlignment;
     juce::AudioBuffer<float> input;
@@ -53,20 +54,24 @@ struct MixerChannel final {
         idleSuspension.prepare(enabled, sampleRate, effects->tailSamples());
     }
 
-    [[nodiscard]] bool hasPendingActivity(const int sampleCount) const noexcept {
+    [[nodiscard]] bool hasPendingActivity(const int sampleCount, const std::int64_t rangeStart,
+                                          const bool playing) const noexcept {
         return effects->hasPendingActivity() ||
                effects->hasActiveSidechainInput(sampleCount, IdleSuspension::silencePeak) ||
-               !deviceAutomation.empty();
+               deviceAutomationPreviews.hasPendingActivity() ||
+               (playing &&
+                automationChangesInRange(deviceAutomation, rangeStart - inputLatency, sampleCount));
     }
 
-    [[nodiscard]] bool requiresProcessing(const int sampleCount) const noexcept {
-        return idleSuspension.requiresProcessing(hasPendingActivity(sampleCount), input,
-                                                 sampleCount);
+    [[nodiscard]] bool requiresProcessing(const int sampleCount, const std::int64_t rangeStart,
+                                          const bool playing) const noexcept {
+        return idleSuspension.requiresProcessing(
+            hasPendingActivity(sampleCount, rangeStart, playing), input, sampleCount);
     }
 
     void process(const int sampleCount, const std::int64_t rangeStart, const bool playing,
                  const PluginTransportPosition* transport = nullptr) noexcept {
-        const auto pending = hasPendingActivity(sampleCount);
+        const auto pending = hasPendingActivity(sampleCount, rangeStart, playing);
         if (!idleSuspension.requiresProcessing(pending, input, sampleCount)) {
             // A suspended graph still advances the native effects it owns, so
             // resuming it matches an offline render of the same audio.
@@ -74,9 +79,11 @@ struct MixerChannel final {
             output.clear(0, sampleCount);
             return;
         }
+        const auto previewRevision = deviceAutomationPreviews.currentRevision();
         effects->process(input.getArrayOfReadPointers(), 2, output.getArrayOfWritePointers(), 2,
                          sampleCount, nullptr, deviceAutomation, rangeStart - inputLatency, playing,
                          &effectAlignment, transport);
+        deviceAutomationPreviews.markProcessed(previewRevision);
         idleSuspension.observe(sampleCount, pending, output);
         MixAutomationCursor cursor(gainAutomation, panAutomation, rangeStart - outputLatency,
                                    sampleCount, gainDb.load(std::memory_order_acquire),
@@ -145,10 +152,11 @@ struct MixerRuntime final {
     std::vector<std::unique_ptr<MixerRoute>> trackRoutes;
     std::vector<std::unique_ptr<MixerRoute>> busRoutes;
     std::vector<std::unique_ptr<MixerRoute>> sidechainRoutes;
-    /// Sidechain routes grouped by the stage whose output they carry.
-    std::vector<std::vector<MixerRoute*>> sidechainRoutesByStage;
+    /// Sidechain routes targeting Bus or Master effects, in deterministic graph order.
+    std::vector<MixerRoute*> busAndMasterSidechainRoutes;
     std::vector<EffectDeviceSpec> masterEffectSpecs;
     std::vector<PluginParameterAutomation> masterDeviceAutomation;
+    DeviceAutomationPreviewTracker masterDeviceAutomationPreviews;
     std::shared_ptr<PluginChain> masterEffects = std::make_shared<PluginChain>();
     PluginChainAlignment masterEffectAlignment;
     juce::AudioBuffer<float> masterInput;
