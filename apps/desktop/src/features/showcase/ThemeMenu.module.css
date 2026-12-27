@@ -1,0 +1,15 @@
+.panel {
+  --panel-width: min(300px, calc(100vw - var(--space-4)));
+  position: fixed;
+  top: calc(var(--anchor-top) + var(--space-1));
+  left: min(var(--anchor-left), calc(100vw - var(--panel-width) - var(--space-2)));
+  z-index: var(--z-popover);
+  width: var(--panel-width);
+  max-height: min(480px, calc(100vh - var(--anchor-top) - var(--space-3)));
+  padding: var(--space-1);
+  overflow-y: auto;
+  background: var(--color-bg-surface-raised);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+}

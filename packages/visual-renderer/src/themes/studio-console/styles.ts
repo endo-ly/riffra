@@ -26,7 +26,7 @@ export const STUDIO_CONSOLE_STYLES = `${STUDIO_CONSOLE_FONT_FACES}
   min-height: 0;
   display: flex;
   flex-direction: column;
-  container-type: size;
+  container: sc-root / size;
   background: ${P.surface.base};
   color: ${P.text.primary};
   font-family: ${P.typography.sans};
@@ -229,6 +229,74 @@ export const STUDIO_CONSOLE_STYLES = `${STUDIO_CONSOLE_FONT_FACES}
   height: 8px;
   border-radius: 2px;
   flex-shrink: 0;
+}
+
+/*
+ * A short free frame, such as a phone on its side, has no height to stack the
+ * side column: the key and the Circle of Fifths stand side by side, without the
+ * color key.
+ */
+@container sc-root (height < 420px) {
+  .sc-root[data-layout="free"] .sc-main {
+    grid-template-columns: minmax(0, 1fr) clamp(260px, 36%, 340px);
+  }
+
+  .sc-root[data-layout="free"] .sc-side {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 12px;
+    overflow: hidden;
+  }
+
+  .sc-root[data-layout="free"] .sc-key {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .sc-root[data-layout="free"] .sc-key-name {
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    text-align: center;
+  }
+
+  .sc-root[data-layout="free"] .sc-key-scale {
+    font-size: clamp(10px, 4.6cqw, 15px);
+  }
+
+  .sc-root[data-layout="free"] .sc-circle-svg {
+    width: min(56cqw, 100cqh);
+  }
+
+  .sc-root[data-layout="free"] .sc-color-key {
+    display: none;
+  }
+}
+
+/* Too narrow for the pair beside the timeline: the key returns above the circle. */
+@container sc-root (height < 420px) and (width < 520px) {
+  .sc-root[data-layout="free"] .sc-main {
+    grid-template-columns: minmax(0, 1fr) 128px;
+  }
+
+  .sc-root[data-layout="free"] .sc-side {
+    flex-direction: column;
+    padding: 8px;
+  }
+
+  .sc-root[data-layout="free"] .sc-key {
+    flex: 0 0 auto;
+  }
+
+  .sc-root[data-layout="free"] .sc-key-scale {
+    font-size: 12px;
+  }
+
+  .sc-root[data-layout="free"] .sc-circle-svg {
+    width: min(100cqw, 60cqh);
+  }
 }
 
 /*
