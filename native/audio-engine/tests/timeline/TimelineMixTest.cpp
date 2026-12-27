@@ -1333,4 +1333,152 @@ TEST(TimelineEngineTest, SuspendsIdleOfflineBlocksAndResumesOnMidi) {
     EXPECT_GT(juce::FloatVectorOperations::findMaximum(left.data(), kBlockSamples), 0.01f);
 }
 
+TEST(TimelineEngineTest, SuspendsAutomatedChainsDuringFlatLanesAndWakesOnChangeOrPreview) {
+    // Arrange
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    constexpr int kBlockSamples = 256;
+    constexpr double kHoldSamples = IdleSuspension::holdSeconds * 48'000.0;
+    constexpr int kHoldBlocks = static_cast<int>(kHoldSamples / kBlockSamples) + 1;
+    constexpr std::int64_t kRampStart = static_cast<std::int64_t>(kHoldBlocks + 12) * kBlockSamples;
+    constexpr std::int64_t kRampEnd = kRampStart + 2 * kBlockSamples;
+
+    auto snapshot = makeTestSnapshot();
+    auto track = makeAudioTrack("track:auto");
+    track.outputBusId = "bus:auto";
+    snapshot.graph.tracks.push_back(track);
+    MixBusSpec bus;
+    bus.id = "bus:auto";
+    snapshot.graph.mixer.buses.push_back(bus);
+
+    TimelineEngine engine;
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, kBlockSamples, error))
+        << error.toStdString();
+    auto* graph = TimelineEngineTestPeer::committedGraph(engine);
+    ASSERT_NE(graph, nullptr);
+
+    ProcessorTrace trackTrace;
+    ProcessorTrace busTrace;
+    ProcessorTrace masterTrace;
+    ASSERT_TRUE(TimelineEngineTestPeer::addChainDevice(
+        graph->tracks[0]->runtime->effects(), "fx:track",
+        std::make_unique<TestProcessor>(trackTrace, true), 48'000.0, kBlockSamples, error))
+        << error.toStdString();
+    ASSERT_TRUE(TimelineEngineTestPeer::addChainDevice(
+        *graph->mixer.buses[0]->effects, "fx:bus", std::make_unique<TestProcessor>(busTrace, true),
+        48'000.0, kBlockSamples, error))
+        << error.toStdString();
+    ASSERT_TRUE(TimelineEngineTestPeer::addChainDevice(
+        *graph->mixer.masterEffects, "fx:master",
+        std::make_unique<TestProcessor>(masterTrace, true), 48'000.0, kBlockSamples, error))
+        << error.toStdString();
+
+    const auto bindFlatThenRamp = [&](PluginChain& chain, const juce::String& deviceId,
+                                      std::vector<PluginParameterAutomation>& target) {
+        AutomationRuntime lane;
+        lane.setPoints({{0, 0.25f}, {kRampStart, 0.25f}, {kRampEnd, 0.75f}});
+        AutomationBindingFailure failure = AutomationBindingFailure::invalidParameter;
+        auto* rack = chain.findDevice(deviceId);
+        ASSERT_NE(rack, nullptr);
+        auto binding =
+            rack->bindAutomation("test.parameter", std::move(lane), {}, false, failure, error);
+        ASSERT_TRUE(binding.has_value()) << error.toStdString();
+        binding->effect = chain.findRuntime(deviceId);
+        target.push_back(std::move(*binding));
+    };
+    bindFlatThenRamp(graph->tracks[0]->runtime->effects(), "fx:track",
+                     graph->tracks[0]->runtime->deviceAutomation);
+    bindFlatThenRamp(*graph->mixer.buses[0]->effects, "fx:bus",
+                     graph->mixer.buses[0]->deviceAutomation);
+    bindFlatThenRamp(*graph->mixer.masterEffects, "fx:master", graph->mixer.masterDeviceAutomation);
+
+    std::array<float, kBlockSamples> left{};
+    std::array<float, kBlockSamples> right{};
+    const std::array<float*, 2> outputChannels{left.data(), right.data()};
+    const auto mixBlocks = [&](const int count) {
+        for (int block = 0; block < count; ++block) {
+            left.fill(0.0f);
+            right.fill(0.0f);
+            engine.mix(outputChannels.data(), 2, kBlockSamples);
+        }
+    };
+
+    // Act: play through the initial flat section past the hold window.
+    ASSERT_TRUE(engine.play());
+    mixBlocks(kHoldBlocks + 4);
+    const auto suspendedTrackBlocks = trackTrace.processBlockCount;
+    const auto suspendedBusBlocks = busTrace.processBlockCount;
+    const auto suspendedMasterBlocks = masterTrace.processBlockCount;
+    mixBlocks(4);
+
+    // Assert: flat automation lanes allow Track, Bus, and Master to suspend after the hold window.
+    EXPECT_EQ(trackTrace.processBlockCount, suspendedTrackBlocks);
+    EXPECT_EQ(busTrace.processBlockCount, suspendedBusBlocks);
+    EXPECT_EQ(masterTrace.processBlockCount, suspendedMasterBlocks);
+
+    // Act: advance into the automation ramp (blocks kHoldBlocks + 8 .. kHoldBlocks + 14).
+    mixBlocks(6);
+
+    // Assert: the changing automation wakes Track, Bus, and Master immediately.
+    EXPECT_GT(trackTrace.processBlockCount, suspendedTrackBlocks);
+    EXPECT_GT(busTrace.processBlockCount, suspendedBusBlocks);
+    EXPECT_GT(masterTrace.processBlockCount, suspendedMasterBlocks);
+
+    // Act: render flat tail past the hold window so all three suspend again, then preview the bus.
+    mixBlocks(kHoldBlocks + 8);
+    const auto resuspendedTrackBlocks = trackTrace.processBlockCount;
+    const auto resuspendedBusBlocks = busTrace.processBlockCount;
+    const auto resuspendedMasterBlocks = masterTrace.processBlockCount;
+    mixBlocks(2);
+    EXPECT_EQ(trackTrace.processBlockCount, resuspendedTrackBlocks);
+    EXPECT_EQ(busTrace.processBlockCount, resuspendedBusBlocks);
+    EXPECT_EQ(masterTrace.processBlockCount, resuspendedMasterBlocks);
+
+    ASSERT_TRUE(engine.previewAutomationValue(AutomationTargetKind::deviceParameter, "fx:bus",
+                                              "test.parameter", 0.9f, 1, error))
+        << error.toStdString();
+    mixBlocks(2);
+
+    // Assert: active preview wakes only the Bus while Track and Master stay suspended.
+    EXPECT_EQ(trackTrace.processBlockCount, resuspendedTrackBlocks);
+    EXPECT_EQ(busTrace.processBlockCount, resuspendedBusBlocks + 2);
+    EXPECT_EQ(masterTrace.processBlockCount, resuspendedMasterBlocks);
+    EXPECT_NEAR(graph->mixer.buses[0]->effects->findDevice("fx:bus")->parameters()[0].value, 0.9f,
+                1e-4f);
+
+    // Act: clear preview; the Bus restores the lane value and suspends again after hold.
+    ASSERT_TRUE(engine.previewAutomationValue(AutomationTargetKind::deviceParameter, "fx:bus",
+                                              "test.parameter", std::nullopt, 1, error))
+        << error.toStdString();
+    mixBlocks(1);
+    EXPECT_NEAR(graph->mixer.buses[0]->effects->findDevice("fx:bus")->parameters()[0].value, 0.75f,
+                1e-4f);
+    mixBlocks(kHoldBlocks + 4);
+    const auto afterPreviewBusBlocks = busTrace.processBlockCount;
+    mixBlocks(2);
+    EXPECT_EQ(busTrace.processBlockCount, afterPreviewBusBlocks);
+
+    // Act: pause while all three chains are suspended on a flat lane, then resume.
+    ASSERT_TRUE(engine.pause());
+    mixBlocks(4);
+    EXPECT_NEAR(graph->tracks[0]->runtime->effects().findDevice("fx:track")->parameters()[0].value,
+                0.5f, 1e-4f);
+    EXPECT_NEAR(graph->mixer.buses[0]->effects->findDevice("fx:bus")->parameters()[0].value, 0.5f,
+                1e-4f);
+    EXPECT_NEAR(graph->mixer.masterEffects->findDevice("fx:master")->parameters()[0].value, 0.5f,
+                1e-4f);
+
+    ASSERT_TRUE(engine.play());
+    mixBlocks(1);
+
+    // Assert: resuming from pause resets suspension and re-applies the flat automation lane.
+    EXPECT_NEAR(graph->tracks[0]->runtime->effects().findDevice("fx:track")->parameters()[0].value,
+                0.75f, 1e-4f);
+    EXPECT_NEAR(graph->mixer.buses[0]->effects->findDevice("fx:bus")->parameters()[0].value, 0.75f,
+                1e-4f);
+    EXPECT_NEAR(graph->mixer.masterEffects->findDevice("fx:master")->parameters()[0].value, 0.75f,
+                1e-4f);
+}
+
 }  // namespace riffra

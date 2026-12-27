@@ -70,10 +70,10 @@ template <std::size_t Lines>
 
 }  // namespace
 
-void RoomReverbProcessor::TankDelay::prepare(const int maximumSamples) {
-    buffer.assign(static_cast<std::size_t>(maximumSamples) + 1, 0.0);
+void RoomReverbProcessor::TankDelay::prepare(const std::span<double> storage) noexcept {
+    buffer = storage;
     index = 0;
-    length = maximumSamples;
+    length = static_cast<int>(storage.size()) - 1;
 }
 
 void RoomReverbProcessor::TankDelay::clear() noexcept {
@@ -102,19 +102,36 @@ void RoomReverbProcessor::prepare(const double value, const int) {
     tail = static_cast<int>(std::ceil(kTailSeconds * sampleRate));
     maximumDelay =
         delaySamples(std::max(std::ranges::max(kEarlyDelays), std::ranges::max(kLateDelays)));
-    for (std::size_t channel = 0; channel < 2; ++channel) {
-        for (std::size_t stage = 0; stage < kEarlyLines; ++stage)
-            for (std::size_t line = 0; line < kEarlyLines; ++line) {
-                const auto offset = kEarlyOffsets[tableIndex<kEarlyLines>(channel, stage, line)];
-                const auto longest =
-                    delaySamples(kEarlyDelays[static_cast<std::size_t>(kFarthestStart + offset)]);
-                for (auto& network : early) network[channel][stage][line].prepare(longest);
-            }
-        for (std::size_t stage = 0; stage < kLateLines; ++stage)
-            for (std::size_t line = 0; line < kLateLines; ++line)
-                late[channel][stage][line].prepare(
-                    delaySamples(kLateDelays[tableIndex<kLateLines>(channel, stage, line)]));
-    }
+    const auto forEachDelay = [&](auto&& visit) noexcept {
+        for (auto& network : early)
+            for (std::size_t channel = 0; channel < 2; ++channel)
+                for (std::size_t stage = 0; stage < kEarlyLines; ++stage)
+                    for (std::size_t line = 0; line < kEarlyLines; ++line) {
+                        const auto offset =
+                            kEarlyOffsets[tableIndex<kEarlyLines>(channel, stage, line)];
+                        const auto longest = delaySamples(
+                            kEarlyDelays[static_cast<std::size_t>(kFarthestStart + offset)]);
+                        visit(network[channel][stage][line], longest);
+                    }
+        for (std::size_t channel = 0; channel < 2; ++channel)
+            for (std::size_t stage = 0; stage < kLateLines; ++stage)
+                for (std::size_t line = 0; line < kLateLines; ++line) {
+                    const auto length =
+                        delaySamples(kLateDelays[tableIndex<kLateLines>(channel, stage, line)]);
+                    visit(late[channel][stage][line], length);
+                }
+    };
+    std::size_t totalSlots = 0;
+    forEachDelay([&](TankDelay&, const int delayLength) noexcept {
+        totalSlots += static_cast<std::size_t>(delayLength) + 1;
+    });
+    delayStorage.assign(totalSlots, 0.0);
+    std::size_t cursor = 0;
+    forEachDelay([&](TankDelay& delay, const int delayLength) noexcept {
+        const auto slots = static_cast<std::size_t>(delayLength) + 1;
+        delay.prepare(std::span<double>{delayStorage.data() + cursor, slots});
+        cursor += slots;
+    });
     earlyFade.prepare(sampleRate, kDistanceFadeSeconds);
     wrapper.prepare(sampleRate);
     decay.prepare(sampleRate, ParameterSmoother::Domain::linear);
@@ -220,13 +237,15 @@ template <std::size_t Lines>
 std::array<double, Lines> RoomReverbProcessor::runStages(
     std::array<std::array<TankDelay, Lines>, Lines>& stages,
     std::array<double, Lines> lines) noexcept {
+    auto stagePeak = 0.0;
     for (std::size_t stage = 0; stage < Lines; ++stage) {
         if (stage > 0) lines = mixLines(lines);
         for (std::size_t line = 0; line < Lines; ++line) {
-            activity.track(lines[line]);
+            stagePeak = std::max(stagePeak, std::abs(lines[line]));
             lines[line] = stages[stage][line].step(lines[line]);
         }
     }
+    activity.track(stagePeak);
     return lines;
 }
 

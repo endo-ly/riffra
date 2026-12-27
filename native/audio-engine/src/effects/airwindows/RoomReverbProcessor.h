@@ -26,6 +26,10 @@ namespace riffra::effects {
 /// `ReverbWrapper`.
 class RoomReverbProcessor final : public InternalEffectProcessor {
 public:
+    RoomReverbProcessor() = default;
+    RoomReverbProcessor(const RoomReverbProcessor&) = delete;
+    RoomReverbProcessor& operator=(const RoomReverbProcessor&) = delete;
+
     void prepare(double sampleRate, int maximumBlockSize) override;
     void setParameterValues(std::span<const double> values,
                             std::uint32_t immediateMask) noexcept override;
@@ -42,10 +46,10 @@ private:
     static constexpr std::size_t kEarlyLines = 3;
     static constexpr std::size_t kLateLines = 6;
 
-    /// Delay of a whole number of samples.
+    /// Delay of a whole number of samples backed by `delayStorage`.
     class TankDelay final {
     public:
-        void prepare(int maximumSamples);
+        void prepare(std::span<double> storage) noexcept;
         void clear() noexcept;
         /// Clears the delay and sets its length, at most the prepared one.
         void restart(int samples) noexcept;
@@ -53,7 +57,7 @@ private:
         [[nodiscard]] double step(double input) noexcept;
 
     private:
-        std::vector<double> buffer;
+        std::span<double> buffer;
         int index = 0;
         int length = 1;
     };
@@ -95,6 +99,7 @@ private:
     int tail = 0;
     double sampleRate = 48000.0;
     int maximumDelay = 0;
+    std::vector<double> delayStorage;
     std::array<Network<kEarlyLines>, 2> early;
     /// Share of the active early network against the one it replaces.
     Crossfade earlyFade;

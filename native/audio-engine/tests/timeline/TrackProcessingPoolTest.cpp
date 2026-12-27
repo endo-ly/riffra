@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -60,14 +61,33 @@ TrackStageJob liveStageJob(const PreparedTimeline& graph) {
     return {TrackStageKind::live, &graph, 0, 0, kStageBlockSize, 1.0f, 0.0f, false};
 }
 
+PreparedTimeline::TrackDag buildIndependentDag(const std::span<Track* const> tracks) {
+    PreparedTimeline::TrackDag dag;
+    dag.nodes.resize(tracks.size());
+    for (std::size_t index = 0; index < tracks.size(); ++index)
+        dag.nodes[index].track = tracks[index];
+    dag.prepare();
+    return dag;
+}
+
 }  // namespace
 
 TEST(TrackProcessingPoolTest, ProcessesEveryTrackOnceForEachWorkerCount) {
     // Arrange
+    const auto logical = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+    const auto offlineWorkers = TrackProcessingPool::defaultWorkerCount(true);
+    const auto realtimeWorkers = TrackProcessingPool::defaultWorkerCount(false);
+    EXPECT_EQ(offlineWorkers, logical - 1);
+    EXPECT_GE(realtimeWorkers, 0);
+    EXPECT_LE(realtimeWorkers, offlineWorkers);
+
     PreparedTimeline graph;
     prepareStageGraph(graph);
     std::vector<Track*> processingTracks;
     for (int index = 0; index < 31; ++index) processingTracks.push_back(addMonitoredTrack(graph));
+    auto fullDag = buildIndependentDag(processingTracks);
+    auto pairDag = buildIndependentDag(std::span{processingTracks}.first(2));
+    auto singleDag = buildIndependentDag(std::span{processingTracks}.last(1));
     const auto job = liveStageJob(graph);
 
     for (const int workerCount : {0, 1, 7}) {
@@ -76,9 +96,9 @@ TEST(TrackProcessingPoolTest, ProcessesEveryTrackOnceForEachWorkerCount) {
 
         // Act
         for (int block = 0; block < 100; ++block) {
-            pool.run(processingTracks, job);
-            pool.run(std::span{processingTracks}.first(2), job);
-            pool.run(std::span{processingTracks}.last(1), job);
+            pool.runTracks(fullDag, job);
+            pool.runTracks(pairDag, job);
+            pool.runTracks(singleDag, job);
         }
 
         // Assert
@@ -90,14 +110,14 @@ TEST(TrackProcessingPoolTest, ProcessesEveryTrackOnceForEachWorkerCount) {
     }
 }
 
-TEST(TrackProcessingPoolTest, DispatchesTheHeaviestTracksOfAStageFirst) {
+TEST(TrackProcessingPoolTest, DispatchesTheHeaviestTracksFirstAndCachesOrder) {
     // Arrange
     PreparedTimeline graph;
     prepareStageGraph(graph);
     const std::array<std::uint32_t, 4> averageUs{12, 90, 40, 65};
     const std::array<std::uint32_t, 4> maximumUs{140, 10, 20, 30};
     std::array<ProcessorTrace, averageUs.size()> traces;
-    std::vector<Track*> stage;
+    std::vector<Track*> tracks;
     std::vector<std::size_t> processed;
     for (std::size_t index = 0; index < averageUs.size(); ++index) {
         auto* track = addMonitoredTrack(graph);
@@ -106,78 +126,135 @@ TEST(TrackProcessingPoolTest, DispatchesTheHeaviestTracksOfAStageFirst) {
         juce::String error;
         ASSERT_TRUE(addTestProcessor(*track, traces[index], error)) << error;
         traces[index].onProcess = [&processed, index] { processed.push_back(index); };
-        stage.push_back(track);
+        tracks.push_back(track);
     }
+    auto dag = buildIndependentDag(tracks);
     const auto job = liveStageJob(graph);
 
-    // Act
+    // Act: first run builds the heaviest-first order; a second run without invalidation reuses it.
     TrackProcessingPool pool(0);
-    pool.run(stage, job);
+    pool.runTracks(dag, job);
+    tracks[2]->runtime->windowMaximumUs.store(500);
+    pool.runTracks(dag, job);
+    pool.invalidateDispatchOrder();
+    pool.runTracks(dag, job);
 
-    // Assert
-    // Cost is max(average, maximum) per Track: {0: 140, 1: 90, 2: 40, 3: 65}.
-    EXPECT_EQ(processed, (std::vector<std::size_t>{0, 1, 3, 2}));
+    // Assert: first two runs use {0:140, 1:90, 3:65, 2:40}; third run picks up track 2's new load.
+    EXPECT_EQ(processed, (std::vector<std::size_t>{0, 1, 3, 2, 0, 1, 3, 2, 2, 0, 1, 3}));
 }
 
-TEST(TrackProcessingPoolTest, JoinsEveryStageEntryBeforeReturning) {
+TEST(TrackProcessingPoolTest, JoinsEveryTrackBeforeReturning) {
     // Arrange
     PreparedTimeline graph;
     prepareStageGraph(graph);
     std::array<ProcessorTrace, 4> traces;
-    std::vector<Track*> stage;
+    std::vector<Track*> tracks;
     for (std::size_t index = 0; index < traces.size(); ++index) {
         auto* track = addMonitoredTrack(graph);
         juce::String error;
         ASSERT_TRUE(addTestProcessor(*track, traces[index], error)) << error;
         traces[index].onProcess = [] { std::this_thread::sleep_for(std::chrono::milliseconds(2)); };
-        stage.push_back(track);
+        tracks.push_back(track);
     }
+    auto dag = buildIndependentDag(tracks);
     const auto job = liveStageJob(graph);
 
     // Act
     TrackProcessingPool pool(3);
-    pool.run(stage, job);
+    pool.runTracks(dag, job);
 
     // Assert
-    for (std::size_t index = 0; index < stage.size(); ++index) {
-        EXPECT_EQ(stage[index]->runtime->windowProcessingCount, 1u);
+    for (std::size_t index = 0; index < tracks.size(); ++index) {
+        EXPECT_EQ(tracks[index]->runtime->windowProcessingCount, 1u);
         EXPECT_EQ(traces[index].processBlockCount, 1);
     }
 }
 
-TEST(TrackProcessingPoolTest, ProcessesAStageLargerThanTheDispatchOrder) {
+TEST(TrackProcessingPoolTest, ProcessesLargeGraphsWithoutFixedTrackLimit) {
     // Arrange
     PreparedTimeline graph;
     prepareStageGraph(graph);
-    std::vector<Track*> stage;
-    for (std::size_t index = 0; index <= TrackProcessingPool::maximumDispatchOrder; ++index)
-        stage.push_back(addMonitoredTrack(graph));
+    std::vector<Track*> tracks;
+    constexpr std::size_t kTrackCount = 600;
+    tracks.reserve(kTrackCount);
+    for (std::size_t index = 0; index < kTrackCount; ++index)
+        tracks.push_back(addMonitoredTrack(graph));
+    auto dag = buildIndependentDag(tracks);
     const auto job = liveStageJob(graph);
 
     // Act
     TrackProcessingPool pool(0);
-    pool.run(stage, job);
+    pool.runTracks(dag, job);
 
     // Assert
-    for (const auto* track : stage) EXPECT_EQ(track->runtime->windowProcessingCount, 1u);
+    for (const auto* track : tracks) EXPECT_EQ(track->runtime->windowProcessingCount, 1u);
+}
+
+TEST(TrackProcessingPoolTest, RunsDependentTrackWithoutWaitingForUnrelatedSlowRoot) {
+    // Arrange: slowRoot (0) blocks until dependent (2) finishes; fastRoot (1) unblocks dependent.
+    PreparedTimeline graph;
+    prepareStageGraph(graph);
+    std::array<ProcessorTrace, 3> traces;
+    std::vector<Track*> tracks;
+    for (std::size_t index = 0; index < traces.size(); ++index) {
+        auto* track = addMonitoredTrack(graph);
+        juce::String error;
+        ASSERT_TRUE(addTestProcessor(*track, traces[index], error)) << error;
+        tracks.push_back(track);
+    }
+    std::atomic<bool> fastRootDone{false};
+    std::atomic<bool> slowRootDone{false};
+    std::atomic<bool> dependentDone{false};
+    std::atomic<bool> dependentRanBeforeSlowFinished{false};
+    traces[0].onProcess = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!dependentDone.load(std::memory_order_acquire) &&
+               std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+        slowRootDone.store(true, std::memory_order_release);
+    };
+    traces[1].onProcess = [&] { fastRootDone.store(true, std::memory_order_release); };
+    traces[2].onProcess = [&] {
+        EXPECT_TRUE(fastRootDone.load(std::memory_order_acquire));
+        dependentRanBeforeSlowFinished.store(!slowRootDone.load(std::memory_order_acquire),
+                                             std::memory_order_release);
+        dependentDone.store(true, std::memory_order_release);
+    };
+
+    PreparedTimeline::TrackDag dag;
+    dag.nodes.resize(3);
+    for (std::size_t index = 0; index < 3; ++index) dag.nodes[index].track = tracks[index];
+    dag.nodes[1].dependents = {2};
+    dag.nodes[2].dependencyCount = 1;
+    dag.prepare();
+
+    // Act
+    TrackProcessingPool pool(2);
+    pool.runTracks(dag, liveStageJob(graph));
+
+    // Assert
+    EXPECT_TRUE(dependentDone.load());
+    EXPECT_TRUE(dependentRanBeforeSlowFinished.load());
+    for (const auto& trace : traces) EXPECT_EQ(trace.processBlockCount, 1);
 }
 
 TEST(TrackProcessingPoolTest, FiltersLiveStageEntriesForIdleSingleAndMultiActiveWork) {
     PreparedTimeline graph;
     prepareStageGraph(graph);
-    std::vector<Track*> stage;
+    std::vector<Track*> tracks;
     std::array<ProcessorTrace, 4> idleTraces;
     for (auto& trace : idleTraces) {
         auto* track = addIdleInstrumentTrack(graph);
         juce::String error;
         ASSERT_TRUE(addTestProcessor(*track, trace, error)) << error;
-        stage.push_back(track);
+        tracks.push_back(track);
     }
 
     TrackProcessingPool pool(3);
     const auto dispatchStage = [&] {
+        auto dag = buildIndependentDag(tracks);
         pool.beginDispatch();
-        pool.run(stage, liveStageJob(graph));
+        pool.runTracks(dag, liveStageJob(graph));
         pool.endDispatch();
     };
 
@@ -190,7 +267,7 @@ TEST(TrackProcessingPoolTest, FiltersLiveStageEntriesForIdleSingleAndMultiActive
     ASSERT_TRUE(addTestProcessor(*firstLive, firstTrace, error)) << error;
     std::thread::id processedThread;
     firstTrace.onProcess = [&processedThread] { processedThread = std::this_thread::get_id(); };
-    stage.push_back(firstLive);
+    tracks.push_back(firstLive);
     dispatchStage();
     EXPECT_EQ(firstTrace.processBlockCount, 1);
     EXPECT_EQ(processedThread, std::this_thread::get_id());
@@ -198,7 +275,7 @@ TEST(TrackProcessingPoolTest, FiltersLiveStageEntriesForIdleSingleAndMultiActive
     auto* secondLive = addMonitoredTrack(graph);
     ProcessorTrace secondTrace;
     ASSERT_TRUE(addTestProcessor(*secondLive, secondTrace, error)) << error;
-    stage.push_back(secondLive);
+    tracks.push_back(secondLive);
     dispatchStage();
     EXPECT_EQ(firstTrace.processBlockCount, 2);
     EXPECT_EQ(secondTrace.processBlockCount, 1);
@@ -261,6 +338,27 @@ TEST(TrackProcessingPoolTest, OfflineOutputIsBitIdenticalAcrossWorkerCounts) {
                                              {{0, -0.5}, {960, 0.5}}});
         snapshot.graph.tracks.push_back(std::move(copy));
     }
+    const auto makeCompressor = [](const juce::String& id) {
+        return NativeEffectSpec{
+            id,
+            {InternalEffectKindSpec::compressor, InternalEffectModeSpec::clean},
+            false,
+            {0.0, -18.0, 4.0, 5.0, 40.0, 3.0, 0.0, 20.0, 0.7071067811865476, 0.0, 100.0, 0.0}};
+    };
+    for (const auto* id : {"track:sc-mid", "track:sc-leaf"}) {
+        auto copy = audio;
+        copy.id = id;
+        for (auto& clip : copy.audioClips) clip.id += "-" + juce::String(id);
+        copy.effects.push_back(makeCompressor("fx:" + juce::String(id)));
+        snapshot.graph.tracks.push_back(std::move(copy));
+    }
+    // Track-to-track sidechain DAG (multi-source fan-in + chained depth).
+    snapshot.graph.mixer.sidechainSends = {
+        {"sc:0-to-mid", "track:audio-0", "fx:track:sc-mid", 0.0, SendPositionSpec::postFader, true},
+        {"sc:1-to-mid", "track:audio-1", "fx:track:sc-mid", -3.0, SendPositionSpec::preFader, true},
+        {"sc:mid-to-leaf", "track:sc-mid", "fx:track:sc-leaf", 0.0, SendPositionSpec::postFader,
+         true},
+    };
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::array<juce::MemoryBlock, 2> rendered;

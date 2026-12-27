@@ -393,7 +393,8 @@ private:
     template <typename Result, typename Visit>
     Result visitActiveGraph(Result fallback, Visit&& visit) const;
 
-    friend void processTrackStage(riffra::Track& track, const TrackStageJob& job) noexcept;
+    friend void processTrackStage(riffra::Track& track, const TrackStageJob& job,
+                                  std::span<MixerRoute* const> incomingSidechainRoutes) noexcept;
 
     // Rendering. Audio thread (or the offline render owner).
     void mixActiveGraph(const float* const* inputChannels, int inputChannelCount,
@@ -409,8 +410,6 @@ private:
                                      int channelCount, std::int64_t rangeStart,
                                      int destinationStart, int sampleCount) noexcept;
     void clearSidechainInputs(PreparedTimeline& timeline) noexcept;
-    void mixSidechainStage(PreparedTimeline& timeline, int stageIndex, std::int64_t rangeStart,
-                           int sampleCount, bool playing) noexcept;
     void processLiveAudioTracks(PreparedTimeline& timeline, const float* const* inputChannels,
                                 int inputChannelCount, std::int64_t rangeStart,
                                 int destinationStart, int sampleCount) noexcept;

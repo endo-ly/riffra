@@ -310,6 +310,21 @@ bool TimelineEngine::previewInternalEffectParams(const EffectOwnerSpec& deviceOw
             return false;
         }
         runtime->applyPreviewValues(parameterValues);
+        switch (deviceOwner.kind) {
+            case EffectOwnerKindSpec::track:
+                if (auto* track = graphs.latestCommitted->findTrack(deviceOwner.id);
+                    track != nullptr)
+                    track->runtime->deviceAutomationPreviews.notifyChange();
+                break;
+            case EffectOwnerKindSpec::bus:
+                if (auto* bus = graphs.latestCommitted->mixer.findBus(deviceOwner.id);
+                    bus != nullptr)
+                    bus->deviceAutomationPreviews.notifyChange();
+                break;
+            case EffectOwnerKindSpec::master:
+                graphs.latestCommitted->mixer.masterDeviceAutomationPreviews.notifyChange();
+                break;
+        }
         return true;
     });
 }

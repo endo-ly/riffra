@@ -101,11 +101,24 @@ private:
         double flutDepth = 0.0;
         double flutFreq = 0.0;
         double bias = 0.0;
-        double underBias = 0.0;
+        double invUnderBias = 0.0;
         std::array<double, kBiasStages> biasSlew{};
         double headBumpDrive = 0.0;
         double headBumpDecay = 0.0;
         double headBumpMix = 0.0;
+    };
+
+    /// Smoothed parameter values that drive `updateCoefficients`.
+    struct CoefficientParameters final {
+        double tilt = 0.0;
+        double shape = 0.0;
+        double flutter = 0.0;
+        double flutterSpeed = 0.0;
+        double bias = 0.0;
+        double headBump = 0.0;
+        double headBumpHz = 0.0;
+
+        [[nodiscard]] bool operator==(const CoefficientParameters&) const noexcept = default;
     };
 
     void beginSegment(int samples) noexcept;
@@ -139,6 +152,8 @@ private:
     SegmentRamp mixAmount;
     OutputTrim output;
     Coefficients coefficients;
+    CoefficientParameters cachedCoefficientParameters;
+    bool coefficientsValid = false;
     Oversampler oversampler;
     std::array<Channel, 2> channels;
     HeadBumpFilter headBumpA;

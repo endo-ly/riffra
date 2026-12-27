@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -48,6 +49,18 @@ struct ChannelLevels final {
         sumSquares += static_cast<double>(value) * value;
     }
     return {peak, static_cast<float>(std::sqrt(sumSquares / static_cast<double>(sampleCount)))};
+}
+
+/// Returns whether any bound automation lane changes across the block at `timelineSample`.
+[[nodiscard]] inline bool automationChangesInRange(
+    const std::span<const PluginParameterAutomation> bindings, const std::int64_t timelineSample,
+    const int sampleCount) noexcept {
+    if (sampleCount <= 0) return false;
+    for (const auto& binding : bindings) {
+        const auto start = timelineSample - binding.inputLatency;
+        if (binding.lane.changesInRange(start, start + sampleCount)) return true;
+    }
+    return false;
 }
 
 /// Holds the largest block meter values until the telemetry thread consumes them.
@@ -296,10 +309,15 @@ public:
 
     void resetIdleSuspension() noexcept { idleSuspension.reset(); }
 
-    [[nodiscard]] bool playbackInputActive(const int sampleCount) const noexcept {
+    [[nodiscard]] bool playbackInputActive(const int sampleCount,
+                                           const std::int64_t rangeStart) const noexcept {
         if (effectChain->hasActiveSidechainInput(sampleCount, IdleSuspension::silencePeak) ||
-            effectChain->hasPendingActivity() || !deviceAutomation.empty() ||
-            !instrumentAutomation.empty())
+            effectChain->hasPendingActivity() || deviceAutomationPreviews.hasPendingActivity() ||
+            automationChangesInRange(deviceAutomation,
+                                     rangeStart - routeLatencySamples + effectLatencySamples(),
+                                     sampleCount) ||
+            automationChangesInRange(instrumentAutomation, rangeStart - externalInputLatency,
+                                     sampleCount))
             return true;
         if (instrumentTrack) {
             if (!midiBuffer.isEmpty() || instrumentEventCount > 0 || liveMidiActive() ||
@@ -379,6 +397,7 @@ public:
     std::vector<PluginParameterAutomation> instrumentAutomation;
     /// Automation lanes bound to effect devices in the Track's chain.
     std::vector<PluginParameterAutomation> deviceAutomation;
+    DeviceAutomationPreviewTracker deviceAutomationPreviews;
     AutomationRuntime volumeAutomation;
     AutomationRuntime panAutomation;
     bool muted = false;

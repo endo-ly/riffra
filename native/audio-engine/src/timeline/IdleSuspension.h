@@ -3,8 +3,11 @@
 #include <JuceHeader.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <map>
+#include <utility>
 
 namespace riffra {
 
@@ -68,6 +71,51 @@ private:
     bool suspendedState = false;
     std::int64_t silentSamples = 0;
     std::int64_t requiredSilenceSamples = 0;
+};
+
+/// Tracks active transient device automation previews and live parameter edits so
+/// idle suspension wakes on preview start, change, and release.
+class DeviceAutomationPreviewTracker final {
+public:
+    /// Control side (under graph registry lock): records or clears a preview token.
+    void set(const juce::String& deviceId, const juce::String& parameterId,
+             const std::uint64_t token, const bool activeValue) {
+        const auto key = std::pair{deviceId, parameterId};
+        if (activeValue) {
+            activeTokens[key] = token;
+        } else if (const auto found = activeTokens.find(key);
+                   found != activeTokens.end() && found->second == token) {
+            activeTokens.erase(found);
+        }
+        active.store(!activeTokens.empty(), std::memory_order_release);
+        revision.fetch_add(1, std::memory_order_release);
+    }
+
+    /// Control side: wakes a suspended chain after a mid-gesture native parameter update.
+    void notifyChange() noexcept { revision.fetch_add(1, std::memory_order_release); }
+
+    /// Audio thread: whether a preview is active or changed since the last processed block.
+    [[nodiscard]] bool hasPendingActivity() const noexcept {
+        return active.load(std::memory_order_acquire) ||
+               revision.load(std::memory_order_acquire) != processedRevision;
+    }
+
+    /// Audio thread: snapshots the revision before processing so a concurrent control-side
+    /// preview update arriving during DSP remains pending for the next block.
+    [[nodiscard]] std::uint64_t currentRevision() const noexcept {
+        return revision.load(std::memory_order_acquire);
+    }
+
+    /// Audio thread: records that the current block processed up to `snapshotRevision`.
+    void markProcessed(const std::uint64_t snapshotRevision) noexcept {
+        processedRevision = snapshotRevision;
+    }
+
+private:
+    std::map<std::pair<juce::String, juce::String>, std::uint64_t> activeTokens;
+    std::atomic<bool> active{false};
+    std::atomic<std::uint64_t> revision{0};
+    std::uint64_t processedRevision = 0;
 };
 
 }  // namespace riffra

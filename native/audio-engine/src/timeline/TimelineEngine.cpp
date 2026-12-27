@@ -24,11 +24,11 @@ float fadeEnvelope(const float progress, const int fadeShape) noexcept {
 
 TimelineEngine::TimelineEngine(const bool offline)
     : offlineMode(offline),
-      pool(std::make_unique<TrackProcessingPool>(
-          std::max(0, static_cast<int>(std::thread::hardware_concurrency()) - (offline ? 1 : 2)),
-          offline ? TrackProcessingPool::offlineStagePollBudget
-                  : TrackProcessingPool::realtimeStagePollBudget,
-          !offline)),
+      pool(std::make_unique<TrackProcessingPool>(TrackProcessingPool::defaultWorkerCount(offline),
+                                                 offline
+                                                     ? TrackProcessingPool::offlineStagePollBudget
+                                                     : TrackProcessingPool::realtimeStagePollBudget,
+                                                 !offline)),
       recordingCapture(std::make_unique<RecordingCaptureRuntime>()) {
     if (!offlineMode) readAheadThread.startThread();
     publishFrame(realtime);
@@ -894,6 +894,7 @@ bool TimelineEngine::previewAutomationValue(const AutomationTargetKind kind, con
             case AutomationTargetKind::deviceParameter: {
                 LivePluginRack* rack = nullptr;
                 InternalEffectRuntime* internal = nullptr;
+                DeviceAutomationPreviewTracker* previewTracker = nullptr;
                 for (auto& track : graph->tracks) {
                     auto& runtime = *track->runtime;
                     if (runtime.instrument() != nullptr && track->instrumentDeviceId == id)
@@ -901,23 +902,42 @@ bool TimelineEngine::previewAutomationValue(const AutomationTargetKind kind, con
                     if (rack == nullptr) rack = runtime.effects().findDevice(id);
                     if (rack == nullptr && internal == nullptr)
                         internal = runtime.effects().findInternalEffect(id);
-                    if (rack != nullptr || internal != nullptr) break;
+                    if (rack != nullptr || internal != nullptr) {
+                        previewTracker = &runtime.deviceAutomationPreviews;
+                        break;
+                    }
                 }
                 if (rack == nullptr && internal == nullptr) {
                     for (auto& bus : graph->mixer.buses) {
-                        if ((rack = bus->effects->findDevice(id)) != nullptr) break;
-                        if ((internal = bus->effects->findInternalEffect(id)) != nullptr) break;
+                        if ((rack = bus->effects->findDevice(id)) != nullptr) {
+                            previewTracker = &bus->deviceAutomationPreviews;
+                            break;
+                        }
+                        if ((internal = bus->effects->findInternalEffect(id)) != nullptr) {
+                            previewTracker = &bus->deviceAutomationPreviews;
+                            break;
+                        }
                     }
                 }
                 if (rack == nullptr && internal == nullptr) {
                     rack = graph->mixer.masterEffects->findDevice(id);
                     if (rack == nullptr)
                         internal = graph->mixer.masterEffects->findInternalEffect(id);
+                    if (rack != nullptr || internal != nullptr)
+                        previewTracker = &graph->mixer.masterDeviceAutomationPreviews;
                 }
-                if (rack != nullptr)
-                    return rack->setAutomationPreview(parameterId, previewToken, value, error);
-                if (internal != nullptr)
-                    return internal->setAutomationPreview(parameterId, previewToken, value, error);
+                if (rack != nullptr) {
+                    if (!rack->setAutomationPreview(parameterId, previewToken, value, error))
+                        return false;
+                    previewTracker->set(id, parameterId, previewToken, value.has_value());
+                    return true;
+                }
+                if (internal != nullptr) {
+                    if (!internal->setAutomationPreview(parameterId, previewToken, value, error))
+                        return false;
+                    previewTracker->set(id, parameterId, previewToken, value.has_value());
+                    return true;
+                }
                 break;
             }
         }

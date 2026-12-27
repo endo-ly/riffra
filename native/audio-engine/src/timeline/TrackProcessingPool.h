@@ -2,7 +2,6 @@
 
 #include <JuceHeader.h>
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -31,55 +30,56 @@ struct TrackStageJob final {
     bool measureLoad = true;
 };
 
-void processTrackStage(Track& track, const TrackStageJob& job) noexcept;
+void processTrackStage(Track& track, const TrackStageJob& job,
+                       std::span<MixerRoute* const> incomingSidechainRoutes = {}) noexcept;
 
-/// Runs independent track DSP and joins it before the caller mixes the master.
+/// Runs dependency-ordered track DSP and independent mixer channels on worker threads.
 class TrackProcessingPool final {
 public:
     static constexpr std::chrono::microseconds realtimeStagePollBudget{200};
     static constexpr std::chrono::microseconds offlineStagePollBudget{1000};
-    static constexpr std::size_t maximumDispatchOrder = 512;
+
+    /// Worker thread count for the current machine (physical cores - 1 realtime,
+    /// logical threads - 1 offline).
+    [[nodiscard]] static int defaultWorkerCount(bool offline) noexcept;
 
     explicit TrackProcessingPool(int workerCount,
                                  std::chrono::microseconds pollBudget = realtimeStagePollBudget,
                                  bool realtimeThreads = true);
     ~TrackProcessingPool();
-    /// Marks the span of stage calls whose workers may poll between stages.
+    /// Marks the span of back-to-back dispatches whose needed workers may briefly poll.
     void beginDispatch() noexcept;
     void endDispatch() noexcept;
-    /// Requests one rebuild of the dispatch order on the next stage run.
+    /// Requests one rebuild of cached root dispatch orders on the next run.
     void invalidateDispatchOrder() noexcept {
         dispatchOrderGeneration.fetch_add(1, std::memory_order_relaxed);
     }
-    void run(std::span<Track* const> tracks, const TrackStageJob& job) noexcept;
+    /// Runs every Track in `dag` respecting upstream dependencies and joins before returning.
+    void runTracks(PreparedTimeline::TrackDag& dag, const TrackStageJob& job,
+                   std::size_t nextStageWorkers = 0) noexcept;
     void runMixer(std::span<MixerChannel* const> channels, int sampleCount, std::int64_t rangeStart,
-                  bool playing, const PreparedTimeline& graph) noexcept;
+                  bool playing, const PreparedTimeline& graph, bool keepWarm = false) noexcept;
 
 private:
-    struct DispatchEntry final {
-        std::uint32_t costUs;
-        std::size_t index;
-    };
-
     class Worker;
-    void prepareDispatchOrder(std::span<Track* const> stage) noexcept;
-    void processAvailableTracks() noexcept;
-    void execute(std::size_t activeCount) noexcept;
+    void prepareDagOrder(PreparedTimeline::TrackDag& dag) noexcept;
+    void processAvailableWork(const Worker* self) noexcept;
+    void processDagWork(bool isCaller, const Worker* self) noexcept;
+    void processMixerWork() noexcept;
+    [[nodiscard]] std::uint32_t tryPopReadyTrack() noexcept;
+    void wakeDagWorkers(std::size_t needed, const Worker* self) noexcept;
 
     std::vector<std::unique_ptr<Worker>> workers;
     std::chrono::microseconds stagePollBudget;
     std::atomic<bool> dispatchActive{false};
-    std::array<DispatchEntry, maximumDispatchOrder> dispatchOrder{};
-    std::span<const DispatchEntry> dispatch;
-    alignas(64) std::atomic<std::size_t> nextTrack{0};
-    alignas(64) std::span<Track* const> tracks;
+    std::atomic<std::size_t> pollWorkerLimit{0};
+    alignas(64) std::atomic<std::size_t> dagReadIndex{0};
+    alignas(64) std::atomic<std::size_t> dagWriteIndex{0};
+    alignas(64) std::atomic<std::size_t> dagRemainingTracks{0};
+    alignas(64) std::atomic<std::size_t> nextChannel{0};
+    alignas(64) PreparedTimeline::TrackDag* activeDag = nullptr;
     std::span<MixerChannel* const> channels;
     TrackStageJob job{};
-    /// Stage the dispatch order was built for, the order it produced, and the load generation.
-    const void* orderedStage = nullptr;
-    std::size_t orderedStageSize = 0;
-    std::span<const DispatchEntry> orderedDispatch;
-    std::uint32_t orderedGeneration = 0;
     std::atomic<std::uint32_t> dispatchOrderGeneration{0};
 };
 

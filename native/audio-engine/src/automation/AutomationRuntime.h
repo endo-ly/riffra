@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -154,6 +155,34 @@ public:
     [[nodiscard]] bool stepped() const noexcept { return step; }
 
     [[nodiscard]] bool empty() const noexcept { return points.empty(); }
+
+    /// Returns whether the lane value is not constant across `[startSample - 1, endSample)`.
+    [[nodiscard]] bool changesInRange(const std::int64_t startSample,
+                                      const std::int64_t endSample) const noexcept {
+        if (points.size() <= 1 || endSample <= startSample) return false;
+        const auto prev =
+            startSample > std::numeric_limits<std::int64_t>::min() ? startSample - 1 : startSample;
+        const auto last = endSample - 1;
+        if (points.front().sample > last) return false;
+        const auto idxPrev = indexFor(prev);
+        if (idxPrev >= points.size()) return false;
+        if (!step && idxPrev > 0 && points[idxPrev - 1].value != points[idxPrev].value) return true;
+        const auto baseValue = idxPrev == 0 ? points.front().value : points[idxPrev - 1].value;
+        auto idx = idxPrev;
+        while (idx < points.size() && points[idx].sample <= last) {
+            const auto firstAtSample = idx;
+            while (idx + 1 < points.size() && points[idx + 1].sample == points[idx].sample) ++idx;
+            if (!step && firstAtSample > 0 && points[firstAtSample].sample > startSample &&
+                points[firstAtSample].value != baseValue)
+                return true;
+            if (points[idx].value != baseValue) return true;
+            ++idx;
+        }
+        if (!step && idx > 0 && idx < points.size() && points[idx - 1].sample < last &&
+            points[idx - 1].value != points[idx].value)
+            return true;
+        return false;
+    }
 
     [[nodiscard]] Cursor cursorAt(const std::int64_t sample) const noexcept {
         return Cursor(*this, sample);

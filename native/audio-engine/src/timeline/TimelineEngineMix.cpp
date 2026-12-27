@@ -339,13 +339,14 @@ void TimelineEngine::processTracks(PreparedTimeline& prepared,
                                    const float transportGainStep) noexcept {
     processLiveAudioTracks(prepared, physicalInputChannels, physicalInputChannelCount, rangeStart,
                            destinationStart, sampleCount);
-    clearSidechainInputs(prepared);
-    for (std::size_t stageIndex = 0; stageIndex < prepared.processingStages.size(); ++stageIndex) {
-        pool->run(prepared.processingStages[stageIndex],
-                  {TrackStageKind::playback, &prepared, rangeStart, destinationStart, sampleCount,
-                   transportGainStart, transportGainStep, true, true, true});
-        mixSidechainStage(prepared, static_cast<int>(stageIndex), rangeStart, sampleCount, true);
-    }
+    const auto nextStageWorkers =
+        prepared.mixer.parallelChannels.size() > 1
+            ? prepared.mixer.parallelChannels.size() - 1
+            : (batchDispatchDepth > 0 ? prepared.tracks.size() : std::size_t{0});
+    pool->runTracks(prepared.trackDag,
+                    {TrackStageKind::playback, &prepared, rangeStart, destinationStart, sampleCount,
+                     transportGainStart, transportGainStep, true, true, true},
+                    nextStageWorkers);
     mixProductionOutput(prepared, outputChannels, channelCount, rangeStart, destinationStart,
                         sampleCount, true);
     if (prepared.fadeOutSamples > 0) {
@@ -446,23 +447,17 @@ void TimelineEngine::clearSidechainInputs(PreparedTimeline& timeline) noexcept {
     timeline.mixer.masterEffects->clearSidechainBuffers();
 }
 
-void TimelineEngine::mixSidechainStage(PreparedTimeline& timeline, const int stageIndex,
-                                       const std::int64_t rangeStart, const int sampleCount,
-                                       const bool playing) noexcept {
-    for (auto* route : timeline.mixer.sidechainRoutesByStage[static_cast<std::size_t>(stageIndex)])
-        route->mix(sampleCount, rangeStart, playing);
-}
-
 void TimelineEngine::processLiveInstrumentTracks(
     PreparedTimeline& prepared, float* const* outputChannels, const int channelCount,
     const std::int64_t rangeStart, const int destinationStart, const int sampleCount) noexcept {
-    clearSidechainInputs(prepared);
-    for (std::size_t stageIndex = 0; stageIndex < prepared.processingStages.size(); ++stageIndex) {
-        pool->run(prepared.processingStages[stageIndex],
-                  {TrackStageKind::live, &prepared, rangeStart, destinationStart, sampleCount, 1.0f,
-                   0.0f, false, false, !offlineMode});
-        mixSidechainStage(prepared, static_cast<int>(stageIndex), rangeStart, sampleCount, false);
-    }
+    const auto nextStageWorkers =
+        prepared.mixer.parallelChannels.size() > 1
+            ? prepared.mixer.parallelChannels.size() - 1
+            : (batchDispatchDepth > 0 ? prepared.tracks.size() : std::size_t{0});
+    pool->runTracks(prepared.trackDag,
+                    {TrackStageKind::live, &prepared, rangeStart, destinationStart, sampleCount,
+                     1.0f, 0.0f, false, false, !offlineMode},
+                    nextStageWorkers);
     mixProductionOutput(prepared, outputChannels, channelCount, rangeStart, destinationStart,
                         sampleCount, false);
 }
@@ -518,12 +513,14 @@ void TimelineEngine::processLiveInstrumentTrack(const PreparedTimeline& prepared
         context.externalInput = runtime.externalInputBuffer.getArrayOfReadPointers();
         context.externalInputChannelCount = 2;
     }
+    const auto previewRevision = runtime.deviceAutomationPreviews.currentRevision();
     runtime.instrument()->process(runtime.liveInputBuffer.getArrayOfWritePointers(), 2, sampleCount,
                                   nullptr, context);
     runtime.effects().process(runtime.liveInputBuffer.getArrayOfReadPointers(), 2,
                               runtime.processedBuffer.getArrayOfWritePointers(), 2, sampleCount,
                               nullptr, runtime.deviceAutomation, rangeStart, playing,
                               &runtime.effectAlignment, &context.transport);
+    runtime.deviceAutomationPreviews.markProcessed(previewRevision);
     runtime.markLiveMidiProcessed(sampleCount);
 }
 
@@ -682,23 +679,34 @@ void TimelineEngine::mixProductionOutput(PreparedTimeline& prepared, float* cons
         }
     }
     auto& mixer = prepared.mixer;
+    if (!mixer.busAndMasterSidechainRoutes.empty()) {
+        for (auto& bus : mixer.buses) bus->effects->clearSidechainBuffers();
+        mixer.masterEffects->clearSidechainBuffers();
+        for (auto* route : mixer.busAndMasterSidechainRoutes)
+            route->mix(sampleCount, rangeStart, playing);
+    }
     mixer.masterInput.clear(0, sampleCount);
     for (auto& bus : mixer.buses) bus->input.clear(0, sampleCount);
     for (auto& route : mixer.trackRoutes) route->mix(sampleCount, rangeStart, playing);
-    pool->runMixer(mixer.parallelChannels, sampleCount, rangeStart, playing, prepared);
+    pool->runMixer(mixer.parallelChannels, sampleCount, rangeStart, playing, prepared,
+                   batchDispatchDepth > 0);
     for (auto& route : mixer.busRoutes) route->mix(sampleCount, rangeStart, playing);
     const auto masterPending =
         mixer.masterEffects->hasPendingActivity() ||
         mixer.masterEffects->hasActiveSidechainInput(sampleCount, IdleSuspension::silencePeak) ||
-        !mixer.masterDeviceAutomation.empty();
+        mixer.masterDeviceAutomationPreviews.hasPendingActivity() ||
+        (playing && automationChangesInRange(mixer.masterDeviceAutomation,
+                                             rangeStart - mixer.masterInputLatency, sampleCount));
     if (mixer.masterIdleSuspension.requiresProcessing(masterPending, mixer.masterInput,
                                                       sampleCount)) {
+        const auto masterPreviewRevision = mixer.masterDeviceAutomationPreviews.currentRevision();
         const auto position = prepared.transportAt(rangeStart - mixer.masterInputLatency, playing);
         mixer.masterEffects->process(mixer.masterInput.getArrayOfReadPointers(), 2,
                                      mixer.masterOutput.getArrayOfWritePointers(), 2, sampleCount,
                                      nullptr, mixer.masterDeviceAutomation,
                                      rangeStart - mixer.masterInputLatency, playing,
                                      &mixer.masterEffectAlignment, &position);
+        mixer.masterDeviceAutomationPreviews.markProcessed(masterPreviewRevision);
         mixer.masterIdleSuspension.observe(sampleCount, masterPending, mixer.masterOutput);
     } else {
         mixer.masterEffects->advanceSilence(sampleCount);
@@ -867,9 +875,14 @@ void TimelineEngine::mixActiveGraph(const float* const* inputChannels, const int
             if (runtime.instrument() != nullptr && runtime.instrument()->vst3Rack() != nullptr)
                 runtime.instrument()->vst3Rack()->notifyTransportStopped(position, count);
             runtime.effects().notifyTransportStopped(position, count);
+            runtime.resetIdleSuspension();
         }
-        for (auto& bus : active->mixer.buses) bus->effects->notifyTransportStopped(position, count);
+        for (auto& bus : active->mixer.buses) {
+            bus->effects->notifyTransportStopped(position, count);
+            bus->idleSuspension.reset();
+        }
         active->mixer.masterEffects->notifyTransportStopped(position, count);
+        active->mixer.masterIdleSuspension.reset();
     }
     realtime.metronomeTransportSegmentCount = 0;
     if (std::exchange(realtime.resetPlaybackPending, false)) {

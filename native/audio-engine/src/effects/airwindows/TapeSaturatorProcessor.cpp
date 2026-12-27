@@ -33,6 +33,10 @@ constexpr double kTailSeconds = 0.1;
 constexpr double kMaximumFlutterDepth = 498.0;
 /// Length of the circular flutter buffer.
 constexpr int kFlutterBufferLength = 1000;
+/// Reciprocal of the bias hold factor.
+constexpr double kInvBiasHold = 1.0 / 0.975;
+/// Reciprocal of the dubly log-compression denominator.
+constexpr double kInvDublyLogScale = 1.0 / 2.40823996531;
 
 }  // namespace
 
@@ -94,37 +98,45 @@ void TapeSaturatorProcessor::setHeadBumpCoefficients(HeadBumpFilter& filter,
 }
 
 void TapeSaturatorProcessor::updateCoefficients() noexcept {
-    const auto tiltNorm = tilt.value() * 0.01;
+    const CoefficientParameters current{
+        tilt.value(), shape.value(),    flutter.value(),    flutterSpeed.value(),
+        bias.value(), headBump.value(), headBumpHz.value(),
+    };
+    if (coefficientsValid && current == cachedCoefficientParameters) return;
+    cachedCoefficientParameters = current;
+    coefficientsValid = true;
+    const auto tiltNorm = current.tilt * 0.01;
     coefficients.dublyAmount = tiltNorm * 2.0;
     coefficients.outlyAmount = std::max((1.0 - tiltNorm) * -2.0, -1.0);
-    const auto shapeNorm = shape.value() * 0.01;
+    const auto shapeNorm = current.shape * 0.01;
     coefficients.encFreq = (1.0 - shapeNorm) / overallScale;
     coefficients.decFreq = shapeNorm / overallScale;
     coefficients.midFreq = ((shapeNorm * 0.618) + 0.382) / overallScale;
-    const auto flutterNorm = flutter.value() * 0.01;
+    const auto flutterNorm = current.flutter * 0.01;
     const auto flutterCubed = flutterNorm * flutterNorm * flutterNorm;
     coefficients.flutDepth =
         std::min(flutterCubed * flutterCubed * overallScale * 50.0, kMaximumFlutterDepth);
-    const auto speedNorm = flutterSpeed.value() * 0.01;
+    const auto speedNorm = current.flutterSpeed * 0.01;
     coefficients.flutFreq = (0.02 * (speedNorm * speedNorm * speedNorm)) / overallScale;
-    coefficients.bias = bias.value() * 0.01;
+    coefficients.bias = current.bias * 0.01;
     const auto biasSquared = coefficients.bias * coefficients.bias;
-    coefficients.underBias = (biasSquared * biasSquared * 0.25) / overallScale;
+    auto underBias = (biasSquared * biasSquared * 0.25) / overallScale;
     const auto inverseBias = 1.0 - coefficients.bias;
     auto overBias = (inverseBias * inverseBias * inverseBias) / overallScale;
-    if (coefficients.bias > 0.0) coefficients.underBias = 0.0;
+    if (coefficients.bias > 0.0) underBias = 0.0;
     if (coefficients.bias < 0.0) overBias = 1.0 / overallScale;
+    coefficients.invUnderBias = underBias > 0.0 ? 1.0 / underBias : 0.0;
     auto scaled = overBias;
     for (auto stage = kBiasStages; stage-- > 0;) {
         coefficients.biasSlew[stage] = scaled;
         scaled *= kGoldenRatio;
     }
-    const auto headNorm = headBump.value() * 0.01;
+    const auto headNorm = current.headBump * 0.01;
     coefficients.headBumpDrive = (headNorm * 0.1) / overallScale;
     coefficients.headBumpDecay = 0.0618 / std::sqrt(overallScale);
     coefficients.headBumpMix = headNorm * 0.5;
     coefficients.subFreq = (std::sin(headNorm * std::numbers::pi) * 0.008) / overallScale;
-    const auto bumpFrequency = headBumpHz.value() / sampleRate;
+    const auto bumpFrequency = current.headBumpHz / sampleRate;
     setHeadBumpCoefficients(headBumpA, bumpFrequency);
     setHeadBumpCoefficients(headBumpB, bumpFrequency * 0.9375);
 }
@@ -153,7 +165,7 @@ double TapeSaturatorProcessor::encodeDubly(TapeState& state, double sample) cons
     highPart = std::clamp(highPart, -1.0, 1.0);
     auto dubly = std::abs(highPart);
     if (dubly > 0.0) {
-        const auto adjust = std::log(1.0 + 255.0 * dubly) / 2.40823996531;
+        const auto adjust = std::log(1.0 + 255.0 * dubly) * kInvDublyLogScale;
         if (adjust > 0.0) dubly /= adjust;
         state.compEnc = state.compEnc * (1.0 - coefficients.encFreq) + dubly * coefficients.encFreq;
         sample += highPart * state.compEnc * coefficients.dublyAmount;
@@ -169,7 +181,7 @@ double TapeSaturatorProcessor::decodeDubly(TapeState& state, double sample) cons
     highPart = std::clamp(highPart, -1.0, 1.0);
     auto dubly = std::abs(highPart);
     if (dubly > 0.0) {
-        const auto adjust = std::log(1.0 + 255.0 * dubly) / 2.40823996531;
+        const auto adjust = std::log(1.0 + 255.0 * dubly) * kInvDublyLogScale;
         if (adjust > 0.0) dubly /= adjust;
         state.compDec = state.compDec * (1.0 - coefficients.decFreq) + dubly * coefficients.decFreq;
         sample += highPart * state.compDec * coefficients.outlyAmount;
@@ -200,9 +212,10 @@ double TapeSaturatorProcessor::applyBias(TapeState& state, double sample) const 
     if (std::abs(coefficients.bias) <= 0.001) return sample;
     for (std::size_t stage = 0; stage < kBiasStages; ++stage) {
         auto& held = state.bias[stage];
-        if (coefficients.underBias > 0.0) {
-            const auto stuck = std::abs(sample - held / 0.975) / coefficients.underBias;
-            if (stuck < 1.0) sample = sample * stuck + (held / 0.975) * (1.0 - stuck);
+        if (coefficients.invUnderBias > 0.0) {
+            const auto unheld = held * kInvBiasHold;
+            const auto stuck = std::abs(sample - unheld) * coefficients.invUnderBias;
+            if (stuck < 1.0) sample = sample * stuck + unheld * (1.0 - stuck);
         }
         const auto slew = coefficients.biasSlew[stage];
         sample = std::clamp(sample, held - slew, held + slew);
@@ -245,7 +258,8 @@ double TapeSaturatorProcessor::processFlutter(Channel& channel, const std::size_
                                               const double sample) noexcept {
     const auto factor = oversampler.factor();
     const auto frame = [&](const int delay) -> double& {
-        const auto index = (flutterCount + delay) % kFlutterBufferLength;
+        auto index = flutterCount + delay;
+        if (index >= kFlutterBufferLength) index -= kFlutterBufferLength;
         return channel.flutterLine[static_cast<std::size_t>(index) * factor + position];
     };
     frame(0) = sample;
@@ -353,6 +367,7 @@ void TapeSaturatorProcessor::reset() noexcept {
     flutterCount = 0;
     rngLeft.reset();
     rngRight.reset();
+    coefficientsValid = false;
     updateCoefficients();
 }
 

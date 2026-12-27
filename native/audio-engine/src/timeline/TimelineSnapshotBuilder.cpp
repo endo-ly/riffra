@@ -205,10 +205,10 @@ AutomationRuntime prepareAutomation(const AutomationLaneIndex& lanes,
                                     const PreparedTimeline& prepared, AutomationTargetKind kind,
                                     const juce::String& id);
 
-/// Creates the mixer routes feeding every prepared auxiliary input.
+/// Creates the mixer routes feeding every prepared auxiliary input and records them in `routes`.
 bool appendSidechainRoutes(const AutomationLaneIndex& lanes, PreparedTimeline& prepared,
                            PluginChain& chain, const std::vector<SidechainAlignment>& entries,
-                           juce::String& error) {
+                           std::vector<MixerRoute*>& routes, juce::String& error) {
     for (const auto& entry : entries) {
         auto* destination = chain.sidechainBuffer(entry.deviceId);
         for (const auto* send : entry.sends) {
@@ -228,23 +228,11 @@ bool appendSidechainRoutes(const AutomationLaneIndex& lanes, PreparedTimeline& p
             if (!prepareRouteDelay(route->delay, entry.alignedLatency - source.routeLatencySamples,
                                    error))
                 return false;
+            routes.push_back(route.get());
             prepared.mixer.sidechainRoutes.push_back(std::move(route));
         }
     }
     return true;
-}
-
-/// Groups the prepared sidechain routes by the stage whose output they carry.
-void organizeSidechainRoutes(PreparedTimeline& prepared, const std::vector<int>& levels) {
-    prepared.mixer.sidechainRoutesByStage.assign(prepared.processingStages.size(), {});
-    for (auto& route : prepared.mixer.sidechainRoutes) {
-        for (std::size_t index = 0; index < prepared.tracks.size(); ++index) {
-            if (prepared.tracks[index]->runtime.get() != route->track) continue;
-            prepared.mixer.sidechainRoutesByStage[static_cast<std::size_t>(levels[index])]
-                .push_back(route.get());
-            break;
-        }
-    }
 }
 
 juce::String instrumentId(const std::optional<InstrumentSpec>& instrument) {
@@ -903,9 +891,23 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     const auto warmUpEnd = Clock::now();
     const auto routingStart = Clock::now();
 
-    std::vector<int> levels(prepared->tracks.size(), -1);
-    std::vector<std::vector<const TrackRuntime*>> trackDependencies(prepared->tracks.size());
-    for (std::size_t index = 0; index < prepared->tracks.size(); ++index) {
+    const auto trackCount = prepared->tracks.size();
+    const auto findTrackIndex = [&](const juce::String& trackId) -> std::optional<std::uint32_t> {
+        for (std::size_t candidate = 0; candidate < trackCount; ++candidate)
+            if (prepared->tracks[candidate]->id == trackId)
+                return static_cast<std::uint32_t>(candidate);
+        return std::nullopt;
+    };
+
+    auto& dag = prepared->trackDag;
+    dag.nodes.resize(trackCount);
+    std::vector<std::vector<std::uint32_t>> upstreamIndices(trackCount);
+    const auto addDependency = [&](const std::size_t downstream, const std::uint32_t upstream) {
+        auto& deps = upstreamIndices[downstream];
+        if (std::find(deps.begin(), deps.end(), upstream) == deps.end()) deps.push_back(upstream);
+    };
+    for (std::size_t index = 0; index < trackCount; ++index) {
+        dag.nodes[index].track = prepared->tracks[index].get();
         auto& runtime = *prepared->tracks[index]->runtime;
         auto* sonalloy = dynamic_cast<SonalloyInstrumentRuntime*>(runtime.instrument());
         const auto& sourceIds = snapshot.graph.tracks[index].externalAudioSourceTrackIds;
@@ -915,14 +917,15 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
             return false;
         }
         for (const auto& sourceId : sourceIds) {
-            auto* source = prepared->findTrack(sourceId);
-            if (source == nullptr || source == prepared->tracks[index].get()) {
+            const auto sourceIndex = findTrackIndex(sourceId);
+            if (!sourceIndex.has_value() || *sourceIndex == index) {
                 error = prepared->tracks[index]->id +
                         ": external audio source is missing or refers to itself.";
                 return false;
             }
-            runtime.externalAudioSources.push_back({source->runtime.get(), {}});
-            trackDependencies[index].push_back(source->runtime.get());
+            runtime.externalAudioSources.push_back(
+                {prepared->tracks[*sourceIndex]->runtime.get(), {}});
+            addDependency(index, *sourceIndex);
         }
         const auto& effects = prepared->tracks[index]->effects;
         for (const auto& send : snapshot.graph.mixer.sidechainSends) {
@@ -933,60 +936,67 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                              }) ||
                 runtime.effects().sidechainBuffer(send.targetDeviceId) == nullptr)
                 continue;
-            trackDependencies[index].push_back(
-                prepared->findTrack(send.sourceTrackId)->runtime.get());
+            const auto sourceIndex = findTrackIndex(send.sourceTrackId);
+            if (!sourceIndex.has_value()) {
+                error = prepared->tracks[index]->id + ": sidechain source track is missing.";
+                return false;
+            }
+            addDependency(index, *sourceIndex);
         }
     }
-    std::size_t remaining = levels.size();
-    for (int level = 0; remaining > 0; ++level) {
-        std::vector<Track*> stage;
-        for (std::size_t index = 0; index < levels.size(); ++index) {
-            if (levels[index] >= 0) continue;
-            const auto ready = std::all_of(
-                trackDependencies[index].begin(), trackDependencies[index].end(),
-                [&](const TrackRuntime* dependency) {
-                    for (std::size_t candidate = 0; candidate < levels.size(); ++candidate)
-                        if (prepared->tracks[candidate]->runtime.get() == dependency)
-                            return levels[candidate] >= 0 && levels[candidate] < level;
-                    return false;
-                });
-            if (!ready) continue;
-            stage.push_back(prepared->tracks[index].get());
-            levels[index] = level;
-            --remaining;
-        }
-        if (stage.empty()) {
-            error = "Track routes contain a cycle.";
+    for (std::size_t index = 0; index < trackCount; ++index) {
+        dag.nodes[index].dependencyCount =
+            static_cast<std::uint32_t>(upstreamIndices[index].size());
+        for (const auto upstream : upstreamIndices[index])
+            dag.nodes[upstream].dependents.push_back(static_cast<std::uint32_t>(index));
+    }
+
+    std::vector<std::uint32_t> remainingDeps(trackCount);
+    std::vector<std::uint32_t> ready;
+    ready.reserve(trackCount);
+    for (std::size_t index = 0; index < trackCount; ++index) {
+        remainingDeps[index] = dag.nodes[index].dependencyCount;
+        if (remainingDeps[index] == 0) ready.push_back(static_cast<std::uint32_t>(index));
+    }
+    std::size_t visited = 0;
+    for (std::size_t cursor = 0; cursor < ready.size(); ++cursor) {
+        const auto index = ready[cursor];
+        ++visited;
+        auto* track = prepared->tracks[index].get();
+        auto& runtime = *track->runtime;
+        for (const auto& input : runtime.externalAudioSources)
+            runtime.externalInputLatency =
+                std::max(runtime.externalInputLatency, input.source->routeLatencySamples);
+        const auto sourceLatency = runtime.externalInputLatency;
+        for (auto& input : runtime.externalAudioSources)
+            input.delay.prepare(
+                static_cast<int>(sourceLatency - input.source->routeLatencySamples));
+        const auto instrumentLatency =
+            runtime.instrument() != nullptr ? runtime.instrument()->latencySamples() : 0;
+        std::vector<SidechainAlignment> entries;
+        if (!computeSidechainAlignment(runtime.effects(), track->effects, sendsByTargetDevice,
+                                       *prepared, sourceLatency + instrumentLatency, entries,
+                                       error))
             return false;
+        if (!runtime.effectAlignment.prepare(effectDeviceIds(track->effects),
+                                             alignmentDelays(entries), maximumBlockSize, error))
+            return false;
+        if (!appendSidechainRoutes(lanes, *prepared, runtime.effects(), entries,
+                                   dag.nodes[index].incomingSidechainRoutes, error))
+            return false;
+        runtime.pluginDelaySamples = runtime.pluginLatencySamples();
+        runtime.routeLatencySamples = sourceLatency + runtime.pluginDelaySamples;
+        runtime.postEffectCompensationDelaySamples = runtime.routeLatencySamples;
+        for (auto& clip : runtime.midiClips) clip.startSample += sourceLatency;
+        for (const auto dependent : dag.nodes[index].dependents) {
+            if (--remainingDeps[dependent] == 0) ready.push_back(dependent);
         }
-        for (auto* track : stage) {
-            auto& runtime = *track->runtime;
-            for (const auto& input : runtime.externalAudioSources)
-                runtime.externalInputLatency =
-                    std::max(runtime.externalInputLatency, input.source->routeLatencySamples);
-            const auto sourceLatency = runtime.externalInputLatency;
-            for (auto& input : runtime.externalAudioSources)
-                input.delay.prepare(
-                    static_cast<int>(sourceLatency - input.source->routeLatencySamples));
-            const auto instrumentLatency =
-                runtime.instrument() != nullptr ? runtime.instrument()->latencySamples() : 0;
-            std::vector<SidechainAlignment> entries;
-            if (!computeSidechainAlignment(runtime.effects(), track->effects, sendsByTargetDevice,
-                                           *prepared, sourceLatency + instrumentLatency, entries,
-                                           error))
-                return false;
-            if (!runtime.effectAlignment.prepare(effectDeviceIds(track->effects),
-                                                 alignmentDelays(entries), maximumBlockSize, error))
-                return false;
-            if (!appendSidechainRoutes(lanes, *prepared, runtime.effects(), entries, error))
-                return false;
-            runtime.pluginDelaySamples = runtime.pluginLatencySamples();
-            runtime.routeLatencySamples = sourceLatency + runtime.pluginDelaySamples;
-            runtime.postEffectCompensationDelaySamples = runtime.routeLatencySamples;
-            for (auto& clip : runtime.midiClips) clip.startSample += sourceLatency;
-        }
-        prepared->processingStages.push_back(std::move(stage));
     }
+    if (visited != trackCount) {
+        error = "Track routes contain a cycle.";
+        return false;
+    }
+    dag.prepare();
 
     auto& summary = prepared->summary;
     summary.trackCount = prepared->tracks.size();
@@ -1022,7 +1032,6 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         return false;
     }
     report({}, {}, {}, LoadPhase::routing);
-    organizeSidechainRoutes(*prepared, levels);
     if (!prepareDeviceAutomation(graph, *prepared, pluginSteps, cancellation, error)) return false;
     std::sort(prepared->timebaseChangeSamples.begin(), prepared->timebaseChangeSamples.end());
     prepared->timebaseChangeSamples.erase(
@@ -1247,7 +1256,9 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         if (!bus.effectAlignment.prepare(effectDeviceIds(bus.effectSpecs), alignmentDelays(entries),
                                          blockSize, error))
             return false;
-        if (!appendSidechainRoutes(lanes, prepared, *bus.effects, entries, error)) return false;
+        if (!appendSidechainRoutes(lanes, prepared, *bus.effects, entries,
+                                   mixer.busAndMasterSidechainRoutes, error))
+            return false;
     }
     for (auto& bus : mixer.buses) {
         const auto* spec = busSpec(bus->id);
@@ -1268,7 +1279,8 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         if (!mixer.masterEffectAlignment.prepare(effectDeviceIds(mixer.masterEffectSpecs),
                                                  alignmentDelays(entries), blockSize, error))
             return false;
-        if (!appendSidechainRoutes(lanes, prepared, *mixer.masterEffects, entries, error))
+        if (!appendSidechainRoutes(lanes, prepared, *mixer.masterEffects, entries,
+                                   mixer.busAndMasterSidechainRoutes, error))
             return false;
     }
     for (auto& route : mixer.trackRoutes) {
