@@ -10,11 +10,7 @@ type MixParameter = 'gainDb' | 'pan';
 export function useChannelMixValue(
   channel: Track | MixBus,
   parameter: MixParameter,
-  options: {
-    sessionId: string;
-    disabled?: boolean;
-    onError?: (message: string) => void;
-  },
+  options: { sessionId: string; disabled?: boolean; onError?: (message: string) => void },
 ) {
   const { api } = useSessionContext();
   const owner = useMemo(

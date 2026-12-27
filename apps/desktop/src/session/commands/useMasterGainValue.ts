@@ -5,10 +5,7 @@ import { usePreviewedValue } from './usePreviewedValue';
 
 export function useMasterGainValue(
   session: CreativeSession,
-  options: {
-    disabled?: boolean;
-    onError?: (message: string) => void;
-  } = {},
+  options: { disabled?: boolean; onError?: (message: string) => void } = {},
 ) {
   const { api } = useSessionContext();
   const read = useCallback(
