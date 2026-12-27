@@ -9,6 +9,7 @@ import { canonicalState, defaultSession } from '@/native/preview/fixtures';
 import { SessionProvider, SessionRuntime } from '@/session';
 import { useSessionContext, type Session } from '@/session/session-context';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
+import { stubResizeObserver } from '@/test/support/resize-observer';
 import { ScreenSwitch } from '@/web/ScreenSwitch';
 
 function addViewportMeta() {
@@ -58,6 +59,7 @@ function sessionWithInstrumentTrack() {
 }
 
 beforeEach(() => {
+  stubResizeObserver();
   localStorage.clear();
 });
 
@@ -78,7 +80,7 @@ describe('ScreenSwitch', () => {
     renderBrowser();
 
     // Assert: a small device opens the mobile screen without saving a preference.
-    await screen.findByRole('button', { name: 'Desktop view' });
+    await screen.findByRole('button', { name: 'Menu' });
     expect(localStorage.getItem('riffra.screen')).toBeNull();
     expect(meta).toHaveAttribute(
       'content',
@@ -86,6 +88,7 @@ describe('ScreenSwitch', () => {
     );
 
     // Act
+    await user.click(screen.getByRole('button', { name: 'Menu' }));
     await user.click(screen.getByRole('button', { name: 'Desktop view' }));
 
     // Assert
@@ -97,7 +100,7 @@ describe('ScreenSwitch', () => {
     await user.click(screen.getByRole('button', { name: 'Mobile view' }));
 
     // Assert
-    await screen.findByRole('button', { name: 'Desktop view' });
+    await screen.findByRole('button', { name: 'Menu' });
     expect(localStorage.getItem('riffra.screen')).toBe('mobile');
     expect(meta).toHaveAttribute(
       'content',
@@ -141,13 +144,14 @@ describe('ScreenSwitch', () => {
 
     // Act: open the mobile screen and return to the desktop screen.
     await user.click(screen.getByRole('button', { name: 'Mobile view' }));
-    await screen.findByRole('button', { name: 'Desktop view' });
+    await screen.findByRole('button', { name: 'Menu' });
     expect(captured.every((session) => session === initialSession)).toBe(true);
     expect(initialSession.store.getState().view.workspace.selection).toEqual({
       kind: 'track',
       trackId: asTrackId('track:instrument'),
     });
 
+    await user.click(screen.getByRole('button', { name: 'Menu' }));
     await user.click(screen.getByRole('button', { name: 'Desktop view' }));
 
     // Assert

@@ -1,0 +1,64 @@
+import { SHOWCASE_FRAMES } from '@/features/showcase/frames';
+import {
+  selectActiveProjectId,
+  selectProjectState,
+  useActiveSession,
+  useMirror,
+  useSessionActions,
+  useView,
+  type WorkspaceViewMode,
+} from '@/session';
+import { Icon } from '@/shared/ui/Icon';
+import { Segmented } from '../ui/Segmented';
+import styles from './TopBar.module.css';
+
+const VIEWS: readonly { value: WorkspaceViewMode; label: string }[] = [
+  { value: 'edit', label: 'Edit' },
+  { value: 'showcase', label: 'Showcase' },
+];
+
+export function TopBar({
+  onOpenSongs,
+  onOpenMenu,
+}: {
+  onOpenSongs: () => void;
+  onOpenMenu: () => void;
+}) {
+  const viewMode = useView((view) => view.workspace.viewMode);
+  const showcaseFrame = useView((view) => view.workspace.showcaseFrame);
+  const { setViewMode, setShowcaseFrame } = useSessionActions().workspace;
+  const projectName = useActiveSession((active) => active.session.projectName?.trim());
+  const listedName = useMirror((mirror) => {
+    const id = selectActiveProjectId(mirror);
+    return selectProjectState(mirror)?.projects.find((project) => project.projectId === id)?.name;
+  });
+
+  return (
+    <header className={styles.bar}>
+      <button type="button" className={styles.song} aria-haspopup="dialog" onClick={onOpenSongs}>
+        <span>{projectName || listedName || 'Untitled Project'}</span>
+        <Icon name="chevron" />
+      </button>
+      {viewMode === 'showcase' && (
+        <div className={styles.frame}>
+          <Segmented
+            label="Frame"
+            options={SHOWCASE_FRAMES}
+            value={showcaseFrame}
+            onChange={setShowcaseFrame}
+          />
+        </div>
+      )}
+      <Segmented label="View" options={VIEWS} value={viewMode} onChange={setViewMode} />
+      <button
+        type="button"
+        className={styles.menu}
+        aria-label="Menu"
+        aria-haspopup="dialog"
+        onClick={onOpenMenu}
+      >
+        <Icon name="more" />
+      </button>
+    </header>
+  );
+}

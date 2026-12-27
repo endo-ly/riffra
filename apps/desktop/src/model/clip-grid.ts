@@ -96,5 +96,5 @@ export function showsBeatGrid(beatPixels: number) {
 
 /** Bars between ruler labels: the smallest power of two that keeps labels apart. */
 export function barLabelInterval(barPixels: number) {
-  return 2 ** Math.max(0, Math.ceil(Math.log2(MIN_BAR_LABEL_PIXELS / Math.max(1, barPixels))));
+  return 2 ** Math.max(0, Math.ceil(Math.log2(MIN_BAR_LABEL_PIXELS / Math.max(0.01, barPixels))));
 }

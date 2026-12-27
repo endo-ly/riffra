@@ -1,0 +1,112 @@
+.row {
+  --row-height: 56px;
+  --clip-area: 44px;
+  height: var(--row-height);
+  display: flex;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.header {
+  position: sticky;
+  z-index: var(--z-edit-track-column);
+  left: 0;
+  width: var(--track-column);
+  flex: none;
+  display: flex;
+  background: var(--color-bg-panel);
+  border-left: 3px solid oklch(from var(--track-color) 0.62 calc(c * 0.8) h);
+}
+
+.name {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  align-items: center;
+  padding: 0 0 0 var(--space-2);
+  color: var(--color-text-primary);
+  text-align: left;
+  background: transparent;
+}
+
+.name span {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--font-size-emphasis);
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.switch {
+  width: 36px;
+  height: 100%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: transparent;
+}
+
+.switch span {
+  width: 30px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-emphasis);
+  background: var(--color-bg-surface-raised);
+  border-radius: var(--radius-md);
+}
+
+.switch[aria-pressed='true'] span {
+  font-weight: 600;
+}
+
+.switch[aria-pressed='true'] span[data-kind='mute'] {
+  color: var(--color-bg-app);
+  background: var(--color-text-secondary);
+}
+
+.switch[aria-pressed='true'] span[data-kind='solo'] {
+  color: var(--color-text-on-accent);
+  background: var(--color-accent);
+}
+
+.name:active span,
+.switch:active span {
+  opacity: 0.6;
+}
+
+.lane {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+
+.clip {
+  --clip-content: oklch(from var(--track-color) 0.88 calc(c * 0.8) h);
+  --clip-height: calc(var(--clip-area) / var(--lane-count));
+  position: absolute;
+  top: calc((var(--row-height) - var(--clip-area)) / 2 + var(--lane) * var(--clip-height));
+  left: calc(var(--start) * var(--tick));
+  width: max(2px, calc(var(--length) * var(--tick) - 1px));
+  height: calc(var(--clip-height) - 1px);
+  overflow: hidden;
+  content-visibility: auto;
+  background: oklch(from var(--track-color) 0.36 calc(c * 0.5) h);
+  border: 1px solid oklch(from var(--track-color) 0.55 calc(c * 0.7) h);
+  border-radius: var(--radius-sm);
+}
+
+.clip svg {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.clip[data-muted],
+.row[data-inaudible] .clip {
+  opacity: 0.4;
+}

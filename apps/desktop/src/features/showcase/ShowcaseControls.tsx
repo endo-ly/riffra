@@ -1,20 +1,8 @@
-import {
-  selectHostReady,
-  useAtComputer,
-  useMirror,
-  useSessionActions,
-  useView,
-  type ShowcaseFrame,
-} from '@/session';
+import { selectHostReady, useAtComputer, useMirror, useSessionActions, useView } from '@/session';
 import controls from '@/shared/ui/controls.module.css';
 import { Icon } from '@/shared/ui/Icon';
+import { SHOWCASE_FRAMES } from './frames';
 import { useVisualExport } from './hooks/useVisualExport';
-
-const FRAMES: readonly { frame: ShowcaseFrame; label: string; title: string }[] = [
-  { frame: 'free', label: 'Fit', title: 'Fit the window' },
-  { frame: '16:9', label: '16:9', title: '16:9 frame' },
-  { frame: '9:16', label: '9:16', title: '9:16 frame' },
-];
 
 /** The top bar's Showcase controls (styled by the bar through `className`): the screen frame, clean display, and the video export. */
 export function ShowcaseControls({ className }: { className: string | undefined }) {
@@ -25,14 +13,14 @@ export function ShowcaseControls({ className }: { className: string | undefined 
   return (
     <div className={className}>
       <div className={controls.segmented} role="group" aria-label="Frame">
-        {FRAMES.map(({ frame, label, title }) => (
+        {SHOWCASE_FRAMES.map(({ value, label }) => (
           <button
-            key={frame}
+            key={value}
             type="button"
             aria-label={label}
-            aria-pressed={showcaseFrame === frame}
-            title={title}
-            onClick={() => setShowcaseFrame(frame)}
+            aria-pressed={showcaseFrame === value}
+            title={value === 'free' ? 'Fit the window' : `${label} frame`}
+            onClick={() => setShowcaseFrame(value)}
           >
             {label}
           </button>

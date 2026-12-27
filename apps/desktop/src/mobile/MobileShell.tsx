@@ -1,83 +1,53 @@
-import {
-  selectCanonical,
-  selectHostConnecting,
-  selectHostReady,
-  selectProjectState,
-  useMirror,
-  usePlaybackControl,
-  useSessionActions,
-} from '@/session';
-import { Icon } from '@/shared/ui/Icon';
-import { Spinner } from '@/shared/ui/Spinner';
+import { useCallback, useState } from 'react';
+import { ShowcaseView } from '@/features/showcase/ShowcaseView';
+import type { TrackId } from '@/model/generated';
+import { ActiveSessionBoundary, useMirror, useView } from '@/session';
+import { ToastStack } from '@/shared/ui/message/ToastStack';
+import { StatusStrip } from './bars/StatusStrip';
+import { TopBar } from './bars/TopBar';
+import { TransportBar } from './bars/TransportBar';
+import { ConnectionScreen } from './ConnectionScreen';
+import { EditScreen } from './edit/EditScreen';
 import styles from './MobileShell.module.css';
+import { MobileSheet, type SheetTarget } from './sheets/MobileSheet';
 
+/** The phone screen: a top bar, one view and a transport bar, the same in either orientation. */
 export default function MobileShell({ onOpenDesktopView }: { onOpenDesktopView?: () => void }) {
-  const connected = useMirror(selectHostReady);
-  const connecting = useMirror(selectHostConnecting);
-  const bootstrap = useMirror((mirror) => mirror.bootstrap);
-  const hostError = useMirror((mirror) => mirror.hostError);
-  const reason = useMirror((mirror) => mirror.hostConnection.reason);
-  const canonical = useMirror(selectCanonical);
-  const projectState = useMirror(selectProjectState);
-  const { project, host } = useSessionActions();
-  const playback = usePlaybackControl();
-  const projectId = projectState?.activeProjectId ?? null;
-  const title =
-    canonical?.session.projectName?.trim() ||
-    projectState?.projects.find((project) => project.projectId === projectId)?.name ||
-    'Untitled Project';
-
-  const bootstrapError = bootstrap.kind === 'error' ? bootstrap.message : null;
-  const failing =
-    bootstrapError ?? hostError ?? (!connected && !connecting ? reason : null) ?? null;
-  const waiting =
-    !failing && (connecting || bootstrap.kind === 'idle' || bootstrap.kind === 'loading');
-  const ready = connected && bootstrap.kind === 'ready';
-
-  const retry = () => {
-    if (connected) void project.bootstrap();
-    else void host.reconnect();
-  };
-
   return (
     <main className={styles.shell}>
-      <header className={styles.header}>
-        <h1 className={styles.title}>{title}</h1>
-        {onOpenDesktopView && (
-          <button type="button" className={styles.switchView} onClick={onOpenDesktopView}>
-            Desktop view
-          </button>
-        )}
-      </header>
-      {failing ? (
-        <div className={styles.connection} role="alert">
-          <p>{failing}</p>
-          <button type="button" className={styles.retry} onClick={retry}>
-            Retry
-          </button>
-        </div>
-      ) : waiting ? (
-        <p className={styles.connection} role="status">
-          Connecting…
-        </p>
-      ) : null}
-      <div className={styles.playback}>
-        <button
-          type="button"
-          className={styles.play}
-          aria-label={playback.label}
-          title={playback.title}
-          aria-busy={playback.kind === 'busy' || undefined}
-          disabled={playback.disabled || !ready}
-          onClick={playback.onPress}
-        >
-          {playback.kind === 'busy' ? (
-            <Spinner />
-          ) : (
-            <Icon name={playback.kind === 'pause' ? 'pause' : 'play'} />
-          )}
-        </button>
-      </div>
+      <ActiveSessionBoundary fallback={<ConnectionScreen />}>
+        <SongScreen onOpenDesktopView={onOpenDesktopView} />
+      </ActiveSessionBoundary>
+      <ToastStack />
     </main>
+  );
+}
+
+function SongScreen({ onOpenDesktopView }: { onOpenDesktopView?: () => void }) {
+  const showcaseFrame = useView((view) => view.workspace.showcaseFrame);
+  const viewMode = useView((view) => view.workspace.viewMode);
+  const projectGeneration = useMirror((mirror) => mirror.projectScope.generation);
+  const [sheet, setSheet] = useState<SheetTarget | null>(null);
+  const openTrack = useCallback((trackId: TrackId) => setSheet({ kind: 'track', trackId }), []);
+
+  return (
+    <>
+      <TopBar
+        onOpenSongs={() => setSheet({ kind: 'songs' })}
+        onOpenMenu={() => setSheet({ kind: 'menu' })}
+      />
+      <StatusStrip />
+      <div className={styles.view}>
+        {viewMode === 'showcase' ? (
+          <ShowcaseView frame={showcaseFrame} allowColorModeChange={false} />
+        ) : (
+          <EditScreen key={projectGeneration} onOpenTrack={openTrack} />
+        )}
+      </div>
+      <TransportBar />
+      {sheet && (
+        <MobileSheet target={sheet} onOpen={setSheet} onOpenDesktopView={onOpenDesktopView} />
+      )}
+    </>
   );
 }

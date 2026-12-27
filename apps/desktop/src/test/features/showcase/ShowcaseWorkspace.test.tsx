@@ -374,12 +374,12 @@ describe('Showcase integration', () => {
     const root = async () => {
       const element = await screen.findByText('', { selector: '.sc-root' });
       return {
-        layout: element.dataset.layout,
+        arrangement: element.dataset.arrangement,
         colorSelectHidden: element.querySelector<HTMLElement>('.sc-color-mode')?.hidden,
       };
     };
     await waitFor(async () =>
-      expect(await root()).toEqual({ layout: 'free', colorSelectHidden: false }),
+      expect(await root()).toEqual({ arrangement: 'wide', colorSelectHidden: false }),
     );
 
     // Act
@@ -387,7 +387,7 @@ describe('Showcase integration', () => {
 
     // Assert
     await waitFor(async () =>
-      expect(await root()).toEqual({ layout: '9:16', colorSelectHidden: true }),
+      expect(await root()).toEqual({ arrangement: 'vertical', colorSelectHidden: true }),
     );
 
     // Act
@@ -396,7 +396,7 @@ describe('Showcase integration', () => {
 
     // Assert
     await waitFor(async () =>
-      expect(await root()).toEqual({ layout: 'free', colorSelectHidden: true }),
+      expect(await root()).toEqual({ arrangement: 'wide', colorSelectHidden: true }),
     );
   });
 

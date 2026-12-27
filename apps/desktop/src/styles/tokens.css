@@ -115,4 +115,6 @@
   --size-control-normal: 28px;
   --size-toolbar: 40px;
   --size-global-control-bar: 48px;
+  --size-mobile-top-bar: 52px;
+  --size-mobile-transport-bar: 68px;
 }

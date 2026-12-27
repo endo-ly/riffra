@@ -1,0 +1,70 @@
+.bar {
+  min-height: calc(var(--size-mobile-top-bar) + env(safe-area-inset-top));
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: calc(var(--space-1) + env(safe-area-inset-top))
+    calc(var(--space-1) + env(safe-area-inset-right)) var(--space-1)
+    calc(var(--space-4) + env(safe-area-inset-left));
+  background: var(--color-bg-panel);
+}
+
+.song {
+  min-width: 0;
+  height: 44px;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  text-align: left;
+  background: transparent;
+}
+
+.song span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-strong);
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.song svg {
+  color: var(--color-text-muted);
+  transform: rotate(90deg);
+}
+
+/* Upright, the frames take a line of their own under the song and the views. */
+@media (orientation: portrait) {
+  .frame {
+    order: 1;
+    flex: 0 0 100%;
+    padding-right: var(--space-3);
+  }
+}
+
+.menu {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border-radius: var(--radius-lg);
+}
+
+.menu svg {
+  width: var(--space-5);
+  height: var(--space-5);
+}
+
+.song:active,
+.menu:active {
+  opacity: 0.6;
+}

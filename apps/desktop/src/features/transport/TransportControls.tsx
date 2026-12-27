@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MetronomeSound, ProjectTimebase, SessionSettingsPatch } from '@/model/generated';
 import clsx from 'clsx';
-import { formatClock, formatMusicalPosition, tickToMusicalPosition } from '@/model/time-format';
+import { formatClock, formatMusicalPosition } from '@/model/time-format';
 import { TransportIcon } from './TransportIcon';
 import {
   useActiveSession,
@@ -19,7 +19,7 @@ import {
   describeCountIn,
   nextCountInBeats,
 } from '@/features/transport/model/count-in';
-import { initialTempo, initialTimeSignature, ticksPerBar } from '@/model/timebase';
+import { initialTempo, initialTimeSignature } from '@/model/timebase';
 import { Spinner } from '@/shared/ui/Spinner';
 import styles from './TransportControls.module.css';
 
@@ -210,19 +210,7 @@ export function TransportControls() {
           aria-pressed={work.loopRange.enabled}
           aria-label="Toggle loop"
           title={work.loopRange.enabled ? 'Disable loop' : 'Enable loop'}
-          onClick={() => {
-            const range = work.loopRange;
-            void commit(
-              api.updateTimelineLoopRange(
-                !range.enabled,
-                tickToMusicalPosition(range.startTick, timebase),
-                tickToMusicalPosition(
-                  range.endTick > range.startTick ? range.endTick : ticksPerBar(timebase) * 4,
-                  timebase,
-                ),
-              ),
-            );
-          }}
+          onClick={() => void transport.toggleLoop()}
         >
           <TransportIcon name="loop" />
         </button>

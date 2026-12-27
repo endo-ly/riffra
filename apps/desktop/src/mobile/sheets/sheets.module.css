@@ -1,0 +1,216 @@
+.note,
+.status,
+.versionNote {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-emphasis);
+}
+
+.versionNote,
+.changes {
+  padding-bottom: var(--space-3);
+}
+
+.note {
+  padding-bottom: var(--space-3);
+}
+
+.status {
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* A name and its segments; the names share one width, so the segments line up. */
+.choice {
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  align-items: center;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-emphasis);
+}
+
+/* A track's volume */
+.volume {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-emphasis);
+}
+
+.volume output {
+  width: 5.2em;
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.volumeSlider {
+  --thumb-size: 26px;
+}
+
+/* Equal buttons side by side */
+.actions {
+  display: flex;
+  gap: var(--space-2-5);
+  padding: var(--space-2) 0 var(--space-3);
+}
+
+.actions:empty {
+  display: none;
+}
+
+.actions button {
+  height: 48px;
+  min-width: 0;
+  flex: 1;
+  padding: 0 var(--space-1);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+  border-radius: var(--space-2-5);
+}
+
+.actions button:active:not(:disabled) {
+  opacity: 0.6;
+}
+
+.actions button[aria-pressed='true'] {
+  color: var(--color-bg-app);
+  background: var(--color-text-secondary);
+}
+
+.actions button[aria-pressed='true'][data-tone='accent'] {
+  color: var(--color-text-on-accent);
+  background: var(--color-accent);
+}
+
+/* The theme list is set in the sizes of the desktop panels; a phone reads one step larger. */
+.themes {
+  --font-size-small: var(--font-size-title);
+  --font-size-micro: var(--font-size-emphasis);
+  --radius-sm: var(--radius-lg);
+  margin-top: var(--space-2);
+}
+
+/* Versions */
+.versions,
+.changes {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.version {
+  border-top: 1px solid var(--color-border-default);
+}
+
+.versionButton {
+  width: 100%;
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0;
+  font-size: var(--font-size-title);
+  text-align: left;
+  background: transparent;
+}
+
+.versionButton:active,
+.changes button:active {
+  opacity: 0.6;
+}
+
+.versionNumber {
+  min-width: 2.4em;
+  flex: none;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.versionTitle {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.version[data-open] .versionTitle {
+  white-space: normal;
+}
+
+.versionTime {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-emphasis);
+}
+
+.versionTime[data-current] {
+  color: var(--color-accent);
+}
+
+.changes {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.changes button {
+  width: 100%;
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 var(--space-3);
+  padding: var(--space-1-5) var(--space-3);
+  font-size: var(--font-size-emphasis);
+  text-align: left;
+  background: transparent;
+  border-radius: var(--radius-lg);
+}
+
+.changes button[aria-pressed='true'] {
+  background: var(--color-control-active);
+}
+
+.changes strong {
+  font-weight: 600;
+}
+
+.changes span {
+  grid-row: 2;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changes small {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+/* The menu has no title, so nothing is above its first line to set apart. */
+.menu > :first-child,
+.menu > .pair:first-child > * {
+  border-top: 0;
+}
+
+/* Two rows that share one line */
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.pair > :last-child {
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--color-border-default);
+}

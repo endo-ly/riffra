@@ -1,14 +1,7 @@
 import type { CSSProperties, MouseEvent, ReactNode } from 'react';
-import { useEffect, useRef } from 'react';
-import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import styles from './Modal.module.css';
-import { pushOverlay } from './overlayStack';
-
-interface ModalEntry {
-  close: () => void;
-  closeDisabled: boolean;
-}
+import { useModalOverlay } from './useModalOverlay';
 
 interface ModalProps {
   /** Accessible name of the modal surface. */
@@ -36,25 +29,7 @@ export function Modal({
   style,
   children,
 }: ModalProps) {
-  const entry = useRef<ModalEntry>({ close: onClose, closeDisabled });
-  const [returnFocus] = useState(() =>
-    document.activeElement instanceof HTMLElement ? document.activeElement : null,
-  );
-  entry.current.close = onClose;
-  entry.current.closeDisabled = closeDisabled;
-
-  useEffect(() => {
-    const modalEntry = entry.current;
-    const focusTarget = returnFocus;
-    const removeOverlay = pushOverlay({
-      close: () => modalEntry.close(),
-      closeDisabled: () => modalEntry.closeDisabled,
-    });
-    return () => {
-      removeOverlay();
-      focusTarget?.focus();
-    };
-  }, [returnFocus]);
+  useModalOverlay(onClose, closeDisabled);
 
   const handleBackdropMouseDown = (event: MouseEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget && closeOnBackdrop && !closeDisabled) onClose();

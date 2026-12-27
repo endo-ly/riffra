@@ -16,6 +16,7 @@ import type {
 } from '@/model/generated';
 import { UNREFLECTED_ROW_ID } from '@/model/revision-rows';
 import { tickToMusicalPosition } from '@/model/time-format';
+import { ticksPerBar } from '@/model/timebase';
 import { logNativeError } from '@/native/invoke';
 import type { EffectAddSource } from '@/native/api/devices';
 import type {
@@ -75,6 +76,21 @@ export function createSessionActions(
   const listening = createListening(api, store);
   const transport = createTransportActions(api, store, listening);
   const project = createProjectActions(api, store, commit);
+
+  /** Turns the loop on or off; the first four bars are looped when no range is set. */
+  const toggleLoop = async () => {
+    const canonical = selectCanonical(mirror());
+    if (!canonical) return;
+    const { timebase } = canonical.session.arrangement;
+    const { enabled, startTick, endTick } = canonical.work.loopRange;
+    await commit(
+      api.updateTimelineLoopRange(
+        !enabled,
+        tickToMusicalPosition(startTick, timebase),
+        tickToMusicalPosition(endTick > startTick ? endTick : ticksPerBar(timebase) * 4, timebase),
+      ),
+    );
+  };
 
   const reloadRecordings = () => queries.fetch(mirror(), recordingsQuery(api));
   const recordingCommand = async (command: () => Promise<void>) => {
@@ -605,7 +621,7 @@ export function createSessionActions(
   return {
     project,
     listening,
-    transport,
+    transport: { ...transport, toggleLoop },
     recording,
     catalog,
     missing,

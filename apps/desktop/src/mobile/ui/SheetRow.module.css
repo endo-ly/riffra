@@ -1,0 +1,81 @@
+.row {
+  width: 100%;
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-title);
+  text-align: left;
+  background: transparent;
+  border-top: 1px solid var(--color-border-default);
+}
+
+@media (orientation: landscape) {
+  .row {
+    min-height: 44px;
+  }
+}
+
+.row:active:not(:disabled) {
+  opacity: 0.6;
+}
+
+.label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.value {
+  max-width: 55%;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-emphasis);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The chevron's own margin would leave it short of the edge the values end at. */
+.row[data-mark='opens'] svg {
+  margin-right: calc(var(--space-1) * -1);
+  color: var(--color-text-muted);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.row[data-mark='current'],
+.row[data-mark='current'] svg {
+  color: var(--color-accent);
+}
+
+.switch {
+  width: 40px;
+  height: 24px;
+  flex: none;
+  border: 3px solid transparent;
+  background: var(--color-border-strong);
+  border-radius: var(--radius-pill);
+}
+
+.switch::before {
+  content: '';
+  display: block;
+  width: 18px;
+  height: 18px;
+  background: var(--color-text-primary);
+  border-radius: 50%;
+}
+
+.row[aria-checked='true'] .switch {
+  background: var(--color-accent);
+}
+
+.row[aria-checked='true'] .switch::before {
+  margin-left: auto;
+  background: var(--color-text-on-accent);
+}
