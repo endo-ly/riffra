@@ -4,7 +4,8 @@
     "lane": "ephemeral",
     "payload": {
       "type": "openOutputTap",
-      "silenceDevice": true
+      "silenceDevice": true,
+      "listenerGeneration": 1
     }
   }
 }

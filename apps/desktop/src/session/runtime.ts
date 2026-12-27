@@ -5,6 +5,7 @@ import { logNativeError } from '@/native/invoke';
 import { errorText } from '@/shared/errors';
 import { notify } from '@/shared/notify';
 import { bindHostInitialLoad } from './host-initial-load';
+import { loadWorkstationInitial } from './workstation-startup';
 import { selectActiveProjectId, selectCanonical, selectHostReady } from './mirror/selectors';
 import { recordingsQuery } from './query/keys';
 import type { Session } from './session-context';
@@ -23,14 +24,8 @@ function audioNeedsImmediateUpdate(previous: AudioStatus, next: AudioStatus): bo
   );
 }
 
-export function bindSessionRuntime({
-  api,
-  store,
-  meters,
-  playbackFrames,
-  queries,
-  actions,
-}: Session): () => void {
+export function bindSessionRuntime(session: Session): () => void {
+  const { api, store, meters, playbackFrames, queries, actions } = session;
   let disposed = false;
   let hostUnlisten: (() => void) | null = null;
   let startupUnlisten: (() => void) | null = null;
@@ -152,6 +147,7 @@ export function bindSessionRuntime({
             applyAudioStatus(status);
         })
         .catch(logNativeError('getAudioStatus'));
+      loadWorkstationInitial(session);
     }),
     store.subscribe(
       ({ mirror: state }) =>

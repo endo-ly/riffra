@@ -141,19 +141,26 @@ impl AudioSupervisor {
         silence_device: bool,
         queue: Arc<OutputBlockQueue>,
     ) -> NativeAudioResult<AudioStatus> {
-        {
+        let generation = {
             let mut controls = self.recovery.runtime_controls.lock().map_err(|_| {
                 NativeAudioError::LockPoisoned {
                     resource: "Runtime control",
                 }
             })?;
+            let generation = controls.next_output_tap_generation + 1;
+            controls.next_output_tap_generation = generation;
             controls.output_tap = Some(OutputTapRequest {
                 silence_device,
                 queue: Arc::clone(&queue),
+                generation,
             });
-        }
+            generation
+        };
         match self.request_status(
-            SidecarCommand::Ephemeral(EphemeralCommand::OpenOutputTap { silence_device }),
+            SidecarCommand::Ephemeral(EphemeralCommand::OpenOutputTap {
+                silence_device,
+                listener_generation: generation,
+            }),
             "",
             COMMAND_ACK_TIMEOUT,
         ) {

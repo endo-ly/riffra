@@ -230,6 +230,118 @@ describe('WebHostChannel', () => {
     expect(events.at(-1)!.state.generation).toBe(2);
   });
 
+  it('starts a fresh connection when reconnect is called while attached', async () => {
+    // Arrange
+    const events: HostConnectionChangedEvent[] = [];
+    const first = deferred<HostBootstrap>();
+    const second = deferred<HostBootstrap>();
+    const channel = await startChannel([first, second], events);
+    const firstSocket = FakeWebSocket.instances[0]!;
+    firstSocket.open();
+    await flush();
+    first.resolve(hostBootstrap('project-1', 'First'));
+    await flush();
+
+    // Act
+    const reconnected = channel.reconnect();
+    await flush();
+    const secondSocket = FakeWebSocket.instances[1]!;
+    secondSocket.open();
+    await flush();
+    second.resolve(hostBootstrap('project-1', 'Second'));
+    await expect(reconnected).resolves.toMatchObject({
+      state: { generation: 2, mode: 'attached' },
+    });
+    await flush();
+
+    // Assert
+    expect(firstSocket.closed).toBe(true);
+    expect(secondSocket).not.toBe(firstSocket);
+    expect(events.at(-1)?.bootstrap?.canonical.session.projectName).toBe('Second');
+  });
+
+  it('uses the Project ID from an activation response that arrives before its event', async () => {
+    // Arrange
+    const events: HostConnectionChangedEvent[] = [];
+    const bootstrap = deferred<HostBootstrap>();
+    const channel = await startChannel([bootstrap], events);
+    const socket = FakeWebSocket.instances[0]!;
+    socket.open();
+    await flush();
+    bootstrap.resolve(hostBootstrap('project-1', 'First'));
+    await flush();
+    const activation = {
+      projectState: projectState('project-2', 'Second'),
+      canonical: hostBootstrap('project-2', 'Second').canonical,
+      recovered: false,
+    };
+    fetchMock.mockImplementation((_path: string, init: RequestInit) => {
+      const command = JSON.parse(init.body as string).command as string;
+      return response(command === 'project.open' ? activation : { ok: true });
+    });
+
+    // Act
+    await channel.dispatch({
+      command: 'project.open',
+      params: { projectId: 'project-2' },
+    } as never);
+    await channel.dispatch({ command: 'history.list', params: {} });
+
+    // Assert
+    expect(calls().at(-1)).toEqual({ command: 'history.list', expectedProjectId: 'project-2' });
+  });
+
+  it('ignores an activation response that arrives after the connection changed', async () => {
+    // Arrange
+    const first = deferred<HostBootstrap>();
+    const second = deferred<HostBootstrap>();
+    let resolveOpen!: (value: unknown) => void;
+    const openResponse = new Promise<unknown>((resolve) => {
+      resolveOpen = resolve;
+    });
+    let bootstrapIndex = 0;
+    fetchMock.mockImplementation((_path: string, init: RequestInit) => {
+      const command = JSON.parse(init.body as string).command as string;
+      if (command === 'host.bootstrap') {
+        const bootstraps = [first, second];
+        return bootstraps[bootstrapIndex++]!.promise.then((value) => response(value));
+      }
+      if (command === 'project.open') return openResponse.then((value) => response(value));
+      return response({ ok: true });
+    });
+    const channel = new WebHostChannel();
+    const socket = FakeWebSocket.instances[0]!;
+    socket.open();
+    await flush();
+    first.resolve(hostBootstrap('project-1'));
+    await flush();
+    const opening = channel.dispatch({
+      command: 'project.open',
+      params: { projectId: 'project-2' },
+    } as never);
+    await flush();
+
+    // Act: reconnect completes while the old activation response is still pending.
+    const reconnected = channel.reconnect();
+    await flush();
+    const secondSocket = FakeWebSocket.instances[1]!;
+    secondSocket.open();
+    await flush();
+    second.resolve(hostBootstrap('project-3'));
+    await reconnected;
+    await flush();
+    resolveOpen({
+      projectState: projectState('project-2'),
+      canonical: hostBootstrap('project-2').canonical,
+      recovered: false,
+    });
+    await opening;
+    await channel.dispatch({ command: 'history.list', params: {} });
+
+    // Assert
+    expect(calls().at(-1)).toEqual({ command: 'history.list', expectedProjectId: 'project-3' });
+  });
+
   it('sends the new active Project ID after project-activated and maps errors', async () => {
     // Arrange
     const events: HostConnectionChangedEvent[] = [];

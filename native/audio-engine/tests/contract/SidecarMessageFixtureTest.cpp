@@ -180,7 +180,7 @@ std::vector<SidecarEventSpec> events() {
         FaultSpec{error()},
         TimelineLoadProgressSpec{
             1, {LoadPhase::restoring, "track-1", "device-1", "Plugin.vst3", 1, 2}},
-        OutputBlockSpec{48'000, 2, 96'000, juce::String("AAAA")},
+        OutputBlockSpec{48'000, 2, 1, 96'000, juce::String("AAAA")},
     };
 }
 

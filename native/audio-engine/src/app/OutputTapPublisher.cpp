@@ -48,8 +48,9 @@ OutputTapPublisher::OutputTapPublisher(OutputTap& tapIn, TimelineEngine& timelin
 
 OutputTapPublisher::~OutputTapPublisher() { close(); }
 
-void OutputTapPublisher::open(const bool silenceDevice) {
+void OutputTapPublisher::open(const bool silenceDevice, const std::uint64_t listenerGenerationIn) {
     tap.open(silenceDevice);
+    listenerGeneration.store(listenerGenerationIn, std::memory_order_release);
     const std::lock_guard lock(mutex);
     if (reader.joinable()) return;
     stopRequested = false;
@@ -101,6 +102,7 @@ void OutputTapPublisher::run() {
             block.sampleRate = static_cast<std::uint32_t>(std::lround(rate));
             block.clockGeneration = endClock.generation;
             block.audioClockSample = endClock.sample;
+            block.listenerGeneration = listenerGeneration.load(std::memory_order_acquire);
             block.samples = juce::Base64::toBase64(bytes.data(), bytes.size());
             protocolOutput.writeEvent(block);
         }

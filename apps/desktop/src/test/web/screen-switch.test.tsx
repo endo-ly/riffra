@@ -20,8 +20,7 @@ function addViewportMeta() {
   return meta;
 }
 
-function renderBrowser() {
-  const api = createFakeNativeApi();
+function renderBrowser(api = createFakeNativeApi()) {
   return render(
     <SessionProvider api={api}>
       <SessionRuntime>
@@ -107,6 +106,47 @@ describe('ScreenSwitch', () => {
       'content',
       'width=device-width, initial-scale=1.0, viewport-fit=cover',
     );
+  });
+
+  it('runs workstation startup on the mobile screen once per session', async () => {
+    // Arrange
+    vi.stubGlobal('screen', { width: 390, height: 844 });
+    addViewportMeta();
+    const api = createFakeNativeApi({ atComputer: true });
+    const user = userEvent.setup();
+    renderBrowser(api);
+    await screen.findByRole('button', { name: 'Menu' });
+    await waitFor(() => expect(api.calls).toContain('probeAudioDevices'));
+
+    // Act: leave the mobile screen and open it again.
+    await user.click(screen.getByRole('button', { name: 'Menu' }));
+    await user.click(screen.getByRole('button', { name: 'Desktop view' }));
+    await screen.findByRole('button', { name: 'Mobile view' });
+    await user.click(screen.getByRole('button', { name: 'Mobile view' }));
+    await screen.findByRole('button', { name: 'Menu' });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    // Assert
+    expect(api.calls.filter((name) => name === 'probeAudioDevices')).toHaveLength(1);
+    expect(api.calls.filter((name) => name === 'enableMidiListening')).toHaveLength(1);
+    expect(api.calls.filter((name) => name === 'listRecordings')).toHaveLength(1);
+  });
+
+  it('keeps computer-only workstation startup off the mobile screen in a browser', async () => {
+    // Arrange
+    vi.stubGlobal('screen', { width: 390, height: 844 });
+    addViewportMeta();
+    const api = createFakeNativeApi({ atComputer: false });
+    renderBrowser(api);
+    await screen.findByRole('button', { name: 'Menu' });
+
+    // Act
+    await waitFor(() => expect(api.calls).toContain('listRecordings'));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    // Assert
+    expect(api.calls).not.toContain('probeAudioDevices');
+    expect(api.calls).not.toContain('enableMidiListening');
   });
 
   it('keeps the session and the selected Track when switching screens', async () => {

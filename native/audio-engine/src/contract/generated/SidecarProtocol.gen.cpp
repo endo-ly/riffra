@@ -884,12 +884,20 @@ static bool decodeInline_EphemeralCommand_OpenOutputTap(const juce::var& value,
                              error))
             return false;
     }
-    return finishObject(value, path, {"type", "silenceDevice"}, error);
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "listenerGeneration", path, fieldValue21, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue21, childPath(path, "listenerGeneration"),
+                                 output.listenerGeneration, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "silenceDevice", "listenerGeneration"}, error);
 }
 
 static void encodeInline_EphemeralCommand_OpenOutputTap(
     JsonObjectWriter& writer, const EphemeralCommand::OpenOutputTap& value) {
     writer.set("silenceDevice", juce::var(value.silenceDevice));
+    writer.set("listenerGeneration", juce::var(static_cast<juce::int64>(value.listenerGeneration)));
 }
 
 static bool decodeInline_EphemeralCommand_CloseOutputTap(const juce::var& value,
@@ -3048,20 +3056,28 @@ static bool decodeInline_SidecarEvent_OutputBlock(const juce::var& value, const 
             return false;
     }
     juce::var fieldValue42;
-    if (!readRequiredField(value, "audioClockSample", path, fieldValue42, error)) return false;
+    if (!readRequiredField(value, "listenerGeneration", path, fieldValue42, error)) return false;
     {
-        if (!decodeUnsignedValue(fieldValue42, childPath(path, "audioClockSample"),
-                                 output.audioClockSample, error))
+        if (!decodeUnsignedValue(fieldValue42, childPath(path, "listenerGeneration"),
+                                 output.listenerGeneration, error))
             return false;
     }
     juce::var fieldValue63;
-    if (!readRequiredField(value, "samples", path, fieldValue63, error)) return false;
+    if (!readRequiredField(value, "audioClockSample", path, fieldValue63, error)) return false;
     {
-        if (!decodeStringValue(fieldValue63, childPath(path, "samples"), output.samples, error))
+        if (!decodeUnsignedValue(fieldValue63, childPath(path, "audioClockSample"),
+                                 output.audioClockSample, error))
+            return false;
+    }
+    juce::var fieldValue84;
+    if (!readRequiredField(value, "samples", path, fieldValue84, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue84, childPath(path, "samples"), output.samples, error))
             return false;
     }
     return finishObject(value, path,
-                        {"type", "sampleRate", "clockGeneration", "audioClockSample", "samples"},
+                        {"type", "sampleRate", "clockGeneration", "listenerGeneration",
+                         "audioClockSample", "samples"},
                         error);
 }
 
@@ -3069,6 +3085,7 @@ static void encodeInline_SidecarEvent_OutputBlock(JsonObjectWriter& writer,
                                                   const SidecarEvent::OutputBlock& value) {
     writer.set("sampleRate", juce::var(static_cast<juce::int64>(value.sampleRate)));
     writer.set("clockGeneration", juce::var(static_cast<juce::int64>(value.clockGeneration)));
+    writer.set("listenerGeneration", juce::var(static_cast<juce::int64>(value.listenerGeneration)));
     writer.set("audioClockSample", juce::var(static_cast<juce::int64>(value.audioClockSample)));
     writer.set("samples", juce::var(value.samples));
 }

@@ -398,6 +398,7 @@ struct FaultSpec final {
 struct OutputBlockSpec final {
     std::uint32_t sampleRate = 0;
     std::uint64_t clockGeneration = 0;
+    std::uint64_t listenerGeneration = 0;
     std::uint64_t audioClockSample = 0;
     juce::String samples;
 };
@@ -934,6 +935,7 @@ inline wire::SidecarEvent toWireEvent(const SidecarEventSpec& event) {
         wire::SidecarEvent::OutputBlock entry;
         entry.sampleRate = block->sampleRate;
         entry.clockGeneration = block->clockGeneration;
+        entry.listenerGeneration = block->listenerGeneration;
         entry.audioClockSample = block->audioClockSample;
         entry.samples = block->samples;
         result.value = std::move(entry);

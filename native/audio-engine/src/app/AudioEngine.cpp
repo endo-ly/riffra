@@ -46,7 +46,10 @@ AudioEngine::AudioEngine()
     : pipeline(timelineEngine),
       outputTapPublisher(outputTap, timelineEngine, protocolOutput),
       deviceController(pipeline, outputTap,
-                       [this] { juce::MessageManager::callAsync([this] { stopRecording(); }); }),
+                       [this] {
+                           juce::MessageManager::callAsync(
+                               [this] { requestRecordingStop(pipeline.recording()); });
+                       }),
       midiInputs(pipeline.preview(), pipeline.audition(), timelineEngine),
       runtimeLifecycle([](RuntimeLifecycleExecutor::Task task) {
           if (!juce::MessageManager::callSync([task = std::move(task)]() mutable { task(); }))
@@ -60,14 +63,6 @@ AudioEngine::AudioEngine()
 }
 
 AudioEngine::~AudioEngine() = default;
-
-void AudioEngine::stopRecording() {
-    // A stopped device may never run another block. The recording worker waits for
-    // the stop, so the message thread stays free to reopen the device.
-    bool cancelCountIn = false;
-    juce::String ignored;
-    (void)pipeline.recording().requestStopAsync(cancelCountIn, ignored);
-}
 
 void AudioEngine::reportEvent(const SidecarEventSpec& event) { protocolOutput.writeEvent(event); }
 
@@ -112,7 +107,7 @@ int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
     }
     pipeline.setInputChannel(startupConfiguration.inputChannel);
     deviceController.setDeviceLossHandler([&] {
-        stopRecording();
+        requestRecordingStop(pipeline.recording());
         protocolOutput.writeEvent(currentStatus());
     });
     deviceController.attach();

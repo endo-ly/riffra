@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <thread>
 
@@ -20,7 +22,7 @@ public:
     OutputTapPublisher& operator=(const OutputTapPublisher&) = delete;
 
     // Control side.
-    void open(bool silenceDevice);
+    void open(bool silenceDevice, std::uint64_t listenerGeneration);
     void close();
 
 private:
@@ -33,6 +35,7 @@ private:
     std::condition_variable wake;
     std::thread reader;
     bool stopRequested = false;
+    std::atomic<std::uint64_t> listenerGeneration{0};
 };
 
 }  // namespace riffra

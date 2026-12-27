@@ -24,6 +24,7 @@ pub enum AudioDeviceReopenOutcome {
 pub(crate) struct OutputTapRequest {
     pub(crate) silence_device: bool,
     pub(crate) queue: Arc<OutputBlockQueue>,
+    pub(crate) generation: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -31,6 +32,7 @@ pub(crate) struct RuntimeControlState {
     pub(crate) midi_listening: bool,
     pub(crate) user_emergency_muted: bool,
     pub(crate) output_tap: Option<OutputTapRequest>,
+    pub(crate) next_output_tap_generation: u64,
 }
 
 /// Owns desired controls and restart coordination. Sidecar process ownership
@@ -151,6 +153,7 @@ fn restore_runtime_controls_with(
         let command = match &current.output_tap {
             Some(output_tap) => SidecarCommand::Ephemeral(EphemeralCommand::OpenOutputTap {
                 silence_device: output_tap.silence_device,
+                listener_generation: output_tap.generation,
             }),
             None => SidecarCommand::Ephemeral(EphemeralCommand::CloseOutputTap),
         };
@@ -164,7 +167,9 @@ fn same_output_tap(left: Option<&OutputTapRequest>, right: Option<&OutputTapRequ
     match (left, right) {
         (None, None) => true,
         (Some(left), Some(right)) => {
-            left.silence_device == right.silence_device && Arc::ptr_eq(&left.queue, &right.queue)
+            left.silence_device == right.silence_device
+                && left.generation == right.generation
+                && Arc::ptr_eq(&left.queue, &right.queue)
         }
         _ => false,
     }
@@ -175,6 +180,7 @@ fn runtime_control_commands(controls: &RuntimeControlState) -> Vec<SidecarComman
     if let Some(output_tap) = &controls.output_tap {
         commands.push(SidecarCommand::Ephemeral(EphemeralCommand::OpenOutputTap {
             silence_device: output_tap.silence_device,
+            listener_generation: output_tap.generation,
         }));
     }
     commands.push(SidecarCommand::Ephemeral(if controls.midi_listening {
@@ -201,6 +207,7 @@ mod tests {
             output_tap: Some(OutputTapRequest {
                 silence_device: true,
                 queue: Arc::new(OutputBlockQueue::default()),
+                generation: 1,
             }),
             user_emergency_muted: true,
             ..RuntimeControlState::default()
@@ -213,7 +220,8 @@ mod tests {
                 matches!(
                     command,
                     SidecarCommand::Ephemeral(EphemeralCommand::OpenOutputTap {
-                        silence_device: true
+                        silence_device: true,
+                        listener_generation: 1
                     })
                 )
             })
@@ -237,6 +245,7 @@ mod tests {
             output_tap: Some(OutputTapRequest {
                 silence_device: true,
                 queue: Arc::new(OutputBlockQueue::default()),
+                generation: 1,
             }),
             user_emergency_muted: true,
             ..RuntimeControlState::default()
@@ -264,7 +273,8 @@ mod tests {
             sent.as_slice(),
             [
                 SidecarCommand::Ephemeral(EphemeralCommand::OpenOutputTap {
-                    silence_device: true
+                    silence_device: true,
+                    listener_generation: 1
                 }),
                 SidecarCommand::Ephemeral(EphemeralCommand::DisableMidiListening),
                 SidecarCommand::Lifecycle(LifecycleCommand::SetEmergencyMute { muted: true }),

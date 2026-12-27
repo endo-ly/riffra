@@ -1,13 +1,20 @@
 import { useEffect } from 'react';
 import { shallow } from 'zustand/vanilla/shallow';
 import { logNativeError } from '@/native/invoke';
-import { bindHostInitialLoad } from './host-initial-load';
 import { selectHostReady, selectStartupRestoreReady } from './mirror/selectors';
 import type { HostScope } from './mirror/types';
 import { audioDeviceProbeQuery, recordingsQuery } from './query/keys';
 import { useSessionContext, type Session } from './session-context';
 
-export function bindWorkstationStartup({ api, store, queries, actions }: Session): () => void {
+export function loadWorkstationInitial({ api, store, queries, actions }: Session): void {
+  const mirror = () => store.getState().mirror;
+  queries.ensure(mirror(), recordingsQuery(api));
+  if (!api.atComputer) return;
+  queries.ensure(mirror(), audioDeviceProbeQuery(api));
+  void actions.audio.enableMidi().catch(logNativeError('enableMidi'));
+}
+
+export function bindWorkstationStartup({ api, store, actions }: Session): () => void {
   let rigLoaded: HostScope | null = null;
   const mirror = () => store.getState().mirror;
 
@@ -32,12 +39,6 @@ export function bindWorkstationStartup({ api, store, queries, actions }: Session
     },
     { equalityFn: shallow, fireImmediately: true },
   );
-  const stopInitialLoad = bindHostInitialLoad(store, () => {
-    queries.ensure(mirror(), recordingsQuery(api));
-    if (!api.atComputer) return;
-    queries.ensure(mirror(), audioDeviceProbeQuery(api));
-    void actions.audio.enableMidi().catch(logNativeError('enableMidi'));
-  });
   const stopRestore = api.atComputer
     ? store.subscribe(
         ({ mirror: state }) => selectStartupRestoreReady(state),
@@ -50,12 +51,11 @@ export function bindWorkstationStartup({ api, store, queries, actions }: Session
 
   return () => {
     stopRigLoad();
-    stopInitialLoad();
     stopRestore();
   };
 }
 
-/** Binds the Desktop-only workstation startup to the session for the app's lifetime. */
+/** Binds the workstation startup to the session for its whole lifetime. */
 export function useWorkstationStartup() {
   const session = useSessionContext();
   useEffect(() => bindWorkstationStartup(session), [session]);

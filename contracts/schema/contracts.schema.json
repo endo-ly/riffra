@@ -1293,6 +1293,11 @@
             "silenceDevice": {
               "type": "boolean"
             },
+            "listenerGeneration": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
             "type": {
               "type": "string",
               "const": "openOutputTap"
@@ -1300,7 +1305,8 @@
           },
           "required": [
             "type",
-            "silenceDevice"
+            "silenceDevice",
+            "listenerGeneration"
           ]
         },
         {
@@ -4844,6 +4850,11 @@
               "format": "uint64",
               "minimum": 0
             },
+            "listenerGeneration": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
             "audioClockSample": {
               "type": "integer",
               "format": "uint64",
@@ -4861,6 +4872,7 @@
             "type",
             "sampleRate",
             "clockGeneration",
+            "listenerGeneration",
             "audioClockSample",
             "samples"
           ],

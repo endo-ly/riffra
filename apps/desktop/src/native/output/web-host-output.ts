@@ -8,6 +8,7 @@ const PROCESSOR_NAME = 'riffra-playout';
 const SOCKET_OPEN = 1;
 const SAMPLE_SCALE = 1 / 32_768;
 const INITIAL_FAILURE_REASON = 'The computer could not send its sound to this device.';
+const SILENCE_RETRY_MS = 1_000;
 
 interface OutputConnection {
   readonly silenceDevice: boolean;
@@ -46,6 +47,7 @@ export class WebHostOutput implements HostOutput {
   private context: AudioContext | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private readonly retry = new ReconnectTimer();
+  private silenceRetry: ReturnType<typeof setTimeout> | null = null;
   private desiredSilence = false;
   private established = false;
   private transportPlaying = false;
@@ -102,6 +104,7 @@ export class WebHostOutput implements HostOutput {
 
   stop(): void {
     this.retry.reset();
+    this.clearSilenceRetry();
     this.established = false;
     this.rejectWaiters(new HostOutputStoppedError());
 
@@ -123,6 +126,7 @@ export class WebHostOutput implements HostOutput {
 
   private beginAttempt(silenceDevice: boolean, previous: OutputConnection | null): void {
     this.retry.clear();
+    this.clearSilenceRetry();
     const connection: OutputConnection = {
       silenceDevice,
       socket: null,
@@ -139,6 +143,7 @@ export class WebHostOutput implements HostOutput {
   }
 
   private replaceConnection(previous: OutputConnection, silenceDevice: boolean): void {
+    this.clearSilenceRetry();
     previous.replacedBySelf = true;
     this.beginAttempt(silenceDevice, previous);
   }
@@ -299,6 +304,7 @@ export class WebHostOutput implements HostOutput {
   private handleReplaced(): void {
     this.connection = null;
     this.retry.clear();
+    this.clearSilenceRetry();
     this.established = false;
     this.rejectWaiters(new Error('Another device is listening to the Host.'));
     this.cleanupAudio();
@@ -311,11 +317,14 @@ export class WebHostOutput implements HostOutput {
     connection.previous = null;
     if (previous?.socket && previous.socket.readyState === SOCKET_OPEN) {
       this.closeConnectionSocket(connection);
+      previous.replacedBySelf = false;
       this.connection = previous;
       this.setState({ kind: 'listening' });
+      this.scheduleReplacement(previous);
       return;
     }
     if (previous) this.closeConnectionSocket(previous);
+    this.clearSilenceRetry();
     this.connection = null;
     this.closeConnectionSocket(connection);
 
@@ -344,6 +353,26 @@ export class WebHostOutput implements HostOutput {
     socket.onmessage = null;
     socket.onclose = null;
     socket.close();
+  }
+
+  private scheduleReplacement(previous: OutputConnection): void {
+    if (previous.silenceDevice === this.desiredSilence || this.silenceRetry !== null) return;
+    this.silenceRetry = setTimeout(() => {
+      this.silenceRetry = null;
+      if (
+        this.connection !== previous ||
+        previous.socket?.readyState !== SOCKET_OPEN ||
+        previous.silenceDevice === this.desiredSilence
+      )
+        return;
+      this.replaceConnection(previous, this.desiredSilence);
+    }, SILENCE_RETRY_MS);
+  }
+
+  private clearSilenceRetry(): void {
+    if (this.silenceRetry === null) return;
+    clearTimeout(this.silenceRetry);
+    this.silenceRetry = null;
   }
 
   private scheduleRetry(): void {

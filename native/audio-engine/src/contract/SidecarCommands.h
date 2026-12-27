@@ -225,6 +225,7 @@ struct StopArrangeRecordingCommand final {};
 
 struct OpenOutputTapCommand final {
     bool silenceDevice = false;
+    std::uint64_t listenerGeneration = 0;
 };
 
 struct CloseOutputTapCommand final {};
@@ -663,7 +664,7 @@ inline bool projectEphemeralCommand(const wire::EphemeralCommand& command,
         return true;
     }
     if (const auto* c = std::get_if<wire::EphemeralCommand::OpenOutputTap>(&command.value)) {
-        output = OpenOutputTapCommand{c->silenceDevice};
+        output = OpenOutputTapCommand{c->silenceDevice, c->listenerGeneration};
         return true;
     }
     if (std::holds_alternative<wire::EphemeralCommand::CloseOutputTap>(command.value)) {

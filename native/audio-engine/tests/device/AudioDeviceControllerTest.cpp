@@ -58,21 +58,30 @@ TEST(AudioDeviceControllerTest, RecordingStopWaitsForAReopenedDeviceWithoutBlock
     pipeline.processBlock(inputs.data(), 1, outputs.data(), 1, static_cast<int>(input.size()),
                           context);
 
-    bool handlerCalled = false;
+    std::function<void()> deferredStop;
     OutputTap outputTap;
-    AudioDeviceCallback callback(pipeline, outputTap, [&] { handlerCalled = true; });
+    AudioDeviceCallback callback(pipeline, outputTap, [&] {
+        deferredStop = [&] { requestRecordingStop(pipeline.recording()); };
+    });
 
-    // Act
+    // Act: the device stops and its stop handler runs after the device reopens without a block.
     callback.audioDeviceStopped();
-    ASSERT_TRUE(handlerCalled);
-    // The device reopens but runs no block yet, so the stop has to wait for one.
+    ASSERT_TRUE(deferredStop);
     timeline.setRealtimeOwner(RealtimeOwner::audio);
     const auto closeDevice =
         juce::ScopeGuard([&] { timeline.setRealtimeOwner(RealtimeOwner::control); });
-    bool cancelCountIn = false;
-    ASSERT_EQ(pipeline.recording().requestStopAsync(cancelCountIn, error),
-              RealtimeRequest::accepted);
-    ASSERT_FALSE(pipeline.recording().waitForStopCompletion(std::chrono::milliseconds(20)));
+    std::atomic<bool> stopReturned{false};
+    std::thread stopCaller([&] {
+        deferredStop();
+        stopReturned.store(true, std::memory_order_release);
+    });
+    const auto stopDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (!stopReturned.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < stopDeadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const auto returnedPromptly = stopReturned.load(std::memory_order_acquire);
+    if (returnedPromptly)
+        EXPECT_FALSE(pipeline.recording().waitForStopCompletion(std::chrono::milliseconds(20)));
     std::atomic<bool> running{true};
     std::thread deviceThread([&] {
         while (running.load())
@@ -82,6 +91,8 @@ TEST(AudioDeviceControllerTest, RecordingStopWaitsForAReopenedDeviceWithoutBlock
     const auto stopped = pipeline.recording().waitForStopCompletion(std::chrono::seconds(5));
     running.store(false);
     deviceThread.join();
+    stopCaller.join();
+    EXPECT_TRUE(returnedPromptly);
     ASSERT_TRUE(stopped);
 
     // Assert

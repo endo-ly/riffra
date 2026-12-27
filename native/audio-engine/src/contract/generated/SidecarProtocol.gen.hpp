@@ -201,6 +201,7 @@ struct EphemeralCommand final {
     struct StopArrangeRecording final {};
     struct OpenOutputTap final {
         bool silenceDevice{};
+        std::uint64_t listenerGeneration{};
     };
     struct CloseOutputTap final {};
     std::variant<PlayTimeline, PauseTimeline, SetTransportStarting, StopTimeline, SeekTimeline,
@@ -695,6 +696,7 @@ struct SidecarEvent final {
     struct OutputBlock final {
         std::uint32_t sampleRate{};
         std::uint64_t clockGeneration{};
+        std::uint64_t listenerGeneration{};
         std::uint64_t audioClockSample{};
         juce::String samples{};
     };

@@ -159,6 +159,7 @@ pub(crate) enum EphemeralCommand {
     StopArrangeRecording,
     OpenOutputTap {
         silence_device: bool,
+        listener_generation: u64,
     },
     CloseOutputTap,
 }

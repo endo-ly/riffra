@@ -22,36 +22,47 @@ function setup() {
   return { api, session, mirror };
 }
 
-it('probes audio devices without forcing a refresh during the initial load', async () => {
+it('probes audio devices with the Host initial load', async () => {
   const { api, session } = setup();
   const probes: unknown[][] = [];
   api.setResponse('probeAudioDevices', (...arguments_: unknown[]) => {
     probes.push(arguments_);
     return { drivers: [], refreshedAtMs: 1, message: 'fake' };
   });
-  unbind = bindWorkstationStartup(session);
+  unbind = bindSessionRuntime(session);
 
   await vi.advanceTimersByTimeAsync(200);
 
   expect(probes).toEqual([[false]]);
 });
 
-it('leaves plugin scanning, MIDI listening, rig loading and device probing to workstation startup', async () => {
-  const api = createFakeNativeApi({
+it('loads recordings and computer-only startup work while leaving rig loading to workstation startup', async () => {
+  // Arrange
+  const computer = createFakeNativeApi({
     bootstrapState: { runtimeStartupFinished: false, safeMode: false },
   });
-  const session = createTestSession(api);
-  unbind = bindSessionRuntime(session);
+  const computerSession = createTestSession(computer);
+  const stopComputer = bindSessionRuntime(computerSession);
+  const browser = createFakeNativeApi({ atComputer: false });
+  const browserSession = createTestSession(browser);
+  const stopBrowser = bindSessionRuntime(browserSession);
+  unbind = () => {
+    stopComputer();
+    stopBrowser();
+  };
 
-  api.emitRuntimeStartupFinished(true);
+  // Act
   await vi.advanceTimersByTimeAsync(200);
 
-  expect(api.calls).toContain('getAudioStatus');
-  expect(api.calls).not.toContain('startScanJob');
-  expect(api.calls).not.toContain('enableMidiListening');
-  expect(api.calls).not.toContain('getRigState');
-  expect(api.calls).not.toContain('probeAudioDevices');
-  expect(api.calls).not.toContain('listRecordings');
+  // Assert
+  expect(computer.calls).toEqual(expect.arrayContaining(['getAudioStatus', 'listRecordings']));
+  expect(computer.calls.filter((name) => name === 'enableMidiListening')).toHaveLength(1);
+  expect(computer.calls.filter((name) => name === 'probeAudioDevices')).toHaveLength(1);
+  expect(computer.calls).not.toContain('startScanJob');
+  expect(computer.calls).not.toContain('getRigState');
+  expect(browser.calls).toContain('listRecordings');
+  expect(browser.calls).not.toContain('enableMidiListening');
+  expect(browser.calls).not.toContain('probeAudioDevices');
 });
 
 it('runs the playhead clock only during playback and stops it on pause or disposal', async () => {

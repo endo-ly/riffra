@@ -6,7 +6,6 @@ import type {
   HostConnectionBootstrap,
   HostConnectionChangedEvent,
   HostConnectionState,
-  ProjectActivationResult,
   TransportStatus,
 } from '@/model/generated';
 import { NativeCommandError, type NativeCommandErrorPayload } from '@/native/invoke';
@@ -92,6 +91,14 @@ function closeReason(event: CloseEvent): string {
   return event.reason || `Host connection closed (${event.code})`;
 }
 
+function activatedProjectId(payload: unknown): string | null {
+  if (typeof payload !== 'object' || payload === null) return null;
+  const projectState = (payload as { projectState?: unknown }).projectState;
+  if (typeof projectState !== 'object' || projectState === null) return null;
+  const projectId = (projectState as { activeProjectId?: unknown }).activeProjectId;
+  return typeof projectId === 'string' ? projectId : null;
+}
+
 /** Host channel through the HTTP command and event routes served by `riffra web`. */
 export class WebHostChannel implements HostChannel {
   readonly atComputer = false;
@@ -139,8 +146,21 @@ export class WebHostChannel implements HostChannel {
   }
 
   reconnect(): Promise<HostConnectionBootstrap> {
-    if (this.attempt) return this.attempt.result.promise;
     this.retry.clear();
+    const current = this.attempt;
+    if (current) {
+      this.attempt = null;
+      current.socket.onopen = null;
+      current.socket.onmessage = null;
+      current.socket.onclose = null;
+      current.socket.close();
+      const error = new NativeCommandError({
+        code: 'hostUnavailable',
+        message: 'Host connection was replaced.',
+      });
+      current.opened.reject(error);
+      current.result.reject(error);
+    }
     return this.startAttempt();
   }
 
@@ -289,9 +309,8 @@ export class WebHostChannel implements HostChannel {
 
   private deliverPayload(event: string, payload: unknown): void {
     if (event === 'project-activated') {
-      const activation = payload as Partial<ProjectActivationResult> | null;
-      const projectId = activation?.projectState?.activeProjectId;
-      if (typeof projectId === 'string') this.projectId = projectId;
+      const projectId = activatedProjectId(payload);
+      if (projectId !== null) this.projectId = projectId;
     }
     const callbacks = this.listeners.get(event);
     if (!callbacks) return;
@@ -334,6 +353,7 @@ export class WebHostChannel implements HostChannel {
   }
 
   private async command(name: string, params: unknown): Promise<unknown> {
+    const stateGeneration = this.state.generation;
     let response: Response;
     try {
       response = await fetch(COMMANDS_PATH, {
@@ -373,6 +393,8 @@ export class WebHostChannel implements HostChannel {
         message: `Host request failed with status ${response.status}.`,
       });
     }
+    const projectId = activatedProjectId(payload);
+    if (projectId !== null && this.state.generation === stateGeneration) this.projectId = projectId;
     return payload;
   }
 }

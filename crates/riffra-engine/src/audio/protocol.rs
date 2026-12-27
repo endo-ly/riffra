@@ -474,13 +474,14 @@ impl AudioSupervisor {
             SidecarEvent::OutputBlock {
                 sample_rate,
                 clock_generation,
+                listener_generation,
                 audio_clock_sample,
                 samples,
             } => {
                 if generation != self.sidecar_generation() {
                     return;
                 }
-                let queue = self
+                let tap = self
                     .recovery
                     .runtime_controls
                     .lock()
@@ -489,11 +490,14 @@ impl AudioSupervisor {
                         controls
                             .output_tap
                             .as_ref()
-                            .map(|tap| Arc::clone(&tap.queue))
+                            .map(|tap| (Arc::clone(&tap.queue), tap.generation))
                     });
-                let Some(queue) = queue else {
+                let Some((queue, current_generation)) = tap else {
                     return;
                 };
+                if listener_generation != current_generation {
+                    return;
+                }
                 let samples = match base64::Engine::decode(
                     &base64::engine::general_purpose::STANDARD,
                     &samples,
@@ -747,6 +751,45 @@ mod tests {
                 .message
                 .contains("plugin state file could not be read")
         );
+    }
+
+    #[test]
+    fn output_blocks_from_an_older_listener_generation_are_dropped() {
+        use super::super::output::{OutputBlockQueue, OutputBlockReceive};
+        use super::super::recovery::OutputTapRequest;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        // Arrange
+        let (supervisor, _) = supervisor();
+        let generation = supervisor.process.next_generation();
+        let queue = Arc::new(OutputBlockQueue::default());
+        supervisor
+            .recovery
+            .runtime_controls
+            .lock()
+            .unwrap()
+            .output_tap = Some(OutputTapRequest {
+            silence_device: false,
+            queue: Arc::clone(&queue),
+            generation: 2,
+        });
+        let mut block: serde_json::Value =
+            serde_json::from_str(&fixture("event.outputBlock.json")).unwrap();
+
+        // Act: an old listener's block arrives before the current listener's block.
+        block["event"]["listenerGeneration"] = serde_json::json!(1);
+        supervisor.handle_sidecar_line(generation, &line(block.clone()));
+        let old = queue.recv_timeout(Duration::from_millis(1));
+
+        // Assert
+        assert!(matches!(old, OutputBlockReceive::Timeout));
+        block["event"]["listenerGeneration"] = serde_json::json!(2);
+        supervisor.handle_sidecar_line(generation, &line(block));
+        assert!(matches!(
+            queue.recv_timeout(Duration::from_millis(1)),
+            OutputBlockReceive::Block(_)
+        ));
     }
 
     #[test]

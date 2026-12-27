@@ -26,7 +26,6 @@ export { useInstrumentMidiInspection } from './query/useInstrumentMidiInspection
 export { useMissingDeviceIds } from './query/useMissingDeviceIds';
 export { useSessionQuery } from './query/useSessionQuery';
 export { SessionRuntime } from './SessionRuntime';
-export { useWorkstationStartup } from './workstation-startup';
 export { usePlaybackFrame } from './usePlaybackFrame';
 export {
   useAtComputer,

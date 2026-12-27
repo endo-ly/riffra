@@ -1,5 +1,5 @@
 .row {
-  --row-height: 64px;
+  --row-height: 89px;
   --clip-area: 54px;
   height: var(--row-height);
   display: flex;
@@ -13,7 +13,7 @@
   width: var(--track-column);
   flex: none;
   display: grid;
-  grid-template: 28px minmax(0, 1fr) / 1fr 1fr;
+  grid-template: 44px minmax(0, 1fr) / 1fr 1fr;
   background: var(--color-bg-panel);
   border-left: 3px solid oklch(from var(--track-color) 0.62 calc(c * 0.8) h);
 }

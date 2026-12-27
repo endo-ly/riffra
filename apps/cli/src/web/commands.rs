@@ -7,6 +7,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use riffra_api::params::SessionApplyParams;
 use riffra_api::{CanonicalCommand, CommandScope, ControlCommand, ProjectCommand, RuntimeCommand};
 use riffra_control::{ErrorCode, ProtocolError};
 use serde::Deserialize;
@@ -71,14 +72,9 @@ fn web_access(command: &ControlCommand) -> WebAccess {
             | CanonicalCommand::SidechainSendRemove(_)
             | CanonicalCommand::TrackList(_)
             | CanonicalCommand::TrackAdd(_)
-            | CanonicalCommand::TrackUpdate(_)
             | CanonicalCommand::TrackRemove(_)
             | CanonicalCommand::TrackDuplicate(_)
             | CanonicalCommand::TrackReorder(_)
-            | CanonicalCommand::TrackAudioInputSet(_)
-            | CanonicalCommand::TrackAudioInputClear(_)
-            | CanonicalCommand::TrackMidiInputSet(_)
-            | CanonicalCommand::TrackMidiInputClear(_)
             | CanonicalCommand::MarkerAdd(_)
             | CanonicalCommand::MarkerUpdate(_)
             | CanonicalCommand::MarkerRemove(_)
@@ -86,8 +82,6 @@ fn web_access(command: &ControlCommand) -> WebAccess {
             | CanonicalCommand::TimebaseGetMap(_)
             | CanonicalCommand::MixdownGet(_)
             | CanonicalCommand::MixdownSet(_)
-            | CanonicalCommand::TrackExternalAudioInputSet(_)
-            | CanonicalCommand::TrackExternalAudioInputClear(_)
             | CanonicalCommand::InstrumentEventList(_)
             | CanonicalCommand::InstrumentEventAdd(_)
             | CanonicalCommand::InstrumentEventSet(_)
@@ -164,7 +158,20 @@ fn web_access(command: &ControlCommand) -> WebAccess {
             | CanonicalCommand::DeviceBypass(_)
             | CanonicalCommand::DeviceParameterSet(_)
             | CanonicalCommand::MissingDisablePlugin(_) => WebAccess::Allowed,
-            CanonicalCommand::ScoreValidate(_)
+            CanonicalCommand::TrackUpdate(params) => {
+                if params.armed.is_some() || params.monitoring.is_some() {
+                    WebAccess::ComputerOnly
+                } else {
+                    WebAccess::Allowed
+                }
+            }
+            CanonicalCommand::TrackAudioInputSet(_)
+            | CanonicalCommand::TrackAudioInputClear(_)
+            | CanonicalCommand::TrackMidiInputSet(_)
+            | CanonicalCommand::TrackMidiInputClear(_)
+            | CanonicalCommand::TrackExternalAudioInputSet(_)
+            | CanonicalCommand::TrackExternalAudioInputClear(_)
+            | CanonicalCommand::ScoreValidate(_)
             | CanonicalCommand::ScoreInspect(_)
             | CanonicalCommand::ScoreSpec(_)
             | CanonicalCommand::AssetImportMidi(_)
@@ -325,6 +332,91 @@ fn web_access(command: &ControlCommand) -> WebAccess {
     }
 }
 
+fn normalize_batch_params(command: &str, params: &mut Value) {
+    let Value::Object(map) = params else {
+        return;
+    };
+    if command == "automation.set" {
+        if let Some(Value::Object(target)) = map.get_mut("target") {
+            rename_reference(target, "trackName", "trackId", "track:web");
+            rename_reference(target, "busName", "busId", "bus:web");
+        }
+        if let Some(Value::Array(points)) = map.get_mut("points") {
+            for point in points {
+                let Value::Object(point) = point else {
+                    continue;
+                };
+                if point.contains_key("position") && !point.contains_key("tick") {
+                    point.remove("position");
+                    point.insert("tick".into(), Value::Number(0.into()));
+                }
+            }
+        }
+    }
+    if let Some(Value::Object(owner)) = map.get_mut("owner")
+        && owner.contains_key("name")
+        && !owner.contains_key("id")
+    {
+        let id = match owner.get("kind").and_then(Value::as_str) {
+            Some("bus") => "bus:web",
+            _ => "track:web",
+        };
+        owner.remove("name");
+        owner.insert("id".into(), Value::String(id.into()));
+    }
+    rename_reference(map, "trackName", "trackId", "track:web");
+    rename_reference(map, "busName", "busId", "bus:web");
+    rename_reference(map, "returnBusName", "returnBusId", "bus:web");
+    if map.remove("clipName").is_some() {
+        map.remove("trackId");
+        map.remove("trackName");
+        map.insert("clipId".into(), Value::String("clip:web".into()));
+    }
+    replace_bindings(params);
+}
+
+fn rename_reference(
+    map: &mut serde_json::Map<String, Value>,
+    from: &str,
+    to: &str,
+    placeholder: &str,
+) {
+    if map.contains_key(from) && !map.contains_key(to) {
+        map.remove(from);
+        map.insert(to.to_owned(), Value::String(placeholder.to_owned()));
+    }
+}
+
+fn replace_bindings(value: &mut Value) {
+    match value {
+        Value::String(text) if text.starts_with('@') => *text = "device:web".into(),
+        Value::Array(items) => {
+            for item in items {
+                replace_bindings(item);
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values_mut() {
+                replace_bindings(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn check_batch_access(params: &SessionApplyParams) -> Result<(), CommandRejection> {
+    for operation in &params.operations {
+        let mut params = operation.params.clone();
+        normalize_batch_params(&operation.command, &mut params);
+        let command = ControlCommand::decode(&operation.command, params)
+            .map_err(|error| CommandRejection::Protocol(error.into()))?;
+        if web_access(&command) == WebAccess::ComputerOnly {
+            return Err(CommandRejection::ComputerOnly);
+        }
+    }
+    Ok(())
+}
+
 fn prepare_body(body: &[u8]) -> Result<PreparedCommand, CommandRejection> {
     let request: CommandRequest = serde_json::from_slice(body).map_err(|error| {
         CommandRejection::Protocol(ProtocolError::new(
@@ -342,6 +434,9 @@ fn prepare_body(body: &[u8]) -> Result<PreparedCommand, CommandRejection> {
         .map_err(|error| CommandRejection::Protocol(error.into()))?;
     if web_access(&command) == WebAccess::ComputerOnly {
         return Err(CommandRejection::ComputerOnly);
+    }
+    if let ControlCommand::Canonical(CanonicalCommand::SessionApply(params)) = &command {
+        check_batch_access(params)?;
     }
     let expected_project_id = match command.policy().scope {
         CommandScope::Host => None,
@@ -487,6 +582,38 @@ mod tests {
                 "audio.master-gain.preview",
                 serde_json::json!({"gainDb": 0.0}),
             ),
+            (
+                "track.update",
+                serde_json::json!({"trackId": "track:1", "armed": true}),
+            ),
+            (
+                "track.update",
+                serde_json::json!({"trackId": "track:1", "monitoring": "on"}),
+            ),
+            (
+                "track.audio-input.set",
+                serde_json::json!({"trackId": "track:1", "channelIndex": 0}),
+            ),
+            (
+                "track.audio-input.clear",
+                serde_json::json!({"trackId": "track:1"}),
+            ),
+            (
+                "track.midi-input.set",
+                serde_json::json!({"trackId": "track:1"}),
+            ),
+            (
+                "track.midi-input.clear",
+                serde_json::json!({"trackId": "track:1"}),
+            ),
+            (
+                "track.external-audio-input.set",
+                serde_json::json!({"trackId": "track:1", "sourceTrackIds": []}),
+            ),
+            (
+                "track.external-audio-input.clear",
+                serde_json::json!({"trackId": "track:1"}),
+            ),
         ];
 
         // Act / Assert
@@ -550,6 +677,96 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn batch_access_rejects_nested_computer_only_commands() {
+        // Arrange
+        let state = serde_json::json!({
+            "schemaVersion": 2,
+            "pluginIdentifier": "drums-class",
+            "pluginPath": "Drums.vst3",
+            "parameterValues": [],
+        });
+        let operations = [
+            serde_json::json!({
+                "command": "plugin.state.import",
+                "params": {
+                    "owner": {"kind": "track", "name": "Drums"},
+                    "deviceId": "@synth",
+                    "state": state,
+                },
+            }),
+            serde_json::json!({
+                "command": "track.update",
+                "params": {"trackName": "Drums", "armed": true},
+            }),
+            serde_json::json!({
+                "command": "track.update",
+                "params": {"trackId": "track:1", "monitoring": "auto"},
+            }),
+            serde_json::json!({
+                "command": "track.audio-input.set",
+                "params": {"trackName": "Drums", "channelIndex": 0},
+            }),
+            serde_json::json!({
+                "command": "track.external-audio-input.clear",
+                "params": {"trackId": "track:1"},
+            }),
+        ];
+
+        // Act / Assert
+        for operation in operations {
+            let result = prepared(
+                "session.apply",
+                serde_json::json!({"operations": [operation]}),
+            );
+            assert!(matches!(result, Err(CommandRejection::ComputerOnly)));
+        }
+    }
+
+    #[test]
+    fn batch_access_allows_name_references_and_device_bindings() {
+        // Arrange
+        let params = serde_json::json!({
+            "operations": [
+                {"command": "track.add", "params": {"name": "Lead", "kind": "instrument"}},
+                {"command": "music.midi-clip.create", "params": {
+                    "trackName": "Lead", "name": "Verse", "start": "1:1", "end": "5:1",
+                }},
+                {"command": "music.note.insert", "params": {
+                    "trackName": "Lead", "clipName": "Verse",
+                    "notes": [{"pitch": "C4", "position": "1:1", "duration": "1/4"}],
+                }},
+                {"command": "mixer.bus.add", "params": {"name": "FX", "kind": "return"}},
+                {"command": "mixer.output.set", "params": {"trackName": "Lead", "busName": "FX"}},
+                {"command": "mixer.send.add", "params": {
+                    "trackName": "Lead", "returnBusName": "FX", "levelDb": -6,
+                }},
+                {"command": "effect.add", "params": {
+                    "owner": {"kind": "bus", "name": "FX"}, "pluginPath": "fx.vst3",
+                }, "bind": "synth"},
+                {"command": "device.parameter.set", "params": {
+                    "owner": {"kind": "bus", "name": "FX"}, "deviceId": "@synth",
+                    "parameterIndex": 0, "value": 0.5,
+                }},
+                {"command": "automation.set", "params": {
+                    "target": {"kind": "trackMix", "trackName": "Lead", "parameter": "volume"},
+                    "interpolation": "linear",
+                    "points": [{"id": "p1", "position": "1:1", "value": -6}],
+                }},
+                {"command": "track.update", "params": {
+                    "trackName": "Lead", "name": "Keys", "gainDb": -3, "pan": 0,
+                    "muted": false, "solo": true, "color": "#fff", "panLaw": "equalPower",
+                }},
+            ],
+        });
+
+        // Act
+        let result = prepared("session.apply", params);
+
+        // Assert
+        assert!(result.is_ok());
     }
 
     #[test]

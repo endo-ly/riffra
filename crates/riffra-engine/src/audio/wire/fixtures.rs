@@ -227,6 +227,7 @@ fn command_samples() -> Vec<SidecarCommand> {
         SidecarCommand::Ephemeral(EphemeralCommand::StopArrangeRecording),
         SidecarCommand::Ephemeral(EphemeralCommand::OpenOutputTap {
             silence_device: true,
+            listener_generation: 1,
         }),
         SidecarCommand::Ephemeral(EphemeralCommand::CloseOutputTap),
     ]

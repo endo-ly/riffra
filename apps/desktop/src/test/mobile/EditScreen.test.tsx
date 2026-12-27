@@ -24,7 +24,7 @@ it('follows a finger once the first track is added to an empty song', async () =
   empty.arrangement.tracks = [];
   const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(empty) } });
   const session = createTestSession(api);
-  renderWithSession(<EditScreen onOpenTrack={vi.fn()} />, { api, session });
+  const { container } = renderWithSession(<EditScreen onOpenTrack={vi.fn()} />, { api, session });
   await screen.findByText('No tracks yet');
   const filled = structuredClone(empty);
   filled.arrangement.tracks.push({
@@ -45,16 +45,20 @@ it('follows a finger once the first track is added to an empty song', async () =
     }),
   );
   const name = await screen.findByRole('button', { name: 'Keys' });
-  const captured = vi.fn();
+  const scroller = container.firstElementChild as HTMLDivElement;
+  Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 390 });
+  Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 600 });
+  Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 1_000 });
+  Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 600 });
   for (let element: Element | null = name; element; element = element.parentElement) {
     element.hasPointerCapture = () => false;
-    element.setPointerCapture = captured;
+    element.setPointerCapture = vi.fn();
   }
 
-  // Act
+  // Act: drag the timeline to the left.
   fireEvent.pointerDown(name, { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 200 });
   fireEvent.pointerMove(name, { pointerId: 1, pointerType: 'touch', clientX: 120, clientY: 200 });
 
   // Assert
-  expect(captured).toHaveBeenCalledWith(1);
+  expect(scroller.scrollLeft).toBe(80);
 });

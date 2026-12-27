@@ -122,6 +122,7 @@ pub(crate) enum SidecarEvent {
     OutputBlock {
         sample_rate: u32,
         clock_generation: u64,
+        listener_generation: u64,
         audio_clock_sample: u64,
         samples: String,
     },

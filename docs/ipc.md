@@ -149,7 +149,7 @@ Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で
 - `ephemeral` の一時値は現役グラフへの適用に留め、正準状態は変えない([audio-engine.md](audio-engine.md)「ミキサーの一時値」)。リアルタイムの一時値はキューを待たず即座に適用する
 - Transport の受け付けは `transportAccepted` の `commandSequence` で返し、実適用は `transportStatus.appliedCommandSequence` で照合する([audio-engine.md](audio-engine.md)「トランスポート」)
 - `setLiveMidiTarget` はライブ演奏先トラックを Runtime 状態に設定し、対象トラックの補償遅延だけを迂回する
-- `openOutputTap` のあいだ、最終出力が `outputBlock` イベントで届く。ブロックは末尾の時計を持ち、`transport-status` と突き合わせられる。聴き手と消音の規則は [audio-engine.md](audio-engine.md)「ブラウザへの出力」を参照
+- `openOutputTap` のあいだ、最終出力が `outputBlock` イベントで届く。ブロックは末尾の時計と聴き手の世代を持ち、`transport-status` と突き合わせられる。聴き手を置き換えると世代が進み、古い世代のブロックは捨てられる。聴き手と消音の規則は [audio-engine.md](audio-engine.md)「ブラウザへの出力」を参照
 - `getPluginState` は捕捉した状態とその時点の編集トークン(`editToken`)を返す。表示文字列の数値化(`nearest` で最も近い到達可能値)はプラグインへの問い合わせだけで行う
 - 録音停止の応答は受理を示し、適用後の状態は `audioStatus`、確定結果は `recordingComplete` で届く([audio-engine.md](audio-engine.md)「録音の実行」)
 

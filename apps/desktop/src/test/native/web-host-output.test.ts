@@ -142,6 +142,70 @@ describe('WebHostOutput', () => {
     output.stop();
   });
 
+  it('restores the previous connection and retries the intended silence after a failed replacement', async () => {
+    // Arrange
+    vi.useFakeTimers();
+    const output = createOutput();
+    const started = output.start(false);
+    await flush();
+    const oldSocket = FakeWebSocket.instances[0]!;
+    oldSocket.open();
+    await started;
+
+    // Act: the replacement for silence fails before opening.
+    output.setDeviceSilenced(true);
+    const firstReplacement = FakeWebSocket.instances[1]!;
+    firstReplacement.serverClose(1006, 'replacement failed');
+    await flush();
+
+    // Assert: the previous connection stays audible and another replacement is scheduled.
+    expect(output.state.kind).toBe('listening');
+    expect(oldSocket.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const secondReplacement = FakeWebSocket.instances[2]!;
+    expect(secondReplacement.url).toContain('/api/output?silenceDevice=true');
+    secondReplacement.serverClose(1006, 'replacement failed again');
+    await flush();
+
+    // Act: the old connection is replaced by another device after the rollback.
+    oldSocket.serverClose(4001, 'Replaced');
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    // Assert
+    expect(output.state.kind).toBe('idle');
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    output.stop();
+  });
+
+  it('reconnects when the old connection closes while a failed replacement waits to retry', async () => {
+    // Arrange
+    vi.useFakeTimers();
+    const output = createOutput();
+    const started = output.start(false);
+    await flush();
+    const oldSocket = FakeWebSocket.instances[0]!;
+    oldSocket.open();
+    await started;
+
+    // Act: a silence replacement fails and schedules a retry, then the old connection closes.
+    output.setDeviceSilenced(true);
+    FakeWebSocket.instances[1]!.serverClose(1006, 'replacement failed');
+    await flush();
+    oldSocket.serverClose(1006, 'old connection lost');
+    await flush();
+
+    // Assert: the connection loss is retried rather than swallowing the retry timer.
+    expect(output.state.kind).toBe('connecting');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    const retrySocket = FakeWebSocket.instances[2]!;
+    expect(retrySocket.url).toContain('/api/output?silenceDevice=true');
+    retrySocket.open();
+    await flush();
+    expect(output.state.kind).toBe('listening');
+    output.stop();
+  });
+
   it('returns to idle without reconnecting when another device replaces this listener', async () => {
     // Arrange
     vi.useFakeTimers();

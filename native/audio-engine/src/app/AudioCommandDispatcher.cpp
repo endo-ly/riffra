@@ -316,7 +316,7 @@ void AudioCommandDispatcher::handle(const TransportCommand& command, CommandResp
 
 void AudioCommandDispatcher::handle(const OpenOutputTapCommand& command,
                                     CommandResponder responder) {
-    context.outputTapPublisher.open(command.silenceDevice);
+    context.outputTapPublisher.open(command.silenceDevice, command.listenerGeneration);
     responder.respond(currentStatus());
 }
 
