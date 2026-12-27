@@ -82,6 +82,10 @@ pub enum CliCommand {
     ///
     /// Discovers the Host through the current-user registry and writes logs only to stderr.
     Mcp,
+    /// Expose a running Riffra Host to the Companion over HTTP and WebSocket on 127.0.0.1.
+    ///
+    /// Requires a running Host and Tailscale Serve in front of the loopback listener.
+    Web(WebArgs),
     /// Discover, inspect, and shut down running Riffra Host instances.
     Host {
         #[command(subcommand)]
@@ -211,6 +215,19 @@ pub enum CliCommand {
         #[command(subcommand)]
         command: JobCommand,
     },
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct WebArgs {
+    /// Origin the browser uses to reach `riffra web`; https, or http for localhost.
+    #[arg(long, value_name = "URL")]
+    pub origin: crate::web::WebOrigin,
+    /// Tailscale login allowed to use the Companion; repeat for several.
+    #[arg(long = "allow-user", required = true, value_name = "LOGIN")]
+    pub allow_user: Vec<String>,
+    /// Port to listen on at 127.0.0.1.
+    #[arg(long, default_value_t = 4820)]
+    pub port: u16,
 }
 
 #[derive(Clone, Debug, Args)]
@@ -3378,6 +3395,9 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
         }
         CliCommand::Mcp => {
             return Err("mcp is a process mode and cannot be used as a one-shot command".into());
+        }
+        CliCommand::Web(_) => {
+            return Err("web is a process mode and cannot be used as a one-shot command".into());
         }
         CliCommand::Host { command } => match command {
             HostCommand::List => {
