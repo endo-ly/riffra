@@ -304,11 +304,11 @@ export class WebHostChannel implements HostChannel {
     attempt.socket.close();
     attempt.opened.reject(error);
     attempt.result.reject(error);
-    if (this.state.mode === 'attached') {
-      this.state = disconnectedState(
-        this.state.generation,
-        error instanceof Error && error.message ? error.message : 'Host connection closed',
-      );
+    const reason =
+      error instanceof Error && error.message ? error.message : 'Host connection closed';
+    // The first connection has no attached state to lose, but its failure is news as well.
+    if (this.state.mode === 'attached' || this.state.reason !== reason) {
+      this.state = disconnectedState(this.state.generation, reason);
       this.emitConnectionChanged({ state: this.state, bootstrap: null });
     }
     if (immediate) {

@@ -182,7 +182,7 @@ describe('WebHostChannel', () => {
     });
   });
 
-  it('discards an old bootstrap response and advances the generation on each reconnect', async () => {
+  it('reports a failed first connection, discards its late response and advances the generation on each reconnect', async () => {
     // Arrange
     const events: HostConnectionChangedEvent[] = [];
     const first = deferred<HostBootstrap>();
@@ -208,8 +208,9 @@ describe('WebHostChannel', () => {
     // Assert: the stale response of the abandoned attempt changes nothing.
     first.resolve(firstBootstrap);
     await flush();
-    expect(events).toHaveLength(1);
-    expect(events[0]!.bootstrap?.canonical.session.projectName).toBe('Second');
+    expect(events).toHaveLength(2);
+    expect(events[0]!.state).toMatchObject({ mode: 'disconnected', reason: 'Host restarted' });
+    expect(events[1]!.bootstrap?.canonical.session.projectName).toBe('Second');
 
     // Act: another disconnect and reconnect advances the generation.
     socket2.serverClose(1012, 'Host restarted again');
