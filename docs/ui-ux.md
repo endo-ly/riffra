@@ -172,7 +172,7 @@ Showcase は楽曲を観賞・録画向けに全幅表示するモードであ�
 - 上下の帯には端末の切り欠きを避ける余白(`env(safe-area-inset-*)`)を足し、指で触れる部品は縦横とも 44 px 以上とする。トラックの `M` と `S` は幅 36 px とし、行の高さいっぱいを触れる範囲にする
 - `Edit` は左に幅 126 px のトラック名・`M`・`S`、右にクリップを並べ、1 行を 56 px とする。1 本指で縦横に移動し、2 本指で指の中心を保ったまま時間の幅を変える(4 分音符あたり 2〜96 px)。目盛りを押すと移動し、トラック名を押すと操作を開く。開いたときは曲全体を横幅に収め、再生中は再生線が右端の手前 20% に来たら 1 画面分送る。クリップの選択・移動・音符の編集は置かず、トラックがなければ `No tracks yet` を出す
 - `Showcase` は `ShowcaseStage` を枠 `free` で使い、端末の縦横に合わせるのはテーマの仕事とする。色分けは `Visual` で選ぶ。曲にクリップがないときは Desktop と同じ `Nothing to visualize yet` を出す
-- 下から出るシートは `shared/ui/Sheet` を使い、下へ引くか外側を押すと閉じる。曲の一覧は選んで開き、PC でも開くことを示す。トラックは音量・`Mute`・`Solo`・`Sound` を扱い、音量は指を離したときに送る。`Sound` は VST3 ならプリセット、内蔵音源なら同じカテゴリの音源から選ぶ。Menu は `Visual`(Showcase のときだけ)、`Undo`、`Redo`、`History`、`Computer speakers`、`Desktop view` を並べる
+- シートは `shared/ui/Sheet` を使い、縦持ちでは下から、横持ちでは上の帯の下の右端にポップオーバーとして出す。外側を押すか、縦持ちでは下へ引くと閉じる。曲の一覧は選んで開き、PC でも開くことを示す。トラックは音量・`Mute`・`Solo`・`Sound` を扱い、音量は指を離したときに送る。`Sound` は VST3 ならプリセット、内蔵音源なら同じカテゴリの音源から選ぶ。Menu は `Visual`(Showcase のときだけ)、`Undo`、`Redo`、`History`、`Computer speakers`、`Desktop view` を並べる
 - `Computer speakers` は PC でも鳴らすかを切り替え、端末の設定として `localStorage` の `riffra.computerSpeakers` に保存する
 - `History` は版の一覧と変更点を出し、変更点の行を開くと `Before` / `After` / `Restore` を出す。聴き比べは `HistoryPanel` と同じ範囲計算(`rangeInSessionTicks`)と再生手順(`session/commands` の `history.playRange`)を使い、Host の `audition.start` で版を差し替える。準備中は `Preparing…`、差し替え中は上の帯の下に `Playing version #<番号>` と `Back to current` を出す
 
