@@ -203,11 +203,6 @@ public:
         }
     }
 
-    void offerWork() noexcept {
-        state.store(State::ready, std::memory_order_release);
-        state.notify_one();
-    }
-
     [[nodiscard]] bool tryOfferFromIdle() noexcept {
         auto expected = State::idle;
         if (!state.compare_exchange_strong(expected, State::ready, std::memory_order_seq_cst,
@@ -504,7 +499,8 @@ void TrackProcessingPool::runTracks(PreparedTimeline::TrackDag& dag,
     pollWorkerLimit.store(0, std::memory_order_release);
     const auto initialWorkers =
         std::min({workers.size(), activeCount - 1, rootCount > 0 ? rootCount - 1 : std::size_t{0}});
-    for (std::size_t index = 0; index < initialWorkers; ++index) workers[index]->offerWork();
+    for (std::size_t index = 0; index < initialWorkers; ++index)
+        (void)workers[index]->tryOfferFromIdle();
     processDagWork(true, nullptr);
     if (dispatchActive.load(std::memory_order_relaxed) && nextStageWorkers > 0)
         pollWorkerLimit.store(std::min(workers.size(), nextStageWorkers),
@@ -557,7 +553,8 @@ void TrackProcessingPool::runMixer(const std::span<MixerChannel* const> currentC
     pollWorkerLimit.store(0, std::memory_order_release);
     const auto workerCount = std::min(workers.size(), activeCount - 1);
     nextChannel.store(0, std::memory_order_relaxed);
-    for (std::size_t index = 0; index < workerCount; ++index) workers[index]->offerWork();
+    for (std::size_t index = 0; index < workerCount; ++index)
+        (void)workers[index]->tryOfferFromIdle();
     processMixerWork();
     if (keepWarm && dispatchActive.load(std::memory_order_relaxed))
         pollWorkerLimit.store(workers.size(), std::memory_order_release);
