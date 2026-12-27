@@ -29,8 +29,7 @@ public:
     using BlockSink = std::function<void(const OutputBlockSpec&)>;
 
     OutputTapPublisher(OutputTap& tap, TimelineEngine& timeline, ProtocolOutput& protocolOutput);
-    OutputTapPublisher(OutputTap& tap, FrameSource frameSource, BlockSink blockSink,
-                       Timing timing = {});
+    OutputTapPublisher(OutputTap& tap, FrameSource frameSource, BlockSink blockSink, Timing timing);
     ~OutputTapPublisher();
 
     OutputTapPublisher(const OutputTapPublisher&) = delete;

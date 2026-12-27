@@ -75,7 +75,7 @@ TEST(OutputTapPublisherTest, OpensAndClosesTheTapAndPublishesAPreparedBlock) {
     BlockCollector collector;
     OutputTapPublisher publisher(
         tap, [] { return frameWithTransport(TransportState::stopped); },
-        [&](const OutputBlockSpec& block) { collector.push(block); });
+        [&](const OutputBlockSpec& block) { collector.push(block); }, {});
 
     // Act: opening silences the device and starts publishing; closing restores it.
     publisher.open(true, 3);
@@ -107,7 +107,7 @@ TEST(OutputTapPublisherTest, StampsTheCurrentListenerGenerationOnEveryBlock) {
     BlockCollector collector;
     OutputTapPublisher publisher(
         tap, [] { return frameWithTransport(TransportState::playing); },
-        [&](const OutputBlockSpec& block) { collector.push(block); });
+        [&](const OutputBlockSpec& block) { collector.push(block); }, {});
     openAfterDiscarding(tap, publisher, false, 7);
 
     // Act: publish with the first listener generation.

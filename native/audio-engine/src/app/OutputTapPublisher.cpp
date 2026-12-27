@@ -43,9 +43,8 @@ OutputTapPublisher::OutputTapPublisher(OutputTap& tapIn, TimelineEngine& timelin
                                        ProtocolOutput& protocolOutputIn)
     : OutputTapPublisher(
           tapIn, [timeline = &timelineIn] { return timeline->frame(); },
-          [output = &protocolOutputIn](const OutputBlockSpec& block) {
-              output->writeEvent(block);
-          }) {}
+          [output = &protocolOutputIn](const OutputBlockSpec& block) { output->writeEvent(block); },
+          {}) {}
 
 OutputTapPublisher::OutputTapPublisher(OutputTap& tapIn, FrameSource frameSourceIn,
                                        BlockSink blockSinkIn, const Timing timingIn)
