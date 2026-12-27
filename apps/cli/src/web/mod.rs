@@ -1,6 +1,5 @@
-//! `riffra web`: exposes a running Host to the Companion on loopback.
+//! `riffra web`: exposes a running Host to browsers on loopback.
 
-mod audition;
 mod commands;
 mod events;
 mod guard;
@@ -42,16 +41,16 @@ pub(super) struct AppState {
 /// Runs the web gateway until it receives Ctrl+C.
 ///
 /// # Errors
-/// Fails when no Host is available, the Companion resources are missing, or
-/// the listener cannot start or finish.
+/// Fails when no Host is available, the web resources are missing, or the
+/// listener cannot start or finish.
 pub(crate) fn run(args: &WebArgs, host: Option<&str>) -> Result<(), String> {
     crate::init_stderr_logging();
     let session = crate::connect_host(host, RequestOrigin::Person)?;
-    let companion_root = resources::companion_root()?;
-    if !companion_root.is_dir() {
+    let web_root = resources::web_root()?;
+    if !web_root.is_dir() {
         return Err(format!(
-            "Companion resources were not found at {}",
-            companion_root.display()
+            "web resources were not found at {}",
+            web_root.display()
         ));
     }
     let guard = Arc::new(WebGuard::new(args.origin.clone(), args.allow_user.clone()));
@@ -63,7 +62,7 @@ pub(crate) fn run(args: &WebArgs, host: Option<&str>) -> Result<(), String> {
         args.port,
         session,
         guard,
-        companion_root,
+        web_root,
         wait_for_ctrl_c(),
     ));
     // A Host request still in flight must not hold the process past its deadline.
@@ -82,7 +81,7 @@ async fn serve<F>(
     port: u16,
     client: Arc<HostSessionClient>,
     guard: Arc<WebGuard>,
-    companion_root: std::path::PathBuf,
+    web_root: std::path::PathBuf,
     shutdown: F,
 ) -> Result<(), String>
 where
@@ -102,7 +101,7 @@ where
         cancel: cancellation.clone(),
         connections: connections.clone(),
     };
-    let app = router(state, guard, &companion_root);
+    let app = router(state, guard, &web_root);
     let graceful_cancellation = cancellation.clone();
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         shutdown.await;
@@ -132,9 +131,9 @@ where
     }
 }
 
-fn router(state: AppState, guard: Arc<WebGuard>, companion_root: &Path) -> Router {
+fn router(state: AppState, guard: Arc<WebGuard>, web_root: &Path) -> Router {
     let assets = Router::new()
-        .nest_service("/assets", ServeDir::new(companion_root.join("assets")))
+        .nest_service("/assets", ServeDir::new(web_root.join("assets")))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             |response: &axum::response::Response| {
@@ -149,8 +148,19 @@ fn router(state: AppState, guard: Arc<WebGuard>, companion_root: &Path) -> Route
             },
         ));
     let files = Router::new()
-        .route_service("/", ServeFile::new(companion_root.join("companion.html")))
-        .fallback_service(ServeDir::new(companion_root))
+        .route_service("/", ServeFile::new(web_root.join("web.html")))
+        .route_service(
+            "/manifest.webmanifest",
+            ServeFile::new(web_root.join("manifest.webmanifest")),
+        )
+        .route_service(
+            "/icon-192.png",
+            ServeFile::new(web_root.join("icon-192.png")),
+        )
+        .route_service(
+            "/icon-512.png",
+            ServeFile::new(web_root.join("icon-512.png")),
+        )
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-cache"),
@@ -160,7 +170,6 @@ fn router(state: AppState, guard: Arc<WebGuard>, companion_root: &Path) -> Route
             .route("/api/commands", post(commands::execute))
             .route("/api/events", get(events::socket))
             .route("/api/output", get(output::socket))
-            .route("/api/auditions/{job_id}/audio", get(audition::audio))
             .merge(assets)
             .merge(files)
             .layer(middleware::from_fn_with_state(
@@ -184,14 +193,10 @@ mod tests {
     async fn shutdown_timeout_returns_after_a_stalled_response() {
         // Arrange
         let directory = tempfile::tempdir().unwrap();
-        let companion_root = directory.path().join("companion");
-        std::fs::create_dir_all(companion_root.join("assets")).unwrap();
-        std::fs::write(companion_root.join("companion.html"), b"<!doctype html>").unwrap();
-        std::fs::write(
-            companion_root.join("assets/big.bin"),
-            vec![0u8; 8 * 1024 * 1024],
-        )
-        .unwrap();
+        let web_root = directory.path().join("web");
+        std::fs::create_dir_all(web_root.join("assets")).unwrap();
+        std::fs::write(web_root.join("web.html"), b"<!doctype html>").unwrap();
+        std::fs::write(web_root.join("assets/big.bin"), vec![0u8; 8 * 1024 * 1024]).unwrap();
         let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = probe.local_addr().unwrap().port();
         drop(probe);
@@ -214,7 +219,7 @@ mod tests {
             RequestOrigin::Person,
         ));
         let (shutdown_sender, shutdown_receiver) = tokio::sync::oneshot::channel();
-        let server = tokio::spawn(serve(port, session, guard, companion_root, async move {
+        let server = tokio::spawn(serve(port, session, guard, web_root, async move {
             let _ = shutdown_receiver.await;
         }));
         let stream = tokio::task::spawn_blocking(move || {

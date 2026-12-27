@@ -32,7 +32,7 @@ struct WebProcess {
 }
 
 impl WebProcess {
-    fn start(instance_id: &str, companion_root: &Path, data_root: &Path) -> Self {
+    fn start(instance_id: &str, web_root: &Path, data_root: &Path) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a free port should be found");
         let port = listener.local_addr().unwrap().port();
         drop(listener);
@@ -51,7 +51,7 @@ impl WebProcess {
                 "--host",
                 instance_id,
             ])
-            .env("RIFFRA_COMPANION_ROOT", companion_root)
+            .env("RIFFRA_WEB_ROOT", web_root)
             .stdout(Stdio::null())
             .stderr(stderr)
             .spawn()
@@ -186,15 +186,18 @@ impl HttpResponse {
     }
 }
 
-fn prepare_companion_root(data_root: &Path) -> PathBuf {
-    let root = data_root.join("companion");
+fn prepare_web_root(data_root: &Path) -> PathBuf {
+    let root = data_root.join("web");
     fs::create_dir_all(root.join("assets")).unwrap();
     fs::write(
-        root.join("companion.html"),
-        b"<!doctype html><title>Companion</title>",
+        root.join("web.html"),
+        b"<!doctype html><title>Riffra Web</title>",
     )
     .unwrap();
-    fs::write(root.join("assets/app.js"), b"console.log('companion');").unwrap();
+    fs::write(root.join("manifest.webmanifest"), br#"{"name":"Riffra"}"#).unwrap();
+    fs::write(root.join("icon-192.png"), b"icon-192").unwrap();
+    fs::write(root.join("icon-512.png"), b"icon-512").unwrap();
+    fs::write(root.join("assets/app.js"), b"console.log('web');").unwrap();
     root
 }
 
@@ -218,17 +221,29 @@ fn web_gateway_serves_static_commands_and_events() {
     let mut host = RunningHost::start(true);
     let data_root = host.data_root().to_path_buf();
     let instance_id = discovered_instance_id(&data_root);
-    let companion_root = prepare_companion_root(&data_root);
-    let web = WebProcess::start(&instance_id, &companion_root, &data_root);
+    let web_root = prepare_web_root(&data_root);
+    let web = WebProcess::start(&instance_id, &web_root, &data_root);
 
     let static_response = web.request("GET", "/", &web.allowed_headers(), None);
     assert_eq!(static_response.status, 200);
     assert_eq!(
         static_response.body,
-        b"<!doctype html><title>Companion</title>"
+        b"<!doctype html><title>Riffra Web</title>"
     );
     assert_eq!(static_response.header("cache-control"), Some("no-cache"));
     assert_security_headers(&static_response);
+
+    for (path, body) in [
+        ("/manifest.webmanifest", br#"{"name":"Riffra"}"#.as_slice()),
+        ("/icon-192.png", b"icon-192".as_slice()),
+        ("/icon-512.png", b"icon-512".as_slice()),
+    ] {
+        let response = web.request("GET", path, &web.allowed_headers(), None);
+        assert_eq!(response.status, 200, "{path}");
+        assert_eq!(response.body, body, "{path}");
+        assert_eq!(response.header("cache-control"), Some("no-cache"), "{path}");
+        assert_security_headers(&response);
+    }
 
     let asset_response = web.request("GET", "/assets/app.js", &web.allowed_headers(), None);
     assert_eq!(asset_response.status, 200);
@@ -271,6 +286,22 @@ fn web_gateway_serves_static_commands_and_events() {
         .as_str()
         .expect("bootstrap should report the active Project")
         .to_owned();
+
+    let rejected = web.command(json!({
+        "command": "render.start",
+        "params": {},
+        "expectedProjectId": project_id.clone(),
+    }));
+    assert_eq!(rejected.status, 403);
+    let body = rejected.json();
+    assert_eq!(body["code"], "forbidden");
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("computer running Riffra")),
+        "{body}"
+    );
+    assert_security_headers(&rejected);
 
     let track = success_json(
         attached(
@@ -532,14 +563,14 @@ fn serve_fake_output_host(
 fn web_gateway_relays_host_output_blocks_unchanged() {
     let directory = tempfile::tempdir().unwrap();
     let data_root = directory.path();
-    let companion_root = prepare_companion_root(data_root);
+    let web_root = prepare_web_root(data_root);
     let mut block = Vec::new();
     block.extend_from_slice(&48_000_u32.to_le_bytes());
     block.extend_from_slice(&7_u32.to_le_bytes());
     block.extend_from_slice(&1_024_u64.to_le_bytes());
     block.extend_from_slice(&[0x34, 0x12, 0x78, 0x56]);
     let host = FakeOutputHost::start(data_root, block.clone());
-    let web = WebProcess::start(&host.instance_id, &companion_root, data_root);
+    let web = WebProcess::start(&host.instance_id, &web_root, data_root);
     let runtime = tokio::runtime::Runtime::new().expect("test runtime should start");
     let received = runtime.block_on(async {
         let mut request = format!("ws://127.0.0.1:{}/api/output?silenceDevice=true", web.port)

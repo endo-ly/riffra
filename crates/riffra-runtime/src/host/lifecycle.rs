@@ -228,7 +228,6 @@ impl DawHost {
             rig: Mutex::new(super::rig::RigHost::new(&config.data_root)),
             plugin_observations: Arc::new(super::observations::PluginObservations::default()),
             audition: Mutex::new(None),
-            audition_renders: Mutex::new(std::collections::HashMap::new()),
             audition_epoch: std::sync::atomic::AtomicU64::new(0),
             audition_rebuild: std::sync::atomic::AtomicU64::new(0),
         });

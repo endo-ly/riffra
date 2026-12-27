@@ -495,7 +495,6 @@ control_commands! {
 
         AuditionStart = "audition.start" (AuditionStartParams) -> AuditionStatus, project;
         AuditionStop = "audition.stop" (EmptyParams) -> AuditionStatus, project;
-        AuditionRender = "audition.render" (AuditionRenderParams) -> Job, project;
 
         RuntimeProjectionGet = "audio.projection.get" (EmptyParams) -> RuntimeProjection, project;
         RuntimeProjectionRetry = "audio.projection.retry" (EmptyParams) -> RuntimeProjection, project(long);

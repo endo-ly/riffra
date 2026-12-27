@@ -1,10 +1,10 @@
 //! Control Command execution for the web gateway.
 
-use super::{AppState, guard};
+use super::AppState;
 use axum::{
     Json,
     extract::{Request, State},
-    http::StatusCode,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use riffra_api::{CanonicalCommand, CommandScope, ControlCommand, ProjectCommand, RuntimeCommand};
@@ -14,6 +14,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 const MAX_COMMAND_BODY_BYTES: usize = 1024 * 1024;
+const COMPUTER_ONLY_BODY: &str = r#"{"code":"forbidden","message":"this command is only available on the computer running Riffra","details":null}"#;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -29,37 +30,299 @@ struct PreparedCommand {
     expected_project_id: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WebAccess {
+    Allowed,
+    ComputerOnly,
+}
+
 #[derive(Debug)]
 enum CommandRejection {
-    Forbidden,
+    ComputerOnly,
     Protocol(ProtocolError),
 }
 
-fn is_exposed(command: &ControlCommand) -> bool {
-    matches!(
-        command,
-        ControlCommand::Runtime(RuntimeCommand::HostBootstrap(_))
-            | ControlCommand::Runtime(RuntimeCommand::AudioStatus(_))
-            | ControlCommand::Runtime(RuntimeCommand::RuntimeProjectionGet(_))
-            | ControlCommand::Project(ProjectCommand::ProjectList(_))
-            | ControlCommand::Project(ProjectCommand::ProjectOpen(_))
-            | ControlCommand::Canonical(CanonicalCommand::TrackUpdate(_))
-            | ControlCommand::Canonical(CanonicalCommand::MixBusUpdate(_))
-            | ControlCommand::Canonical(CanonicalCommand::MasterGainSet(_))
-            | ControlCommand::Runtime(RuntimeCommand::LibraryInstrumentList(_))
-            | ControlCommand::Canonical(CanonicalCommand::InstrumentApply(_))
-            | ControlCommand::Runtime(RuntimeCommand::PluginPresetList(_))
-            | ControlCommand::Runtime(RuntimeCommand::PluginPresetGet(_))
-            | ControlCommand::Runtime(RuntimeCommand::PluginPresetSet(_))
-            | ControlCommand::Canonical(CanonicalCommand::HistoryList(_))
-            | ControlCommand::Canonical(CanonicalCommand::HistoryDiff(_))
-            | ControlCommand::Canonical(CanonicalCommand::Undo(_))
-            | ControlCommand::Canonical(CanonicalCommand::Redo(_))
-            | ControlCommand::Canonical(CanonicalCommand::HistoryRestore(_))
-            | ControlCommand::Runtime(RuntimeCommand::AuditionRender(_))
-            | ControlCommand::Runtime(RuntimeCommand::JobGet(_))
-            | ControlCommand::Runtime(RuntimeCommand::JobCancel(_))
-    )
+fn web_access(command: &ControlCommand) -> WebAccess {
+    match command {
+        ControlCommand::Canonical(command) => match command {
+            CanonicalCommand::SessionGet(_)
+            | CanonicalCommand::SessionInspect(_)
+            | CanonicalCommand::SessionApply(_)
+            | CanonicalCommand::SessionSettingsUpdate(_)
+            | CanonicalCommand::HistoryList(_)
+            | CanonicalCommand::HistoryDiff(_)
+            | CanonicalCommand::Undo(_)
+            | CanonicalCommand::Redo(_)
+            | CanonicalCommand::HistoryRestore(_)
+            | CanonicalCommand::MasterGainSet(_)
+            | CanonicalCommand::MixerGet(_)
+            | CanonicalCommand::MixBusList(_)
+            | CanonicalCommand::MixBusAdd(_)
+            | CanonicalCommand::MixBusUpdate(_)
+            | CanonicalCommand::MixBusRemove(_)
+            | CanonicalCommand::TrackOutputSet(_)
+            | CanonicalCommand::SendList(_)
+            | CanonicalCommand::SendAdd(_)
+            | CanonicalCommand::SendUpdate(_)
+            | CanonicalCommand::SendRemove(_)
+            | CanonicalCommand::SidechainSendList(_)
+            | CanonicalCommand::SidechainSendAdd(_)
+            | CanonicalCommand::SidechainSendUpdate(_)
+            | CanonicalCommand::SidechainSendRemove(_)
+            | CanonicalCommand::TrackList(_)
+            | CanonicalCommand::TrackAdd(_)
+            | CanonicalCommand::TrackUpdate(_)
+            | CanonicalCommand::TrackRemove(_)
+            | CanonicalCommand::TrackDuplicate(_)
+            | CanonicalCommand::TrackReorder(_)
+            | CanonicalCommand::TrackAudioInputSet(_)
+            | CanonicalCommand::TrackAudioInputClear(_)
+            | CanonicalCommand::TrackMidiInputSet(_)
+            | CanonicalCommand::TrackMidiInputClear(_)
+            | CanonicalCommand::MarkerAdd(_)
+            | CanonicalCommand::MarkerUpdate(_)
+            | CanonicalCommand::MarkerRemove(_)
+            | CanonicalCommand::TimebaseUpdate(_)
+            | CanonicalCommand::TimebaseGetMap(_)
+            | CanonicalCommand::MixdownGet(_)
+            | CanonicalCommand::MixdownSet(_)
+            | CanonicalCommand::TrackExternalAudioInputSet(_)
+            | CanonicalCommand::TrackExternalAudioInputClear(_)
+            | CanonicalCommand::InstrumentEventList(_)
+            | CanonicalCommand::InstrumentEventAdd(_)
+            | CanonicalCommand::InstrumentEventSet(_)
+            | CanonicalCommand::InstrumentEventUpdate(_)
+            | CanonicalCommand::InstrumentEventRemove(_)
+            | CanonicalCommand::TimebaseSetMap(_)
+            | CanonicalCommand::LoopRangeSet(_)
+            | CanonicalCommand::PunchRangeSet(_)
+            | CanonicalCommand::AutomationList(_)
+            | CanonicalCommand::AutomationGet(_)
+            | CanonicalCommand::AutomationEvaluate(_)
+            | CanonicalCommand::AutomationSet(_)
+            | CanonicalCommand::AutomationClear(_)
+            | CanonicalCommand::AudioClipList(_)
+            | CanonicalCommand::AudioClipAddAsset(_)
+            | CanonicalCommand::AudioClipUpdate(_)
+            | CanonicalCommand::AudioClipMove(_)
+            | CanonicalCommand::AudioClipTrim(_)
+            | CanonicalCommand::AudioClipSplit(_)
+            | CanonicalCommand::AudioClipDuplicate(_)
+            | CanonicalCommand::AudioClipMerge(_)
+            | CanonicalCommand::AudioClipCrossfade(_)
+            | CanonicalCommand::MidiClipList(_)
+            | CanonicalCommand::MidiClipCreate(_)
+            | CanonicalCommand::MidiClipAddAsset(_)
+            | CanonicalCommand::MidiClipUpdate(_)
+            | CanonicalCommand::MidiClipMove(_)
+            | CanonicalCommand::MidiClipTrim(_)
+            | CanonicalCommand::MidiClipMerge(_)
+            | CanonicalCommand::MidiClipSplit(_)
+            | CanonicalCommand::MidiClipDuplicate(_)
+            | CanonicalCommand::MidiNoteAdd(_)
+            | CanonicalCommand::MidiNoteInsert(_)
+            | CanonicalCommand::MidiNoteUpdate(_)
+            | CanonicalCommand::MidiNoteUpdateMany(_)
+            | CanonicalCommand::MidiNoteRemoveMany(_)
+            | CanonicalCommand::MidiNoteClear(_)
+            | CanonicalCommand::MidiNoteQuantize(_)
+            | CanonicalCommand::MidiNoteTransform(_)
+            | CanonicalCommand::MidiNoteDuplicate(_)
+            | CanonicalCommand::ClipRemove(_)
+            | CanonicalCommand::ClipPaste(_)
+            | CanonicalCommand::MusicMidiClipCreate(_)
+            | CanonicalCommand::MusicMidiClipResize(_)
+            | CanonicalCommand::MusicNoteInsert(_)
+            | CanonicalCommand::MusicNoteList(_)
+            | CanonicalCommand::MusicNoteGet(_)
+            | CanonicalCommand::MusicNoteUpdate(_)
+            | CanonicalCommand::MusicNoteRemove(_)
+            | CanonicalCommand::MusicNoteTransform(_)
+            | CanonicalCommand::MusicHarmonyResolve(_)
+            | CanonicalCommand::MusicHarmonyList(_)
+            | CanonicalCommand::MusicHarmonyInsert(_)
+            | CanonicalCommand::MusicHarmonyUpdate(_)
+            | CanonicalCommand::MusicHarmonyRemove(_)
+            | CanonicalCommand::MusicHarmonyRealize(_)
+            | CanonicalCommand::MusicPhraseInsert(_)
+            | CanonicalCommand::MusicPhrasePreview(_)
+            | CanonicalCommand::MusicRegionList(_)
+            | CanonicalCommand::MusicRegionAdd(_)
+            | CanonicalCommand::MusicRegionUpdate(_)
+            | CanonicalCommand::MusicRegionRemove(_)
+            | CanonicalCommand::InstrumentList(_)
+            | CanonicalCommand::InstrumentTrackCreate(_)
+            | CanonicalCommand::InstrumentApply(_)
+            | CanonicalCommand::InstrumentMidiGet(_)
+            | CanonicalCommand::InstrumentMidiSet(_)
+            | CanonicalCommand::InstrumentVst3Set(_)
+            | CanonicalCommand::InstrumentClear(_)
+            | CanonicalCommand::EffectAdd(_)
+            | CanonicalCommand::InternalEffectSet(_)
+            | CanonicalCommand::EffectRemove(_)
+            | CanonicalCommand::EffectReorder(_)
+            | CanonicalCommand::DeviceBypass(_)
+            | CanonicalCommand::DeviceParameterSet(_)
+            | CanonicalCommand::MissingDisablePlugin(_) => WebAccess::Allowed,
+            CanonicalCommand::ScoreValidate(_)
+            | CanonicalCommand::ScoreInspect(_)
+            | CanonicalCommand::ScoreSpec(_)
+            | CanonicalCommand::AssetImportMidi(_)
+            | CanonicalCommand::InstrumentSave(_)
+            | CanonicalCommand::InstrumentExport(_)
+            | CanonicalCommand::PluginStateImport(_)
+            | CanonicalCommand::MissingRelink(_)
+            | CanonicalCommand::MissingReplacePlugin(_) => WebAccess::ComputerOnly,
+        },
+        ControlCommand::Project(command) => match command {
+            ProjectCommand::ProjectList(_)
+            | ProjectCommand::ProjectCreate(_)
+            | ProjectCommand::ProjectOpen(_)
+            | ProjectCommand::ProjectDelete(_)
+            | ProjectCommand::ProjectRename(_)
+            | ProjectCommand::ProjectRestoreScore(_)
+            | ProjectCommand::ProjectVisualSnapshot(_) => WebAccess::Allowed,
+            ProjectCommand::ProjectImport(_)
+            | ProjectCommand::ProjectImportScore(_)
+            | ProjectCommand::ProjectScoreWritePluginState(_)
+            | ProjectCommand::ProjectScoreWriteAudio(_)
+            | ProjectCommand::MusicExportMidi(_)
+            | ProjectCommand::ProjectExport(_)
+            | ProjectCommand::ProjectExportScore(_)
+            | ProjectCommand::ProjectExportVisual(_)
+            | ProjectCommand::ProjectExportEvents(_) => WebAccess::ComputerOnly,
+            ProjectCommand::ProjectRebuildScore(params) => {
+                if params.path.is_none() && params.bindings.is_empty() {
+                    WebAccess::Allowed
+                } else {
+                    WebAccess::ComputerOnly
+                }
+            }
+        },
+        ControlCommand::Runtime(command) => match command {
+            RuntimeCommand::HostStatus(_)
+            | RuntimeCommand::HostBootstrap(_)
+            | RuntimeCommand::AuditionStart(_)
+            | RuntimeCommand::AuditionStop(_)
+            | RuntimeCommand::RuntimeProjectionGet(_)
+            | RuntimeCommand::RuntimeProjectionRetry(_)
+            | RuntimeCommand::TransportPlay(_)
+            | RuntimeCommand::TransportPause(_)
+            | RuntimeCommand::TransportStop(_)
+            | RuntimeCommand::TransportGoToStart(_)
+            | RuntimeCommand::TransportSeek(_)
+            | RuntimeCommand::AudioStatus(_)
+            | RuntimeCommand::AudioDiagnostics(_)
+            | RuntimeCommand::AudioRecover(_)
+            | RuntimeCommand::AudioStartupRetry(_)
+            | RuntimeCommand::EmergencyMute(_)
+            | RuntimeCommand::FeedbackProtectionReset(_)
+            | RuntimeCommand::OutputOverloadReset(_)
+            | RuntimeCommand::AssetPreview(_)
+            | RuntimeCommand::AssetPreviewStop(_)
+            | RuntimeCommand::InstrumentPreview(_)
+            | RuntimeCommand::InstrumentPreviewStop(_)
+            | RuntimeCommand::MidiPanic(_)
+            | RuntimeCommand::PluginCatalogList(_)
+            | RuntimeCommand::PluginCatalogRealtime(_)
+            | RuntimeCommand::PluginCatalogOwnScore(_)
+            | RuntimeCommand::RigList(_)
+            | RuntimeCommand::DeviceInspect(_)
+            | RuntimeCommand::DeviceParameterList(_)
+            | RuntimeCommand::DeviceParameterGet(_)
+            | RuntimeCommand::DeviceParameterFormat(_)
+            | RuntimeCommand::PluginPresetList(_)
+            | RuntimeCommand::PluginPresetGet(_)
+            | RuntimeCommand::PluginPresetSet(_)
+            | RuntimeCommand::MissingList(_)
+            | RuntimeCommand::RecordStop(_)
+            | RuntimeCommand::RecordStatus(_)
+            | RuntimeCommand::RecordList(_)
+            | RuntimeCommand::RecordRename(_)
+            | RuntimeCommand::RecordArchive(_)
+            | RuntimeCommand::RecordPromote(_)
+            | RuntimeCommand::RecordTag(_)
+            | RuntimeCommand::RecordDelete(_)
+            | RuntimeCommand::RecordDuplicates(_)
+            | RuntimeCommand::TakeActivate(_)
+            | RuntimeCommand::TakePlaceSeparateClip(_)
+            | RuntimeCommand::TakeVariantSet(_)
+            | RuntimeCommand::TakeComparisonStart(_)
+            | RuntimeCommand::TakeComparisonSwitch(_)
+            | RuntimeCommand::TakeComparisonStop(_)
+            | RuntimeCommand::JobGet(_)
+            | RuntimeCommand::JobCancel(_)
+            | RuntimeCommand::LibrarySearch(_)
+            | RuntimeCommand::LibraryAssetUpdate(_)
+            | RuntimeCommand::LibraryRelated(_)
+            | RuntimeCommand::LibraryInstrumentList(_)
+            | RuntimeCommand::LibraryInstrumentFavoriteSet(_)
+            | RuntimeCommand::LibraryInstrumentCategoryList(_)
+            | RuntimeCommand::LibraryInstrumentCategorySet(_)
+            | RuntimeCommand::LibraryInstrumentTagsSet(_)
+            | RuntimeCommand::LibraryInstrumentCollectionList(_)
+            | RuntimeCommand::LibraryInstrumentCollectionCreate(_)
+            | RuntimeCommand::LibraryInstrumentCollectionRename(_)
+            | RuntimeCommand::LibraryInstrumentCollectionDelete(_)
+            | RuntimeCommand::LibraryInstrumentCollectionMembershipSet(_) => WebAccess::Allowed,
+            RuntimeCommand::HostShutdown(_)
+            | RuntimeCommand::HostInfo(_)
+            | RuntimeCommand::AudioProbe(_)
+            | RuntimeCommand::AudioChannelsProbe(_)
+            | RuntimeCommand::AudioDriverGet(_)
+            | RuntimeCommand::AudioDriverSet(_)
+            | RuntimeCommand::MasterGainPreview(_)
+            | RuntimeCommand::SendLevelPreview(_)
+            | RuntimeCommand::SidechainSendLevelPreview(_)
+            | RuntimeCommand::ChannelMixPreview(_)
+            | RuntimeCommand::AutomationPreview(_)
+            | RuntimeCommand::InternalEffectPreview(_)
+            | RuntimeCommand::DeviceParameterPreview(_)
+            | RuntimeCommand::MidiListeningEnable(_)
+            | RuntimeCommand::MidiListeningDisable(_)
+            | RuntimeCommand::MidiSend(_)
+            | RuntimeCommand::MidiTargetSet(_)
+            | RuntimeCommand::PluginScan(_)
+            | RuntimeCommand::PluginScanStart(_)
+            | RuntimeCommand::PluginEditorOpen(_)
+            | RuntimeCommand::PluginAuditionOpen(_)
+            | RuntimeCommand::PluginStateGet(_)
+            | RuntimeCommand::PluginStateSet(_)
+            | RuntimeCommand::PluginStateInspect(_)
+            | RuntimeCommand::PluginStateRead(_)
+            | RuntimeCommand::PluginStatePatch(_)
+            | RuntimeCommand::RigCreate(_)
+            | RuntimeCommand::RigUpdate(_)
+            | RuntimeCommand::RigDuplicate(_)
+            | RuntimeCommand::RigDelete(_)
+            | RuntimeCommand::RigEffectAdd(_)
+            | RuntimeCommand::RigEffectRemove(_)
+            | RuntimeCommand::RigEffectMove(_)
+            | RuntimeCommand::RigEffectUpdate(_)
+            | RuntimeCommand::RigEffectNativeSet(_)
+            | RuntimeCommand::RigEffectParameterList(_)
+            | RuntimeCommand::RigStart(_)
+            | RuntimeCommand::RigStop(_)
+            | RuntimeCommand::RigEditorOpen(_)
+            | RuntimeCommand::RecordStart(_)
+            | RuntimeCommand::RenderStart(_)
+            | RuntimeCommand::RenderStems(_)
+            | RuntimeCommand::RenderRemix(_)
+            | RuntimeCommand::RenderCapture(_)
+            | RuntimeCommand::RenderExport(_)
+            | RuntimeCommand::RenderList(_)
+            | RuntimeCommand::RenderDelete(_)
+            | RuntimeCommand::AnalysisMeasure(_)
+            | RuntimeCommand::AnalysisLevels(_) => WebAccess::ComputerOnly,
+            RuntimeCommand::AnalysisInspect(params) => {
+                if params.path.is_none() {
+                    WebAccess::Allowed
+                } else {
+                    WebAccess::ComputerOnly
+                }
+            }
+        },
+    }
 }
 
 fn prepare_body(body: &[u8]) -> Result<PreparedCommand, CommandRejection> {
@@ -77,8 +340,8 @@ fn prepare_body(body: &[u8]) -> Result<PreparedCommand, CommandRejection> {
     }
     let command = ControlCommand::decode(&request.command, request.params)
         .map_err(|error| CommandRejection::Protocol(error.into()))?;
-    if !is_exposed(&command) {
-        return Err(CommandRejection::Forbidden);
+    if web_access(&command) == WebAccess::ComputerOnly {
+        return Err(CommandRejection::ComputerOnly);
     }
     let expected_project_id = match command.policy().scope {
         CommandScope::Host => None,
@@ -113,6 +376,15 @@ pub(super) fn error_response(error: ProtocolError) -> Response {
     (status_for_code(error.code), Json(error)).into_response()
 }
 
+fn computer_only_response() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        [(header::CONTENT_TYPE, "application/json")],
+        COMPUTER_ONLY_BODY,
+    )
+        .into_response()
+}
+
 pub(super) async fn execute(State(state): State<AppState>, request: Request) -> Response {
     let body = match axum::body::to_bytes(request.into_body(), MAX_COMMAND_BODY_BYTES).await {
         Ok(body) => body,
@@ -129,9 +401,9 @@ pub(super) async fn execute(State(state): State<AppState>, request: Request) -> 
     };
     let prepared = match prepare_body(&body) {
         Ok(prepared) => prepared,
-        Err(CommandRejection::Forbidden) => {
-            tracing::warn!(check = "command", "web command was rejected");
-            return guard::forbidden_response();
+        Err(CommandRejection::ComputerOnly) => {
+            tracing::warn!(check = "command", "web command requires the computer");
+            return computer_only_response();
         }
         Err(CommandRejection::Protocol(error)) => return error_response(error),
     };
@@ -171,28 +443,113 @@ pub(super) async fn execute(State(state): State<AppState>, request: Request) -> 
 mod tests {
     use super::*;
 
-    #[test]
-    fn dangerous_commands_are_not_exposed() {
-        // Arrange
-        let commands = ["host.shutdown", "render.start", "transport.play"];
-
-        // Act
-        let results = commands.map(|command| {
-            let body = serde_json::json!({
-                "command": command,
-                "params": {},
-                "expectedProjectId": null,
-            });
-            prepare_body(&serde_json::to_vec(&body).unwrap())
+    fn prepared(command: &str, params: Value) -> Result<PreparedCommand, CommandRejection> {
+        let body = serde_json::json!({
+            "command": command,
+            "params": params,
+            "expectedProjectId": "project:1",
         });
+        prepare_body(&serde_json::to_vec(&body).unwrap())
+    }
 
-        // Assert
-        for (command, result) in commands.into_iter().zip(results) {
+    #[test]
+    fn computer_only_commands_are_not_exposed() {
+        // Arrange
+        let commands = [
+            ("host.shutdown", serde_json::json!({})),
+            ("host.info", serde_json::json!({})),
+            ("render.start", serde_json::json!({})),
+            ("record.start", serde_json::json!({})),
+            ("audio.probe", serde_json::json!({})),
+            ("audio.driver.get", serde_json::json!({})),
+            ("midi.listening.enable", serde_json::json!({})),
+            ("midi.target.set", serde_json::json!({"trackId": null})),
+            ("plugin.scan", serde_json::json!({})),
+            ("plugin.scan.start", serde_json::json!({})),
+            ("rig.stop", serde_json::json!({})),
+            ("analysis.measure", serde_json::json!({"ranges": []})),
+            ("score.validate", serde_json::json!({"path": "song.yaml"})),
+            ("asset.import-midi", serde_json::json!({"path": "song.mid"})),
+            (
+                "missing.relink",
+                serde_json::json!({"assetId": "a", "newPath": "x"}),
+            ),
+            ("project.import", serde_json::json!({"path": "song.riffra"})),
+            (
+                "project.export",
+                serde_json::json!({"output": "song.riffra"}),
+            ),
+            (
+                "music.export-midi",
+                serde_json::json!({"clipId": "clip:1", "output": "x.mid"}),
+            ),
+            (
+                "audio.master-gain.preview",
+                serde_json::json!({"gainDb": 0.0}),
+            ),
+        ];
+
+        // Act / Assert
+        for (command, params) in commands {
             assert!(
-                matches!(result, Err(CommandRejection::Forbidden)),
+                matches!(
+                    prepared(command, params),
+                    Err(CommandRejection::ComputerOnly)
+                ),
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn commands_taking_a_computer_path_are_exposed_only_without_it() {
+        // Arrange / Act / Assert
+        assert!(prepared("transport.play", serde_json::json!({})).is_ok());
+        assert!(prepared("asset.preview", serde_json::json!({"assetId": "asset:1"})).is_ok());
+        assert!(
+            prepared(
+                "instrument.preview",
+                serde_json::json!({"instrumentId": "builtin:01-bass"})
+            )
+            .is_ok()
+        );
+        assert!(prepared("analysis.inspect", serde_json::json!({})).is_ok());
+        assert!(
+            prepared(
+                "analysis.inspect",
+                serde_json::json!({"assetId": "asset:1"})
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            prepared("analysis.inspect", serde_json::json!({"path": "clip.wav"})),
+            Err(CommandRejection::ComputerOnly)
+        ));
+        assert!(prepared("project.rebuild-score", serde_json::json!({})).is_ok());
+        assert!(matches!(
+            prepared(
+                "project.rebuild-score",
+                serde_json::json!({"path": "song.yaml"})
+            ),
+            Err(CommandRejection::ComputerOnly)
+        ));
+        assert!(matches!(
+            prepared(
+                "project.rebuild-score",
+                serde_json::json!({"bindings": {"lead": "lead.json"}})
+            ),
+            Err(CommandRejection::ComputerOnly)
+        ));
+        assert!(
+            prepared(
+                "effect.add",
+                serde_json::json!({
+                    "owner": {"kind": "track", "id": "track:1"},
+                    "pluginPath": "known.vst3"
+                })
+            )
+            .is_ok()
+        );
     }
 
     #[test]

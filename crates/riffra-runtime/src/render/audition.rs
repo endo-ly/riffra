@@ -9,9 +9,9 @@
 
 use super::{
     OfflineRenderRequest, PlanOutput, RenderWorker, build_render_plan, render_conditions,
-    render_plan_output, resolve_range,
+    render_plan_output,
 };
-use riffra_api::params::{RenderOptions, RenderRange};
+use riffra_api::params::RenderOptions;
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{BusWork, CreativeSession, RevisionNumber, TickRange, TrackWork, WorkState};
 use riffra_host::LibraryDb;
@@ -32,13 +32,6 @@ const AUDITION_CACHE_DIRECTORY: &str = "audition";
 
 const RETIRED_CACHE_PREFIX: &str = ".riffra-audition-retired-";
 
-/// The part of a revision an audition file holds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum AuditionExtent {
-    Range(TickRange),
-    EntireArrangement,
-}
-
 /// The inputs of one rendered audition.
 pub(crate) struct AuditionRenderContext<'a> {
     pub(crate) library_db: LibraryDb,
@@ -47,8 +40,8 @@ pub(crate) struct AuditionRenderContext<'a> {
     pub(crate) session: &'a CreativeSession,
     /// Work state of the audition, expressed at the revision's PPQ.
     pub(crate) work: &'a WorkState,
-    /// Part of the revision the audition file holds.
-    pub(crate) extent: AuditionExtent,
+    /// Audible range in the revision's ticks.
+    pub(crate) range: TickRange,
 }
 
 /// Renders the audition into the file the projection plays.
@@ -81,22 +74,8 @@ fn render_audition_with(
         built_in_instruments,
         session,
         work,
-        extent,
+        range,
     } = context;
-    let (range, include_end_events) = match extent {
-        AuditionExtent::Range(range) => (range, false),
-        AuditionExtent::EntireArrangement => {
-            let (start_tick, end_tick) =
-                resolve_range(session, work, &RenderRange::EntireArrangement)?;
-            (
-                TickRange {
-                    start_tick,
-                    end_tick,
-                },
-                true,
-            )
-        }
-    };
     let conditions = render_conditions(
         session,
         work,
@@ -123,7 +102,7 @@ fn render_audition_with(
         &plan,
         PlanOutput {
             file: &staging.path,
-            include_end_events,
+            include_end_events: false,
             normalize: false,
             cancelled,
         },
@@ -206,7 +185,7 @@ pub(crate) fn audition_output_path(
     data_root: &Path,
     project_id: &str,
     revision: RevisionNumber,
-    extent: AuditionExtent,
+    range: TickRange,
     work: &WorkState,
 ) -> Result<PathBuf, String> {
     let encoded = serde_json::to_vec(&baked_work(work))
@@ -217,18 +196,14 @@ pub(crate) fn audition_output_path(
         .take(8)
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let name = match extent {
-        AuditionExtent::Range(range) => format!(
-            "{revision}-{}-{}-{work_hash}.wav",
-            range.start_tick, range.end_tick
-        ),
-        AuditionExtent::EntireArrangement => format!("{revision}-entire-{work_hash}.wav"),
-    };
     Ok(data_root
         .join("cache")
         .join(AUDITION_CACHE_DIRECTORY)
         .join(project_id)
-        .join(name))
+        .join(format!(
+            "{revision}-{}-{}-{work_hash}.wav",
+            range.start_tick, range.end_tick
+        )))
 }
 
 /// Returns `work` with every part that does not reach the rendered audio reset:
@@ -475,7 +450,7 @@ mod tests {
             built_in_instruments: crate::test_support::empty_built_in_catalog(),
             session,
             work,
-            extent: AuditionExtent::Range(range),
+            range,
         }
     }
 
@@ -500,10 +475,8 @@ mod tests {
         played.track_mut(&"track:audio".try_into().unwrap()).color = Some("#336699".into());
         let mut muted = work.clone();
         muted.track_mut(&"track:audio".try_into().unwrap()).muted = true;
-        let path = |work: &WorkState| {
-            audition_output_path(&root.0, "project-1", 2, AuditionExtent::Range(range), work)
-                .unwrap()
-        };
+        let path =
+            |work: &WorkState| audition_output_path(&root.0, "project-1", 2, range, work).unwrap();
 
         // Act
         let (base, played, muted) = (path(&work), path(&played), path(&muted));
@@ -568,9 +541,7 @@ mod tests {
             start_tick: 0,
             end_tick: 1_920,
         };
-        let output =
-            audition_output_path(&root.0, "project-1", 2, AuditionExtent::Range(range), &work)
-                .unwrap();
+        let output = audition_output_path(&root.0, "project-1", 2, range, &work).unwrap();
         let mut destination = None;
 
         // Act
@@ -614,9 +585,7 @@ mod tests {
             start_tick: 0,
             end_tick: 1_920,
         };
-        let output =
-            audition_output_path(&root.0, "project-1", 2, AuditionExtent::Range(range), &work)
-                .unwrap();
+        let output = audition_output_path(&root.0, "project-1", 2, range, &work).unwrap();
 
         // Act
         let rendered = render_audition_with(
@@ -640,50 +609,6 @@ mod tests {
     }
 
     #[test]
-    fn the_entire_arrangement_and_its_equal_range_have_different_file_names() {
-        // Arrange
-        let root = TempRoot::new();
-        let session = session_with_audio(&root.0);
-        let work = WorkState::for_song(&session);
-        let (start_tick, end_tick) =
-            resolve_range(&session, &work, &RenderRange::EntireArrangement).unwrap();
-        let range = TickRange {
-            start_tick,
-            end_tick,
-        };
-
-        // Act
-        let ranged =
-            audition_output_path(&root.0, "project-1", 2, AuditionExtent::Range(range), &work)
-                .unwrap();
-        let entire = audition_output_path(
-            &root.0,
-            "project-1",
-            2,
-            AuditionExtent::EntireArrangement,
-            &work,
-        )
-        .unwrap();
-
-        // Assert
-        assert_ne!(ranged, entire);
-        assert!(
-            ranged
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with(&format!("2-{start_tick}-{end_tick}-"))
-        );
-        assert!(
-            entire
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("2-entire-")
-        );
-    }
-
-    #[test]
     fn publishing_an_audition_keeps_the_cache_file_already_published() {
         // Arrange
         let root = TempRoot::new();
@@ -693,9 +618,7 @@ mod tests {
             start_tick: 0,
             end_tick: 1_920,
         };
-        let output =
-            audition_output_path(&root.0, "project-1", 2, AuditionExtent::Range(range), &work)
-                .unwrap();
+        let output = audition_output_path(&root.0, "project-1", 2, range, &work).unwrap();
         let published = b"audio of the audition that published first";
         fs::create_dir_all(output.parent().unwrap()).unwrap();
         fs::write(&output, published).unwrap();

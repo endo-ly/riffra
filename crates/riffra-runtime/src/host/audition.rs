@@ -3,13 +3,10 @@
 use super::HostState;
 use super::control::{audio_error, command_error, runtime_error, runtime_unavailable};
 use crate::HostEvent;
-use crate::jobs::{self, JobStatus};
+use crate::jobs;
 use crate::render;
-use riffra_api::output::{
-    ArrangementMutationResult, AuditionState, AuditionStatus, BackgroundJobStatus, JobKind,
-    JobState,
-};
-use riffra_api::params::{AuditionRange, AuditionRenderParams, AuditionStartParams, RevisionRef};
+use riffra_api::output::{ArrangementMutationResult, AuditionState, AuditionStatus, JobKind};
+use riffra_api::params::{AuditionRange, AuditionStartParams};
 use riffra_control::{ErrorCode, ProtocolError};
 use riffra_core::{
     CanonicalState, CommitSource, CreativeSession, EffectOwner, RevisionNumber, TickRange,
@@ -18,11 +15,9 @@ use riffra_core::{
 use riffra_engine::execution;
 use riffra_host::open_project::{Committed, ProjectWriter};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Weak};
-
-const AUDITION_PREPARED_MESSAGE: &str = "Audition audio prepared.";
 
 /// One audition; a Host runs at most one at a time.
 #[derive(Clone)]
@@ -98,7 +93,17 @@ impl HostState {
                 "Stop recording before auditioning a revision.",
             ));
         }
-        let (revision, session) = audition_revision(&params.revision, &writer)?;
+        let (revision, session) = {
+            let project = writer.project();
+            let meta =
+                crate::dispatcher::revision_meta(project.core.history_index(), &params.revision)
+                    .map_err(|error| error.protocol_error())?;
+            let session = project
+                .core
+                .revision(&project.storage, meta.number)
+                .map_err(|error| command_error(error.to_string()))?;
+            (meta.number, session)
+        };
         let requested_range = match params.range {
             AuditionRange::Ticks(range) => range,
             AuditionRange::Musical(range) => {
@@ -197,184 +202,6 @@ impl HostState {
             return Err(error);
         }
         Ok((self.audition_status(), canonical.sequence))
-    }
-
-    /// Renders one whole revision to an audition file without touching playback.
-    ///
-    /// # Errors
-    ///
-    /// Fails for a revision reference that names no revision, an invalid work
-    /// state, or a render job that cannot be started.
-    pub(super) fn start_audition_file_render(
-        self: &Arc<Self>,
-        params: AuditionRenderParams,
-        current: CanonicalState,
-        writer: &ProjectWriter<'_>,
-    ) -> Result<BackgroundJobStatus, ProtocolError> {
-        let (revision, session) = audition_revision(&params.revision, writer)?;
-        let work = audition_work(&current.work, session.arrangement.timebase.ppq);
-        let extent = render::AuditionExtent::EntireArrangement;
-        let output = render::audition_output_path(
-            &self.data_root,
-            &current.project_id,
-            revision,
-            extent,
-            &work,
-        )
-        .map_err(command_error)?;
-        match self.claim_audition_render_job(&output) {
-            AuditionRenderClaim::Existing(status) => {
-                jobs::to_background_status(status).map_err(command_error)
-            }
-            AuditionRenderClaim::Started {
-                job_id,
-                status,
-                guard,
-            } => {
-                if output.is_file() {
-                    let completed = self.complete_audition_render_job(&job_id, &output);
-                    drop(guard);
-                    completed
-                } else {
-                    self.spawn_audition_render_job(AuditionRenderJob {
-                        job_id,
-                        output,
-                        project_id: current.project_id,
-                        session,
-                        work,
-                        extent,
-                        target: AuditionRenderTarget::File(guard),
-                    })?;
-                    jobs::to_background_status(status).map_err(command_error)
-                }
-            }
-        }
-    }
-
-    fn complete_audition_render_job(
-        &self,
-        job_id: &str,
-        output: &Path,
-    ) -> Result<BackgroundJobStatus, ProtocolError> {
-        self.jobs.complete(
-            job_id,
-            serde_json::Value::String(output.to_string_lossy().into_owned()),
-            AUDITION_PREPARED_MESSAGE,
-        );
-        let status = self
-            .jobs
-            .status(job_id)
-            .ok_or_else(|| command_error("audition job could not be read"))?;
-        jobs::to_background_status(status).map_err(command_error)
-    }
-
-    fn claim_audition_render_job(self: &Arc<Self>, output: &Path) -> AuditionRenderClaim {
-        let mut renders = self
-            .audition_renders
-            .lock()
-            .expect("audition render lock was poisoned");
-        if let Some(status) = renders.get(output).and_then(|id| self.jobs.status(id))
-            && !matches!(status.state, JobState::Failed | JobState::Cancelled)
-        {
-            return AuditionRenderClaim::Existing(status);
-        }
-        let (job_id, status) = self.jobs.start(JobKind::Audition);
-        renders.insert(output.to_path_buf(), job_id.clone());
-        let guard = AuditionRenderGuard {
-            host: Arc::downgrade(self),
-            output: output.to_path_buf(),
-            job_id: job_id.clone(),
-        };
-        AuditionRenderClaim::Started {
-            job_id,
-            status,
-            guard,
-        }
-    }
-
-    fn spawn_audition_render_job(
-        self: &Arc<Self>,
-        job: AuditionRenderJob,
-    ) -> Result<(), ProtocolError> {
-        let AuditionRenderJob {
-            job_id,
-            output,
-            project_id,
-            session,
-            work,
-            extent,
-            target,
-        } = job;
-        let Some(cancelled) = self.jobs.cancellation_flag(&job_id) else {
-            self.jobs
-                .fail(&job_id, "audition job could not be registered");
-            return Err(command_error("audition job could not be registered"));
-        };
-        let data_root = self.data_root.clone();
-        let library_db = self.library_db.clone();
-        let built_in_instruments = Arc::clone(&self.built_in_instruments);
-        let worker = self.render_worker.clone();
-        let jobs = self.jobs.clone();
-        let worker_jobs = jobs.clone();
-        let host = Arc::downgrade(self);
-        let worker_job = job_id.clone();
-        jobs.spawn_worker(&job_id, "riffra-audition-job", move || {
-            worker_jobs.set_running(&worker_job, "Rendering the audition.");
-            let rendered = render::render_audition(
-                &worker,
-                render::AuditionRenderContext {
-                    library_db: library_db.clone(),
-                    built_in_instruments: built_in_instruments.as_ref(),
-                    session: &session,
-                    work: &work,
-                    extent,
-                },
-                &output,
-                cancelled.as_ref(),
-            );
-            let host = host.upgrade();
-            let prepared = match rendered {
-                Ok(()) => match &host {
-                    Some(host) => match &target {
-                        AuditionRenderTarget::File(_) => Ok(true),
-                        AuditionRenderTarget::Playback => {
-                            host.finish_rendered_audition(&worker_job, &project_id, &output)
-                        }
-                    },
-                    None => return,
-                },
-                Err(error) => Err(error),
-            };
-            match prepared {
-                Ok(true) => worker_jobs.complete(
-                    &worker_job,
-                    serde_json::Value::String(output.to_string_lossy().into_owned()),
-                    AUDITION_PREPARED_MESSAGE,
-                ),
-                Ok(false) => jobs::fail(
-                    &worker_jobs,
-                    &data_root,
-                    &worker_job,
-                    "Audition was replaced before its audio was ready.".into(),
-                ),
-                Err(error) => {
-                    jobs::fail(&worker_jobs, &data_root, &worker_job, error);
-                    if matches!(target, AuditionRenderTarget::Playback)
-                        && let Some(host) = host
-                    {
-                        host.fail_rendered_audition(&worker_job);
-                    }
-                }
-            }
-            match target {
-                AuditionRenderTarget::File(guard) => drop(guard),
-                AuditionRenderTarget::Playback => {}
-            }
-        })
-        .map_err(|error| {
-            jobs.fail(&job_id, error.clone());
-            command_error(format!("audition job could not start: {error}"))
-        })
     }
 
     /// Ends the audition and returns playback to the head revision.
@@ -491,7 +318,6 @@ impl HostState {
                 audition.job_id.as_deref() == Some(job_id) && audition.epoch == epoch
             })
     }
-
     /// Renders `work` to the audition cache and plays it once the job is done.
     /// A file already in the cache plays at once, without a job.
     fn start_audition_render(
@@ -500,12 +326,11 @@ impl HostState {
         work: WorkState,
         project_id: &str,
     ) -> Result<(), ProtocolError> {
-        let extent = render::AuditionExtent::Range(audition.range);
         let output = render::audition_output_path(
             &self.data_root,
             project_id,
             audition.revision,
-            extent,
+            audition.range,
             &work,
         )
         .map_err(command_error)?;
@@ -529,18 +354,67 @@ impl HostState {
             return Ok(());
         }
         let (job_id, _) = self.jobs.start(JobKind::Audition);
+        let Some(cancelled) = self.jobs.cancellation_flag(&job_id) else {
+            return Err(command_error("audition job could not be registered"));
+        };
         if let Some(previous) = audition.job_id.replace(job_id.clone()) {
             self.jobs.cancel(&previous);
         }
         self.install_audition(Some(audition.clone()));
-        self.spawn_audition_render_job(AuditionRenderJob {
-            job_id,
-            output,
-            project_id: project_id.to_owned(),
-            session: Arc::clone(&audition.session),
-            work,
-            extent,
-            target: AuditionRenderTarget::Playback,
+        let data_root = self.data_root.clone();
+        let library_db = self.library_db.clone();
+        let built_in_instruments = Arc::clone(&self.built_in_instruments);
+        let worker = self.render_worker.clone();
+        let jobs = self.jobs.clone();
+        let host = Arc::downgrade(self);
+        let project_id = project_id.to_owned();
+        let job = job_id.clone();
+        let worker_jobs = jobs.clone();
+        jobs.spawn_worker(&job_id, "riffra-audition-job", move || {
+            worker_jobs.set_running(&job, "Rendering the audition.");
+            let rendered = render::render_audition(
+                &worker,
+                render::AuditionRenderContext {
+                    library_db: library_db.clone(),
+                    built_in_instruments: built_in_instruments.as_ref(),
+                    session: &audition.session,
+                    work: &work,
+                    range: audition.range,
+                },
+                &output,
+                cancelled.as_ref(),
+            );
+            let host = host.upgrade();
+            let prepared = match rendered {
+                Ok(()) => match &host {
+                    Some(host) => host.finish_rendered_audition(&job, &project_id, &output),
+                    None => return,
+                },
+                Err(error) => Err(error),
+            };
+            match prepared {
+                Ok(true) => worker_jobs.complete(
+                    &job,
+                    serde_json::Value::String(output.to_string_lossy().into_owned()),
+                    "Audition audio prepared.",
+                ),
+                Ok(false) => jobs::fail(
+                    &worker_jobs,
+                    &data_root,
+                    &job,
+                    "Audition was replaced before its audio was ready.".into(),
+                ),
+                Err(error) => {
+                    jobs::fail(&worker_jobs, &data_root, &job, error);
+                    if let Some(host) = host {
+                        host.fail_rendered_audition(&job);
+                    }
+                }
+            }
+        })
+        .map_err(|error| {
+            self.jobs.fail(&job_id, error.clone());
+            command_error(format!("audition job could not start: {error}"))
         })
     }
 
@@ -674,73 +548,6 @@ impl HostState {
             self.events.emit(HostEvent::AuditionStatusChanged(status));
         }
     }
-}
-
-/// Registers one audition file as being rendered until this value is dropped.
-struct AuditionRenderGuard {
-    host: Weak<HostState>,
-    output: PathBuf,
-    job_id: String,
-}
-
-impl Drop for AuditionRenderGuard {
-    fn drop(&mut self) {
-        let Some(host) = self.host.upgrade() else {
-            return;
-        };
-        let Ok(mut renders) = host.audition_renders.lock() else {
-            tracing::warn!("audition render lock was poisoned during cleanup");
-            return;
-        };
-        if renders
-            .get(&self.output)
-            .is_some_and(|id| id == &self.job_id)
-        {
-            renders.remove(&self.output);
-        }
-    }
-}
-
-enum AuditionRenderClaim {
-    Existing(JobStatus),
-    Started {
-        job_id: String,
-        status: JobStatus,
-        guard: AuditionRenderGuard,
-    },
-}
-
-/// Who hears the rendered file.
-enum AuditionRenderTarget {
-    /// A client that fetches it; the registration ends with the job.
-    File(AuditionRenderGuard),
-    /// The running audition of this Host.
-    Playback,
-}
-
-struct AuditionRenderJob {
-    job_id: String,
-    output: PathBuf,
-    project_id: String,
-    session: Arc<CreativeSession>,
-    work: WorkState,
-    extent: render::AuditionExtent,
-    target: AuditionRenderTarget,
-}
-
-/// Returns the revision number and song content `reference` names.
-fn audition_revision(
-    reference: &RevisionRef,
-    writer: &ProjectWriter<'_>,
-) -> Result<(RevisionNumber, Arc<CreativeSession>), ProtocolError> {
-    let project = writer.project();
-    let meta = crate::dispatcher::revision_meta(project.core.history_index(), reference)
-        .map_err(|error| error.protocol_error())?;
-    let session = project
-        .core
-        .revision(&project.storage, meta.number)
-        .map_err(|error| command_error(error.to_string()))?;
-    Ok((meta.number, session))
 }
 
 /// Returns `range` converted from `from_ppq` to `to_ppq`.
@@ -1119,121 +926,6 @@ mod tests {
         };
         assert_eq!(status, AuditionStatus::default());
         assert_eq!(state.audition_status(), AuditionStatus::default());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn audition_render_leaves_playback_loop_range_and_audition_unchanged() {
-        // Arrange
-        let root = temp_root("render-file");
-        let state = HostState::for_test(
-            &root,
-            CreativeSession::new(1),
-            riffra_engine::AudioSupervisor::offline("test"),
-            true,
-        );
-        state.install_audition(Some(audition(1)));
-        let canonical = state.canonical().unwrap();
-        let project_id = canonical.project_id.clone();
-        let status_before = state.audition_status();
-        let runtime_before = state.runtime.status();
-
-        // Act
-        let response = state.dispatch_request(
-            ControlRequest::new(
-                "audition-render",
-                RequestOrigin::Agent,
-                "audition.render",
-                serde_json::json!({"revision": "head"}),
-            )
-            .with_expected_project_id(project_id),
-        );
-
-        // Assert
-        assert!(
-            response.ok,
-            "audition.render must run in Safe Mode: {response:?}"
-        );
-        let job_id = match ControlOutput::try_from(response.result.unwrap()).unwrap() {
-            ControlOutput::Job(Some(BackgroundJobStatus::Audition { id, .. })) => id,
-            output => panic!("audition.render must return an audition job, got {output:?}"),
-        };
-        assert_eq!(state.canonical().unwrap(), canonical);
-        assert_eq!(state.audition_status(), status_before);
-        assert_eq!(state.runtime.status(), runtime_before);
-        assert_eq!(
-            state.audition.lock().unwrap().as_ref().unwrap().epoch,
-            1,
-            "audition.render must not replace the running audition"
-        );
-
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            let finished = state.jobs.status(&job_id).is_some_and(|status| {
-                matches!(
-                    status.state,
-                    JobState::Completed | JobState::Failed | JobState::Cancelled
-                )
-            });
-            let released = state.audition_renders.lock().unwrap().is_empty();
-            if finished && released {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the audition render job did not finish and release its registration"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn an_audition_render_in_progress_is_returned_for_the_same_file() {
-        // Arrange
-        let root = temp_root("render-reuse");
-        let state = host(&root);
-        let canonical = state.canonical().unwrap();
-        let session = canonical.session.clone();
-        let work = audition_work(&canonical.work, session.arrangement.timebase.ppq);
-        let output = render::audition_output_path(
-            &state.data_root,
-            &canonical.project_id,
-            canonical.history.head.number,
-            render::AuditionExtent::EntireArrangement,
-            &work,
-        )
-        .unwrap();
-        let (existing, _) = state.jobs.start(JobKind::Audition);
-        state
-            .audition_renders
-            .lock()
-            .unwrap()
-            .insert(output.clone(), existing.clone());
-
-        // Act
-        let response = state.dispatch_request(
-            ControlRequest::new(
-                "audition-render-again",
-                RequestOrigin::Agent,
-                "audition.render",
-                serde_json::json!({"revision": "head"}),
-            )
-            .with_expected_project_id(canonical.project_id),
-        );
-
-        // Assert
-        assert!(response.ok, "{response:?}");
-        match ControlOutput::try_from(response.result.unwrap()).unwrap() {
-            ControlOutput::Job(Some(BackgroundJobStatus::Audition { id, .. })) => {
-                assert_eq!(id, existing);
-            }
-            output => panic!("audition.render must return an audition job, got {output:?}"),
-        }
-        assert_eq!(
-            state.audition_renders.lock().unwrap().get(&output),
-            Some(&existing)
-        );
         let _ = fs::remove_dir_all(&root);
     }
 

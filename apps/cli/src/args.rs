@@ -82,7 +82,7 @@ pub enum CliCommand {
     ///
     /// Discovers the Host through the current-user registry and writes logs only to stderr.
     Mcp,
-    /// Expose a running Riffra Host to the Companion over HTTP and WebSocket on 127.0.0.1.
+    /// Expose a running Riffra Host to browsers over HTTP and WebSocket on 127.0.0.1.
     ///
     /// Requires a running Host and Tailscale Serve in front of the loopback listener.
     Web(WebArgs),
@@ -222,7 +222,7 @@ pub struct WebArgs {
     /// Origin the browser uses to reach `riffra web`; https, or http for localhost.
     #[arg(long, value_name = "URL")]
     pub origin: crate::web::WebOrigin,
-    /// Tailscale login allowed to use the Companion; repeat for several.
+    /// Tailscale login allowed to use the web interface; repeat for several.
     #[arg(long = "allow-user", required = true, value_name = "LOGIN")]
     pub allow_user: Vec<String>,
     /// Port to listen on at 127.0.0.1.
@@ -2492,8 +2492,6 @@ pub enum AuditionCommand {
     Start(AuditionStartArgs),
     /// Stop auditioning and return to the current revision.
     Stop,
-    /// Render a revision of the active Project to an audition file without playing it; requires a running Riffra Host accessed with --attach.
-    Render(AuditionRenderArgs),
 }
 
 #[derive(Clone, Debug, Args)]
@@ -2507,13 +2505,6 @@ pub struct AuditionStartArgs {
     /// Range end as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; must be after --start.
     #[arg(long, value_parser = musical_position)]
     pub end: MusicalPosition,
-}
-
-#[derive(Clone, Debug, Args)]
-pub struct AuditionRenderArgs {
-    /// Revision to render: a revision number, `head`, or `score-base`.
-    #[arg(long, value_parser = revision_ref)]
-    pub revision: RevisionRef,
 }
 
 #[derive(Debug, Subcommand)]
@@ -4341,10 +4332,6 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 );
             }
             AuditionCommand::Stop => Runtime::AuditionStop(empty).into(),
-            AuditionCommand::Render(args) => Runtime::AuditionRender(AuditionRenderParams {
-                revision: args.revision,
-            })
-            .into(),
         },
         CliCommand::Midi { command } => match command {
             LiveMidiCommand::Send(args) => Runtime::MidiSend(MidiSendParams {
@@ -5860,8 +5847,6 @@ mod tests {
         ])
         .unwrap();
         let stopped = wire(Cli::try_parse_from(["riffra", "audition", "stop"]).unwrap());
-        let rendered =
-            wire(Cli::try_parse_from(["riffra", "audition", "render", "--revision", "4"]).unwrap());
         let invalid = Cli::try_parse_from([
             "riffra",
             "audition",
@@ -5888,8 +5873,6 @@ mod tests {
         assert_eq!(args.end, "9:1".parse().unwrap());
         assert_eq!(stopped.name, "audition.stop");
         assert_eq!(stopped.params, json!({}));
-        assert_eq!(rendered.name, "audition.render");
-        assert_eq!(rendered.params, json!({"revision": 4}));
         assert!(invalid.is_err());
     }
 
