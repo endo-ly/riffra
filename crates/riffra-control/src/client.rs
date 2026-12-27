@@ -4,7 +4,9 @@ use crate::{
     ControlRequest, ControlResponse, EndpointDescriptor, HelloRequest, HelloResponse,
     HostEventFrame, RequestTimeoutProfile,
 };
+use std::ops::ControlFlow;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -314,17 +316,17 @@ pub struct LocalHostEventStream {
     stream: Box<dyn ReadWrite>,
 }
 
-/// A handle that can interrupt a blocked local event-stream reader.
+/// A second handle to one local event stream.
 ///
-/// Closing alone may leave a synchronous Windows pipe read blocked; pair it
-/// with [`transport::cancel_synchronous_io`] on the reader thread.
-pub struct LocalHostEventStreamHandle {
+/// Closing it interrupts a reader blocked in [`LocalHostEventStream::recv`];
+/// on Windows the blocked read is also cancelled on the reader's own thread.
+struct LocalHostEventStreamHandle {
     stream: Box<dyn ReadWrite>,
 }
 
 impl LocalHostEventStreamHandle {
-    /// Closes the associated event connection.
-    pub fn close(&self) {
+    /// Closes this duplicate of the event connection.
+    fn close(&self) {
         self.stream.close_stream();
     }
 }
@@ -352,8 +354,8 @@ impl LocalHostEventStream {
         Ok(transport::read_frame(&mut *self.stream)?)
     }
 
-    /// Creates a separate close handle for the event connection.
-    pub fn close_handle(&self) -> Result<LocalHostEventStreamHandle, LocalHostClientError> {
+    /// Duplicates the stream handle so a blocked reader can be interrupted.
+    fn close_handle(&self) -> Result<LocalHostEventStreamHandle, LocalHostClientError> {
         self.stream
             .try_clone_stream()
             .map(|stream| LocalHostEventStreamHandle { stream })
@@ -363,6 +365,73 @@ impl LocalHostEventStream {
     /// Returns the Host descriptor verified during the event handshake.
     pub fn descriptor(&self) -> &EndpointDescriptor {
         &self.descriptor
+    }
+}
+
+/// A thread that reads one Host event stream until it ends or this value is dropped.
+pub struct HostEventReader {
+    stop: Arc<AtomicBool>,
+    closer: LocalHostEventStreamHandle,
+    reader: Option<std::thread::JoinHandle<()>>,
+}
+
+impl HostEventReader {
+    /// Spawns a thread that reads `stream` and delivers each frame or failure to `on_event`.
+    ///
+    /// # Errors
+    /// Fails when a close handle for `stream` cannot be created or the reader thread cannot start.
+    pub fn spawn(
+        name: &str,
+        mut stream: LocalHostEventStream,
+        mut on_event: impl FnMut(Result<HostEventFrame, LocalHostClientError>) -> ControlFlow<()>
+        + Send
+        + 'static,
+    ) -> Result<Self, LocalHostClientError> {
+        let closer = stream.close_handle()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader_stop = Arc::clone(&stop);
+        let reader = std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                loop {
+                    let next = stream.recv();
+                    if reader_stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let stream_ended = next.is_err();
+                    if on_event(next).is_break() || stream_ended {
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| LocalHostClientError::Transport(TransportError::Io(error)))?;
+        Ok(Self {
+            stop,
+            closer,
+            reader: Some(reader),
+        })
+    }
+}
+
+impl Drop for HostEventReader {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let Some(handle) = self.reader.take() else {
+            return;
+        };
+        for _ in 0..100 {
+            self.closer.close();
+            #[cfg(windows)]
+            transport::cancel_synchronous_io(&handle);
+            if handle.is_finished() {
+                let _ = handle.join();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // A reader stuck in a driver read cannot be joined without blocking the
+        // caller; detach it so the bounded shutdown path returns.
+        drop(handle);
     }
 }
 
@@ -584,10 +653,19 @@ mod tests {
     }
 
     #[test]
-    fn event_reader_stops_in_finite_time_when_the_connection_closes() {
+    fn dropping_the_event_reader_stops_a_blocked_reader() {
+        struct ReaderExited(Arc<AtomicBool>);
+        impl Drop for ReaderExited {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+
         let descriptor = EndpointDescriptor::new(new_instance_id(), std::process::id());
         let mut listener = LocalControlListener::bind(descriptor.endpoint()).unwrap();
         let server_descriptor = descriptor.clone();
+        let release_server = Arc::new(AtomicBool::new(false));
+        let server_release = Arc::clone(&release_server);
         let server = thread::spawn(move || {
             let mut stream = listener.accept().unwrap();
             let hello: HelloRequest = transport::read_frame(&mut stream).unwrap();
@@ -598,37 +676,34 @@ mod tests {
             )
             .unwrap();
             // Hold the connection open without ever sending an event.
-            thread::sleep(Duration::from_secs(10));
+            while !server_release.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(20));
+            }
         });
 
-        let mut events = LocalHostEventStream::connect(descriptor).unwrap();
-        let closer = events.close_handle().unwrap();
-        let reader = thread::Builder::new()
-            .name("riffra-test-event-reader".into())
-            .spawn(move || {
-                loop {
-                    if events.recv().is_err() {
-                        break;
-                    }
-                }
-            })
-            .unwrap();
-        // Give the reader time to enter its blocking read before closing.
+        let events = LocalHostEventStream::connect(descriptor).unwrap();
+        let exited = Arc::new(AtomicBool::new(false));
+        let reader_exited = ReaderExited(Arc::clone(&exited));
+        let reader = HostEventReader::spawn("riffra-test-event-reader", events, move |_| {
+            let _ = &reader_exited;
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        // Give the reader time to enter its blocking read before dropping it.
         thread::sleep(Duration::from_millis(200));
 
-        closer.close();
-        #[cfg(windows)]
-        transport::cancel_synchronous_io(&reader);
+        let started = Instant::now();
+        drop(reader);
 
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !reader.is_finished() {
-            assert!(
-                Instant::now() < deadline,
-                "the event reader did not stop within its deadline"
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
-        reader.join().unwrap();
+        assert!(
+            exited.load(Ordering::Acquire),
+            "the reader thread is still running"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "dropping the reader took too long"
+        );
+        release_server.store(true, Ordering::Release);
         server.join().unwrap();
     }
 }

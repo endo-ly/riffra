@@ -228,7 +228,7 @@ where
 
 /// Cancels the pending synchronous I/O of one reader thread.
 #[cfg(windows)]
-pub fn cancel_synchronous_io(thread: &std::thread::JoinHandle<()>) {
+pub(crate) fn cancel_synchronous_io(thread: &std::thread::JoinHandle<()>) {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::IO::CancelSynchronousIo;
 

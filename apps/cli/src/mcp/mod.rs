@@ -5,6 +5,7 @@ use crate::mcp::tools::{ToolDef, ToolSpec, build_tools};
 use riffra_api::client::{self, HostDiscoveryRetryPolicy, HostSessionClient};
 use riffra_control::ErrorCode;
 use riffra_control::ProtocolError;
+use riffra_control::RequestOrigin;
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -126,7 +127,10 @@ async fn run_session(host: Option<&str>) -> Result<(), String> {
         instance_id = selected.registration.instance_id,
         "connected to Riffra Host"
     );
-    let bridge = Arc::new(HostSessionClient::from_discovery(selected));
+    let bridge = Arc::new(HostSessionClient::from_discovery(
+        selected,
+        RequestOrigin::Agent,
+    ));
     let server = RiffraMcp::new(Arc::clone(&bridge))?;
     let service = server
         .serve(rmcp::transport::stdio())

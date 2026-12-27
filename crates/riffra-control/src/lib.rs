@@ -13,9 +13,7 @@ mod protocol;
 mod registry;
 pub mod transport;
 
-pub use client::{
-    LocalHostClient, LocalHostClientError, LocalHostEventStream, LocalHostEventStreamHandle,
-};
+pub use client::{HostEventReader, LocalHostClient, LocalHostClientError, LocalHostEventStream};
 pub(crate) use endpoint::new_instance_id;
 pub use endpoint::{
     EndpointDescriptor, HostIdentity, LocalControlEndpoint, endpoint_path, publish_endpoint,

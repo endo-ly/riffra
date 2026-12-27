@@ -264,6 +264,7 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         let attached = AttachedBackend::from_client(HostSessionClient::connect(
             host_id.as_deref(),
             HostDiscoveryRetryPolicy::CLI,
+            RequestOrigin::Agent,
         )?);
         return wait_and_write_job(&attached, &job_id, timeout_ms);
     }
@@ -280,6 +281,7 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         let attached = AttachedBackend::from_client(HostSessionClient::connect(
             host_id.as_deref(),
             HostDiscoveryRetryPolicy::CLI,
+            RequestOrigin::Agent,
         )?);
         return start_audition(&attached, args);
     }
@@ -295,6 +297,7 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         let attached = AttachedBackend::from_client(HostSessionClient::connect(
             host_id.as_deref(),
             HostDiscoveryRetryPolicy::CLI,
+            RequestOrigin::Agent,
         )?);
         if interactive {
             return attached.run_interactive().map_err(RunFailure::Local);

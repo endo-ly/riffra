@@ -9,7 +9,7 @@ use super::params::{BatchOperation, EmptyParams, IdParams};
 use super::{CanonicalCommand, CommandScope, ControlCommand, ProjectCommand, RuntimeCommand};
 use riffra_control::{
     ControlRequest, ControlResponse, ErrorCode, LocalHostClient, LocalHostClientError,
-    LocalHostDiscovery, LocalHostRegistry, ProtocolError, RequestOrigin,
+    LocalHostDiscovery, LocalHostEventStream, LocalHostRegistry, ProtocolError, RequestOrigin,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -61,17 +61,12 @@ struct HostSession {
 pub struct HostSessionClient {
     host: Mutex<HostSession>,
     next_request: AtomicU64,
-}
-
-impl From<LocalHostDiscovery> for HostSessionClient {
-    fn from(discovery: LocalHostDiscovery) -> Self {
-        Self::from_discovery(discovery)
-    }
+    origin: RequestOrigin,
 }
 
 impl HostSessionClient {
     /// Creates a client for a discovered Host.
-    pub fn from_discovery(discovery: LocalHostDiscovery) -> Self {
+    pub fn from_discovery(discovery: LocalHostDiscovery, origin: RequestOrigin) -> Self {
         Self {
             host: Mutex::new(HostSession {
                 instance_id: discovery.registration.instance_id,
@@ -79,6 +74,7 @@ impl HostSessionClient {
                 client: discovery.client,
             }),
             next_request: AtomicU64::new(1),
+            origin,
         }
     }
 
@@ -90,8 +86,18 @@ impl HostSessionClient {
     pub fn connect(
         requested: Option<&str>,
         retry_policy: HostDiscoveryRetryPolicy,
+        origin: RequestOrigin,
     ) -> Result<Self, ProtocolError> {
-        select_host(requested, retry_policy).map(Self::from_discovery)
+        select_host(requested, retry_policy)
+            .map(|discovery| Self::from_discovery(discovery, origin))
+    }
+
+    /// Opens one Host event stream, following a Host that exited on the same Data Root.
+    ///
+    /// # Errors
+    /// Fails when the Host is unavailable or the event connection cannot be opened.
+    pub fn open_event_stream(&self) -> Result<LocalHostEventStream, ProtocolError> {
+        self.with_current_host(|client| client.open_event_stream())
     }
 
     /// Returns the selected Host instance identifier.
@@ -127,7 +133,7 @@ impl HostSessionClient {
             (CommandScope::Project { .. }, None) => Some(self.active_project_id()?),
             (CommandScope::Host, None) => None,
         };
-        let mut request = command.into_request(request_id, RequestOrigin::Agent);
+        let mut request = command.into_request(request_id, self.origin);
         request.expected_project_id = expected_project_id;
         self.send(&request)
     }
@@ -209,11 +215,18 @@ impl HostSessionClient {
     }
 
     fn send(&self, request: &ControlRequest) -> Result<ControlResponse, ProtocolError> {
+        self.with_current_host(|client| client.request(request))
+    }
+
+    fn with_current_host<T>(
+        &self,
+        operation: impl Fn(&LocalHostClient) -> Result<T, LocalHostClientError>,
+    ) -> Result<T, ProtocolError> {
         let (instance_id, client) = self.current()?;
-        match client.request(request) {
+        match operation(&client) {
             Err(error) if host_exited(&error) => {
                 let client = self.replace(&instance_id)?;
-                client.request(request).map_err(host_error)
+                operation(&client).map_err(host_error)
             }
             result => result.map_err(host_error),
         }
@@ -267,10 +280,7 @@ impl HostSessionClient {
 
     fn active_project_id(&self) -> Result<String, ProtocolError> {
         let mut request = ControlCommand::from(ProjectCommand::ProjectList(EmptyParams {}))
-            .into_request(
-                self.next_request_id("riffra-project-state"),
-                RequestOrigin::Agent,
-            );
+            .into_request(self.next_request_id("riffra-project-state"), self.origin);
         request.expected_project_id = None;
         let response = self.send(&request)?;
         if !response.ok {

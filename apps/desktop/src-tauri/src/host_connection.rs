@@ -10,14 +10,15 @@ use riffra_api::{
 };
 use riffra_control::{
     CommandResult, ControlRequest, ControlResponse, EXIT_DATA_ROOT_IN_USE, ErrorCode,
-    HOST_SHUTDOWN_BUDGET, HostEventFrame, LocalHostClient, LocalHostClientError,
-    LocalHostEventStreamHandle, LoggedProcess, ProtocolError, RequestOrigin, process_is_alive,
-    process_log_path, transport::TransportError,
+    HOST_SHUTDOWN_BUDGET, HostEventFrame, HostEventReader, LocalHostClient, LocalHostClientError,
+    LoggedProcess, ProtocolError, RequestOrigin, process_is_alive, process_log_path,
+    transport::TransportError,
 };
 use riffra_core::new_instance_id;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -156,7 +157,7 @@ enum ActiveHost {
         instance_id: String,
         pid: u32,
         generation: u64,
-        events: AttachedEventStream,
+        _events: HostEventReader,
     },
     Disconnected {
         data_root: Option<PathBuf>,
@@ -165,42 +166,6 @@ enum ActiveHost {
         generation: u64,
         reason: String,
     },
-}
-
-/// The Desktop-side half of one attached Host event connection.
-struct AttachedEventStream {
-    stop: Arc<AtomicBool>,
-    closer: LocalHostEventStreamHandle,
-    reader: Mutex<Option<thread::JoinHandle<()>>>,
-}
-
-impl AttachedEventStream {
-    /// Closes the connection and stops a blocked reader promptly.
-    ///
-    /// Windows pipe reads here are synchronous, so closing the stream alone
-    /// cannot wake the reader; its pending read is cancelled on its own
-    /// thread. The bounded retries close the window where a reader re-enters
-    /// its blocking read after one cancellation.
-    fn halt(&self) {
-        self.stop.store(true, Ordering::Release);
-        let handle = self.reader.lock().ok().and_then(|mut reader| reader.take());
-        let Some(handle) = handle else {
-            return;
-        };
-        for _ in 0..100 {
-            self.closer.close();
-            #[cfg(windows)]
-            riffra_control::transport::cancel_synchronous_io(&handle);
-            if handle.is_finished() {
-                let _ = handle.join();
-                return;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        // A reader stuck in a driver read cannot be joined without blocking the
-        // caller; detach it so the bounded shutdown path returns.
-        drop(handle);
-    }
 }
 
 impl ActiveHost {
@@ -619,9 +584,7 @@ impl HostConnectionManager {
         let state = self.active_state();
         tracing::warn!(reason = ?state.reason, "Desktop lost its Host connection");
         drop(_write);
-        if let ActiveHost::Attached { events, .. } = previous {
-            events.halt();
-        }
+        drop(previous);
         self.show_disconnected(&state);
     }
 
@@ -881,60 +844,41 @@ impl HostConnectionManager {
         let data_root = self.settings.data_root.clone();
         let client = Arc::new(client);
         let descriptor = client.descriptor().clone();
-        let mut event_stream = client
+        let event_stream = client
             .open_event_stream()
             .map_err(|error| error.to_string())?;
-        let closer = event_stream
-            .close_handle()
-            .map_err(|error| error.to_string())?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let reader_stop = Arc::clone(&stop);
         let reader_error = Arc::new(Mutex::new(None));
         let reader_failure = Arc::clone(&reader_error);
         let messages = self.messages.clone();
-        let reader = thread::Builder::new()
-            .name(format!("riffra-host-events-{generation}"))
-            .spawn(move || {
-                loop {
-                    match event_stream.recv() {
-                        Ok(frame) if !reader_stop.load(Ordering::Acquire) => {
-                            if messages
-                                .send(ConnectionMessage::Event { generation, frame })
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        Ok(_) => break,
-                        Err(error) => {
-                            if !reader_stop.load(Ordering::Acquire) {
-                                let reason = error.to_string();
-                                if let Ok(mut failure) = reader_failure.lock() {
-                                    *failure = Some(reason.clone());
-                                }
-                                let _ = messages
-                                    .send(ConnectionMessage::Disconnected { generation, reason });
-                            }
-                            break;
-                        }
+        let events = HostEventReader::spawn(
+            &format!("riffra-host-events-{generation}"),
+            event_stream,
+            move |result| match result {
+                Ok(frame) => {
+                    if messages
+                        .send(ConnectionMessage::Event { generation, frame })
+                        .is_ok()
+                    {
+                        ControlFlow::Continue(())
+                    } else {
+                        ControlFlow::Break(())
                     }
                 }
-            });
-        let reader = match reader {
-            Ok(reader) => reader,
-            // A failed spawn drops the reader closure and its stream, which
-            // closes the event connection.
-            Err(error) => return Err(format!("Host event reader could not start: {error}")),
-        };
-        let events = AttachedEventStream {
-            stop,
-            closer,
-            reader: Mutex::new(Some(reader)),
-        };
+                Err(error) => {
+                    let reason = error.to_string();
+                    if let Ok(mut failure) = reader_failure.lock() {
+                        *failure = Some(reason.clone());
+                    }
+                    let _ = messages.send(ConnectionMessage::Disconnected { generation, reason });
+                    ControlFlow::Break(())
+                }
+            },
+        )
+        .map_err(|error| format!("Host event reader could not start: {error}"))?;
         let bootstrap = match self.request_bootstrap(&client, generation) {
             Ok(bootstrap) => bootstrap,
             Err(error) => {
-                events.halt();
+                drop(events);
                 return Err(error.to_string());
             }
         };
@@ -943,7 +887,7 @@ impl HostConnectionManager {
             .expect("Host event reader status was poisoned")
             .clone()
         {
-            events.halt();
+            drop(events);
             return Err(format!("Host event connection failed: {error}"));
         }
         Ok(PreparedHost {
@@ -953,7 +897,7 @@ impl HostConnectionManager {
                 instance_id: descriptor.instance_id,
                 pid: descriptor.pid,
                 generation,
-                events,
+                _events: events,
             },
             bootstrap,
             reader_error: Some(reader_error),
@@ -1135,9 +1079,7 @@ impl HostConnectionManager {
         if let Some(mut owned) = self.take_owned_host() {
             self.stop_owned_host(&mut owned);
         }
-        if let Some(ActiveHost::Attached { events, .. }) = previous {
-            events.halt();
-        }
+        drop(previous);
     }
 
     /// Asks the managed Host to shut down and waits for its process to end.
@@ -1290,15 +1232,12 @@ impl HostConnectionManager {
     }
 
     fn retire_old(&self, old: ActiveHost, new_pid: Option<u32>) {
-        match old {
-            ActiveHost::Attached { pid, events, .. } => {
-                if new_pid != Some(pid) {
-                    self.stop_owned_host_with_pid(pid);
-                }
-                events.halt();
-            }
-            ActiveHost::Disconnected { .. } => {}
+        if let ActiveHost::Attached { pid, .. } = &old
+            && new_pid != Some(*pid)
+        {
+            self.stop_owned_host_with_pid(*pid);
         }
+        drop(old);
     }
 
     fn to_desktop_bootstrap(
