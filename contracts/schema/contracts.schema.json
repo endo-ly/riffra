@@ -1985,7 +1985,8 @@
         "musicalEndTick": {
           "type": "integer",
           "format": "uint64",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Tick the song ends at. The fade-out ends `tail_seconds` after it."
         },
         "tailSeconds": {
           "type": "number",
@@ -3096,6 +3097,12 @@
         "output": {
           "$ref": "#/$defs/OfflineRenderOutput"
         },
+        "processStartTick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Tick the engine starts processing from, at or before `start_tick`. Audio before\n`start_tick` builds up device state and is not written."
+        },
         "startTick": {
           "type": "integer",
           "format": "uint64",
@@ -3128,6 +3135,7 @@
         "tailSeconds",
         "graph",
         "output",
+        "processStartTick",
         "startTick",
         "endTick",
         "sampleRate",

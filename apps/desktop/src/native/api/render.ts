@@ -15,7 +15,10 @@ export interface RenderApi {
   exportRender(renderId: string, outputPath: string): Promise<RenderExportResult>;
   cleanRender(renderId: string): Promise<RenderDeleteResult>;
   setRenderSettings(settings: RenderSettingsPatch): Promise<ArrangementMutationResult>;
-  startRenderJob(options: RenderOptions): Promise<Extract<BackgroundJobStatus, { kind: 'render' }>>;
+  startRenderJob(
+    options: RenderOptions,
+    allowStaleScore?: boolean,
+  ): Promise<Extract<BackgroundJobStatus, { kind: 'render' }>>;
   startStemRenderJob(
     params: RenderStemsParams,
   ): Promise<Extract<BackgroundJobStatus, { kind: 'renderStems' }>>;
@@ -38,8 +41,11 @@ export function createRenderApi(bridge: HostBridge): RenderApi {
     return bridge.dispatchControl({ command: 'render.settings.set', params: settings });
   }
 
-  async function startRenderJob(options: RenderOptions) {
-    const job = await bridge.dispatchControl({ command: 'render.start', params: { options } });
+  async function startRenderJob(options: RenderOptions, allowStaleScore = false) {
+    const job = await bridge.dispatchControl({
+      command: 'render.start',
+      params: { options, allowStaleScore },
+    });
     if (!job || job.kind !== 'render') throw new Error('Host returned a non-render job');
     return job;
   }

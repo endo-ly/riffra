@@ -42,10 +42,10 @@ struct StoredCaptures {
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct StoredMusicalRange {
-    timebase: riffra_core::ProjectTimebase,
-    start_tick: u64,
-    end_tick: u64,
+pub(super) struct StoredMusicalRange {
+    pub(super) timebase: riffra_core::ProjectTimebase,
+    pub(super) start_tick: u64,
+    pub(super) end_tick: u64,
 }
 
 #[derive(serde::Deserialize)]
@@ -292,8 +292,7 @@ pub(crate) fn resolve_measurement_sources(
 
 /// The audio and mix state a stems Render offers to a remix.
 pub(crate) struct RemixSource {
-    pub(crate) start_tick: u64,
-    pub(crate) end_tick: u64,
+    pub(super) range: StoredMusicalRange,
     pub(crate) range_kind: String,
     pub(crate) sample_rate: u32,
     pub(crate) frames: u64,
@@ -336,8 +335,7 @@ pub(crate) fn resolve_remix_source(
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(RemixSource {
-        start_tick: range.start_tick,
-        end_tick: range.end_tick,
+        range,
         range_kind: render.range_kind.ok_or_else(outdated)?,
         sample_rate: render.sample_rate,
         frames: render.frames,

@@ -979,12 +979,15 @@ mod tests {
             frames: 1_024,
             stems: Vec::new(),
             skipped_track_ids: Vec::new(),
+            warnings: Vec::new(),
             section_name: None,
             section_occurrence: None,
+            pre_roll_seconds: 0.0,
             pacing: riffra_api::output::RenderPacing {
                 render_mode: riffra_core::RenderMode::Offline,
                 plugin_warm_up_seconds: 0.0,
                 realtime_plugins: Vec::new(),
+                cached_instruments: Vec::new(),
             },
         };
 

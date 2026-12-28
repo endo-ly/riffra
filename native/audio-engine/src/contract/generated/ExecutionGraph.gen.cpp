@@ -3860,49 +3860,57 @@ bool decodeOfflineRenderRequest(const juce::var& value, const juce::String& path
             return false;
     }
     juce::var fieldValue84;
-    if (!readRequiredField(value, "startTick", path, fieldValue84, error)) return false;
+    if (!readRequiredField(value, "processStartTick", path, fieldValue84, error)) return false;
     {
-        if (!decodeUnsignedValue(fieldValue84, childPath(path, "startTick"), output.startTick,
-                                 error))
+        if (!decodeUnsignedValue(fieldValue84, childPath(path, "processStartTick"),
+                                 output.processStartTick, error))
             return false;
     }
     juce::var fieldValue105;
-    if (!readRequiredField(value, "endTick", path, fieldValue105, error)) return false;
+    if (!readRequiredField(value, "startTick", path, fieldValue105, error)) return false;
     {
-        if (!decodeUnsignedValue(fieldValue105, childPath(path, "endTick"), output.endTick, error))
-            return false;
-    }
-    juce::var fieldValue126;
-    if (!readRequiredField(value, "sampleRate", path, fieldValue126, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue126, childPath(path, "sampleRate"), output.sampleRate,
+        if (!decodeUnsignedValue(fieldValue105, childPath(path, "startTick"), output.startTick,
                                  error))
             return false;
     }
-    juce::var fieldValue147;
-    if (!readRequiredField(value, "blockSize", path, fieldValue147, error)) return false;
+    juce::var fieldValue126;
+    if (!readRequiredField(value, "endTick", path, fieldValue126, error)) return false;
     {
-        if (!decodeUnsignedValue(fieldValue147, childPath(path, "blockSize"), output.blockSize,
+        if (!decodeUnsignedValue(fieldValue126, childPath(path, "endTick"), output.endTick, error))
+            return false;
+    }
+    juce::var fieldValue147;
+    if (!readRequiredField(value, "sampleRate", path, fieldValue147, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue147, childPath(path, "sampleRate"), output.sampleRate,
                                  error))
             return false;
     }
     juce::var fieldValue168;
-    if (!readRequiredField(value, "normalize", path, fieldValue168, error)) return false;
+    if (!readRequiredField(value, "blockSize", path, fieldValue168, error)) return false;
     {
-        if (!decodeBoolValue(fieldValue168, childPath(path, "normalize"), output.normalize, error))
+        if (!decodeUnsignedValue(fieldValue168, childPath(path, "blockSize"), output.blockSize,
+                                 error))
             return false;
     }
     juce::var fieldValue189;
-    if (!readRequiredField(value, "renderMode", path, fieldValue189, error)) return false;
+    if (!readRequiredField(value, "normalize", path, fieldValue189, error)) return false;
     {
-        if (!decodeRenderMode(fieldValue189, childPath(path, "renderMode"), output.renderMode,
+        if (!decodeBoolValue(fieldValue189, childPath(path, "normalize"), output.normalize, error))
+            return false;
+    }
+    juce::var fieldValue210;
+    if (!readRequiredField(value, "renderMode", path, fieldValue210, error)) return false;
+    {
+        if (!decodeRenderMode(fieldValue210, childPath(path, "renderMode"), output.renderMode,
                               error))
             return false;
     }
-    return finishObject(value, path,
-                        {"includeEndEvents", "tailSeconds", "graph", "output", "startTick",
-                         "endTick", "sampleRate", "blockSize", "normalize", "renderMode"},
-                        error);
+    return finishObject(
+        value, path,
+        {"includeEndEvents", "tailSeconds", "graph", "output", "processStartTick", "startTick",
+         "endTick", "sampleRate", "blockSize", "normalize", "renderMode"},
+        error);
 }
 
 juce::var encodeOfflineRenderRequest(const OfflineRenderRequest& value) {
@@ -3911,6 +3919,7 @@ juce::var encodeOfflineRenderRequest(const OfflineRenderRequest& value) {
     writer.set("tailSeconds", juce::var(value.tailSeconds));
     writer.set("graph", encodeExecutionGraph(value.graph));
     writer.set("output", encodeOfflineRenderOutput(value.output));
+    writer.set("processStartTick", juce::var(static_cast<juce::int64>(value.processStartTick)));
     writer.set("startTick", juce::var(static_cast<juce::int64>(value.startTick)));
     writer.set("endTick", juce::var(static_cast<juce::int64>(value.endTick)));
     writer.set("sampleRate", juce::var(static_cast<juce::int64>(value.sampleRate)));

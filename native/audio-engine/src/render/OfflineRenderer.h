@@ -63,6 +63,8 @@ private:
         std::vector<OfflineGainReductionOutputSpec> gainReductions;
         double sampleRate = 0.0;
         int blockSize = 0;
+        std::uint64_t processStartTick = 0;
+        std::int64_t processStartSample = 0;
         std::int64_t startSample = 0;
         /// Exclusive write end, derived from tick conversion and tail only. The latency
         /// compensation in `render()` shifts it later in the engine stream.

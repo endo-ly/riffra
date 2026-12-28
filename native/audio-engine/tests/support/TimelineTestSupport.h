@@ -82,7 +82,8 @@ bool renderTestSnapshot(const ExecutionGraph& graph, juce::AudioFormatManager& f
                         const std::uint32_t blockSize, const bool normalize,
                         OfflineRenderer::Result& result, juce::String& error) {
     const OfflineRenderRequestSpec request{
-        graph, destination.getFullPathName(), startTick, endTick, sampleRate, blockSize, normalize};
+        graph,    destination.getFullPathName(), 0, startTick, endTick, sampleRate, blockSize,
+        normalize};
     const auto renderer = OfflineRenderer::prepare(request, formats, error);
     return renderer != nullptr && renderer->render(formats, result, error);
 }
@@ -99,9 +100,10 @@ bool renderTestCapture(const ExecutionGraph& graph, juce::AudioFormatManager& fo
                        const std::uint64_t endTick, const std::uint32_t blockSize,
                        const std::vector<OfflineCaptureTarget>& targets,
                        const std::vector<juce::String>& gainReductionDevices, TestCapture& capture,
-                       juce::String& error) {
+                       juce::String& error, const std::uint64_t processStartTick = 0) {
     OfflineRenderRequestSpec request;
     request.graph = graph;
+    request.processStartTick = processStartTick;
     request.startTick = startTick;
     request.endTick = endTick;
     request.sampleRate = 48'000;

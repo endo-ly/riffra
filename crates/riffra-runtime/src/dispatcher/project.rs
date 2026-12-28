@@ -8,6 +8,7 @@ use riffra_core::now_ms;
 use riffra_core::{CommitSource, Origin};
 use riffra_host::open_project::{Committed, OpenProject, ProjectWriter};
 use riffra_score::instrument::InstrumentDefinitions;
+use riffra_score::score_yaml::inputs::ScoreInputs;
 use std::path::Path;
 
 impl HostDispatcher<'_> {
@@ -129,8 +130,11 @@ impl HostDispatcher<'_> {
                     &self.engine,
                     &self.sonalloy,
                 )
-                .map_err(|error| {
-                    DispatchError::invalid_request_with_details(error.message, error.details)
+                .map_err(|failure| {
+                    DispatchError::invalid_request_with_details(
+                        failure.error.message,
+                        failure.error.details,
+                    )
                 })?;
                 return self.accept_score_rebuild(writer, current, rebuilt, "score.rebuild");
             }
@@ -301,6 +305,16 @@ impl HostDispatcher<'_> {
             diagnostics: diagnostics.clone(),
             residual,
         };
+        if rebuilt.source_changed() {
+            return Err(DispatchError::InvalidRequest {
+                message: "the linked Score file changed before it could be applied".into(),
+                details: Some(serde_json::json!({
+                    "domain": "score",
+                    "kind": "scoreSourceChanged",
+                    "path": path,
+                })),
+            });
+        }
         let Some(candidate) = rebuilt.candidate(&current.session) else {
             if current.history.score_base.as_ref() == Some(&current.history.head) {
                 return Ok(DispatchResult {
@@ -319,16 +333,6 @@ impl HostDispatcher<'_> {
             self.publish_standalone(committed);
             return Ok(DispatchResult { output, sequence });
         };
-        if rebuilt.source_changed() {
-            return Err(DispatchError::InvalidRequest {
-                message: "the linked Score file changed before it could be applied".into(),
-                details: Some(serde_json::json!({
-                    "domain": "score",
-                    "kind": "scoreSourceChanged",
-                    "path": path,
-                })),
-            });
-        }
         let committed = writer
             .commit(|mut app| app.commit_score(candidate, action))
             .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
@@ -396,6 +400,8 @@ impl HostDispatcher<'_> {
 /// A Score file restored from the head revision and the warnings its rebuild reported.
 pub(crate) struct ScoreRestoreOutcome {
     pub(crate) restore: ScoreRestore,
+    /// Files the restored Score is built from.
+    pub(crate) inputs: ScoreInputs,
     pub(crate) diagnostics: Vec<ScoreDiagnostic>,
 }
 
@@ -480,6 +486,7 @@ pub(crate) fn restore_score(
         ));
     }
     let diagnostics = rebuilt.diagnostics.clone();
+    let mut inputs = rebuilt.inputs().clone();
     // The rebuild is only a check; dropping it discards the resources it staged.
     drop(rebuilt);
     let revision = current.history.head.number;
@@ -488,6 +495,7 @@ pub(crate) fn restore_score(
             "the linked Score file could not be written: {path}: {error}"
         ))
     })?;
+    inputs.extend(inputs.observe([Path::new(&path)]));
     let committed = writer
         .commit(|mut app| app.adopt_head_as_score_base())
         .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
@@ -496,6 +504,7 @@ pub(crate) fn restore_score(
         previous_session: committed.previous_session,
         value: ScoreRestoreOutcome {
             restore: ScoreRestore { path, revision },
+            inputs,
             diagnostics,
         },
     })

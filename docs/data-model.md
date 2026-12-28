@@ -83,7 +83,11 @@ Project は DataRoot 配下の `projects/<project-id>/` に保存する制作単
 
 `score.yaml` にリンクした Project では、最後に一致した版(score base)を基準にして手編集と Score を共存させる。リンク中も GUI・CLI・MCP からの編集をすべて受理し、Score の管轄範囲が変わった状態を未反映として扱う。
 
-未反映のあいだに外部で `score.yaml` が更新された場合は、自動取り込みを保留して通知する。未反映の変更は `history diff` で差分を確認し、`score.yaml` を更新したうえで `project rebuild-score` により再統合する。Riffra 側から `score.yaml` へ書き戻す操作は `project restore-score` に限定し、実行時に現在の版を新しい score base として記録する。
+Host は `score.yaml` と、それが参照する音源定義・プラグイン状態・音声ファイルの変更を検知し、自動で Project へ反映する。未反映の手編集があるあいだは、自動取り込みを保留して通知する。
+
+書き出しは、ファイルの変更を反映し終えた版を対象にする。反映できないときは書き出しを拒否し、明示の指定があるときだけ、反映できなかった理由を警告に残して今の曲を書き出す。未反映の手編集があるときは手編集を含む今の曲を書き出し、保留中のファイルの変更は含まないことを警告する。
+
+未反映の変更は `history diff` で差分を確認し、`score.yaml` を更新したうえで `project rebuild-score` により再統合する。Riffra 側から `score.yaml` へ書き戻す操作は `project restore-score` に限定し、実行時に現在の版を新しい score base として記録する。
 
 ---
 
@@ -132,7 +136,7 @@ Project は DataRoot 配下の `projects/<project-id>/` に保存する制作単
 | 削除と複製の整合   | 削除時は依存する Send・AutomationLane・SidechainSend を整理し、使用中 Bus の削除は参照元を示して拒否する。Track 複製時は接続と Lane を新 ID へ付け替える                       |
 | Mixdown と書き出し | 楽曲終端・フェード・Loudness 目標(`mastering`)は曲の中身に持ち、Tail・Sample Rate・Block Size は作業状態に持つ。`mastering` は完成音の測定値と比べる値で、書き出す音を変えない |
 
-全体の書き出し長は楽曲終端設定とクリップ終端の大きい方へ Tail を加えた長さとし、最終 Mix へフェードを 1 回適用する。
+曲の終わりは楽曲終端設定とクリップ終端の遅い方とする。全体の書き出しはそこへ Tail を加えた位置まで続き、最終 Mix のフェードもその位置で終わる。
 
 ### 3.4 オートメーション
 

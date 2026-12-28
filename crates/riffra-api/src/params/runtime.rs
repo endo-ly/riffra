@@ -196,6 +196,10 @@ fn unity_gain() -> f32 {
 #[ts(optional_fields = nullable)]
 pub struct RenderStartParams {
     pub options: Option<RenderOptions>,
+    /// Render the song without the linked Score's changes when they cannot be reflected, and
+    /// report the reason in the result's `warnings` instead of failing.
+    #[serde(default)]
+    pub allow_stale_score: bool,
 }
 
 /// Selects Tracks and a shared time range for one multi-stem render job.
@@ -215,9 +219,13 @@ pub struct RenderStemsParams {
     /// Absolute directory outside Riffra's render store for the completed WAVs and `render.json`;
     /// it is created when missing.
     pub output_directory: Option<String>,
+    /// Render the song without the linked Score's changes when they cannot be reflected, and
+    /// report the reason in the result's `warnings` instead of failing.
+    #[serde(default)]
+    pub allow_stale_score: bool,
 }
 
-/// Re-renders the mix from a stems Render with level changes on some Tracks.
+/// Re-renders the mix, or a part of it, from a stems Render with level changes on some Tracks.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
@@ -228,9 +236,16 @@ pub struct RenderRemixParams {
     /// Tracks of the stems Render to change; every other stem plays unchanged.
     #[serde(default)]
     pub tracks: Vec<RemixTrackChange>,
+    /// Range of the current arrangement to render, inside the range of the stems. Defaults to
+    /// everything the stems cover.
+    pub range: Option<RenderRange>,
     /// Absolute path for a completed WAV copy outside Riffra's render store; missing parent
     /// directories are created.
     pub output_path: Option<String>,
+    /// Render the song without the linked Score's changes when they cannot be reflected, and
+    /// report the reason in the result's `warnings` instead of failing.
+    #[serde(default)]
+    pub allow_stale_score: bool,
 }
 
 /// A mix change applied on top of what a stem already contains.
@@ -312,6 +327,10 @@ pub struct RenderCaptureParams {
     /// Absolute directory outside Riffra's render store for the completed files and `render.json`;
     /// it is created when missing.
     pub output_directory: Option<String>,
+    /// Render the song without the linked Score's changes when they cannot be reflected, and
+    /// report the reason in the result's `warnings` instead of failing.
+    #[serde(default)]
+    pub allow_stale_score: bool,
 }
 
 /// One audio stream stored in a managed Render.

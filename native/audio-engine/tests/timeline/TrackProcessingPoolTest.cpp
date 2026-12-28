@@ -369,7 +369,7 @@ TEST(TrackProcessingPoolTest, OfflineOutputIsBitIdenticalAcrossWorkerCounts) {
         const auto destination =
             directory.get().getChildFile("render-" + juce::String(index) + ".wav");
         const OfflineRenderRequestSpec request{
-            snapshot.graph, destination.getFullPathName(), 0, 1920, 48'000, 128, false};
+            snapshot.graph, destination.getFullPathName(), 0, 0, 1920, 48'000, 128, false};
         const auto caller = std::this_thread::get_id();
         std::atomic<bool> workerProcessed{false};
         std::atomic<bool> callerProcessed{false};

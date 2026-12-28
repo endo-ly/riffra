@@ -64,6 +64,7 @@ set(request_template [=[
     "output": { "kind": "mixdown", "destination": "__DESTINATION__" },
     "tailSeconds": 0.0,
     "includeEndEvents": false,
+    "processStartTick": 0,
     "startTick": 0,
     "endTick": 960,
     "sampleRate": 48000,

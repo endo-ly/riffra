@@ -42,4 +42,9 @@ sectionName: string | null,
 /**
  * One-based Score section occurrence for a section render.
  */
-sectionOccurrence: number | null, pacing: RenderPacing, state: string, message: string, };
+sectionOccurrence: number | null, 
+/**
+ * Seconds processed before the start of the range to build up reverb, dynamics, and held
+ * notes. They are not part of the output.
+ */
+preRollSeconds: number, pacing: RenderPacing, state: string, message: string, };

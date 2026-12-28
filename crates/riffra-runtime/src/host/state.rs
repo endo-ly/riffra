@@ -13,6 +13,7 @@ use riffra_engine::SharedHostEventSink;
 use riffra_engine::audio::AudioSupervisor;
 use riffra_engine::runtime::RuntimeReconciler;
 use riffra_host::{DataRootLease, LibraryDb, ProjectStore};
+use riffra_score::score_yaml::inputs::ScoreInputs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, Weak};
@@ -24,6 +25,8 @@ pub(crate) struct HostState {
     /// rebuild never prepare candidates against each other. Taken before the
     /// Project writer.
     pub(super) score_rebuild: Mutex<()>,
+    /// Unknown until a Score build succeeds for the opened Project.
+    pub(super) reflected_score: Mutex<Option<Arc<ReflectedScore>>>,
     pub(super) lease: Mutex<Option<DataRootLease>>,
     pub(super) audition_cache_cleanup: Mutex<Option<render::AuditionCacheCleanup>>,
     pub(super) identity: HostIdentity,
@@ -41,6 +44,7 @@ pub(crate) struct HostState {
     pub(crate) output_listeners: super::output::OutputListeners,
     pub(super) binaries: RuntimeBinaries,
     pub(super) render_worker: render::RenderWorker,
+    pub(super) instrument_cache: render::InstrumentCache,
     pub(super) jobs: JobRegistry,
     pub(super) audio_preferences: Mutex<AudioPreferences>,
     pub(super) startup_gate: Mutex<()>,
@@ -56,6 +60,13 @@ pub(crate) struct HostState {
     /// The Arc that owns this state, taken weakly so background work can report
     /// back without keeping the Host alive.
     pub(super) owner_weak: Weak<HostState>,
+}
+
+/// The files the score base of a linked Project was built from.
+pub(super) struct ReflectedScore {
+    project_id: String,
+    path: String,
+    pub(super) inputs: ScoreInputs,
 }
 
 /// Initial Score synchronization state derived from the active Project.
@@ -101,6 +112,63 @@ impl HostState {
             .lock()
             .expect("Score sync lock was poisoned")
             .clone()
+    }
+
+    /// Returns the files the active Project's score base was built from, if a
+    /// build of the Score at `path` succeeded since the Project was opened.
+    pub(super) fn reflected_score(
+        &self,
+        project_id: &str,
+        path: &str,
+    ) -> Option<Arc<ReflectedScore>> {
+        self.reflected_score
+            .lock()
+            .expect("reflected Score lock was poisoned")
+            .clone()
+            .filter(|reflected| reflected.project_id == project_id && reflected.path == path)
+    }
+
+    /// Keeps the files a Project's new score base was built from.
+    pub(super) fn set_reflected_score(&self, project_id: &str, path: &str, inputs: ScoreInputs) {
+        *self
+            .reflected_score
+            .lock()
+            .expect("reflected Score lock was poisoned") = Some(Arc::new(ReflectedScore {
+            project_id: project_id.to_owned(),
+            path: path.to_owned(),
+            inputs,
+        }));
+    }
+
+    /// Makes the files behind the score base unknown for a newly opened Project.
+    pub(super) fn forget_reflected_score(&self) {
+        *self
+            .reflected_score
+            .lock()
+            .expect("reflected Score lock was poisoned") = None;
+    }
+
+    /// Replaces `reflected` with an observation that found the same content, so
+    /// that files read by now settled are not read again.
+    pub(super) fn renew_reflected_score(
+        &self,
+        reflected: &Arc<ReflectedScore>,
+        observed: ScoreInputs,
+    ) {
+        let mut current = self
+            .reflected_score
+            .lock()
+            .expect("reflected Score lock was poisoned");
+        if current
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, reflected))
+        {
+            *current = Some(Arc::new(ReflectedScore {
+                project_id: reflected.project_id.clone(),
+                path: reflected.path.clone(),
+                inputs: observed,
+            }));
+        }
     }
 
     pub(super) fn set_score_sync(&self, status: riffra_api::output::ScoreSyncStatus) {
@@ -236,6 +304,7 @@ mod tests {
                 )),
                 score_watch_handle: Mutex::new(None),
                 score_rebuild: Mutex::new(()),
+                reflected_score: Mutex::new(None),
                 identity: HostIdentity::new(),
                 data_root: data_root.to_path_buf(),
                 project: riffra_host::open_project::ProjectCell::new(
@@ -259,6 +328,7 @@ mod tests {
                 event_hub,
                 output_listeners,
                 render_worker: render::RenderWorker::new(binaries.engine.clone()),
+                instrument_cache: render::InstrumentCache::default(),
                 binaries,
                 audio_preferences: Mutex::new(AudioPreferences::default()),
                 startup_gate: Mutex::new(()),

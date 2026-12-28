@@ -802,6 +802,7 @@
       }
     ]
   },
+  "processStartTick": 0,
   "startTick": 0,
   "endTick": 7680,
   "sampleRate": 48000,

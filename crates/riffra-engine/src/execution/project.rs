@@ -114,11 +114,11 @@ pub fn project_graph(
                         .expect("a Track ID is a valid Clip ID suffix"),
                     path: cached.path.to_string_lossy().into_owned(),
                     source_sample_rate: cached.sample_rate,
-                    source_start_frame: 0,
-                    source_end_frame: cached.frames,
-                    duration_frames: cached.frames,
+                    source_start_frame: cached.source_start_frame,
+                    source_end_frame: cached.source_end_frame,
+                    duration_frames: cached.source_end_frame - cached.source_start_frame,
                     duration_sample_rate: cached.sample_rate,
-                    start_tick: 0,
+                    start_tick: cached.start_tick,
                     fade_in_frames: 0,
                     fade_out_frames: 0,
                     fade_shape: GraphFadeShape::Linear,
@@ -254,7 +254,7 @@ pub fn project_graph(
     let mut graph = ExecutionGraph {
         mixer,
         mixdown: GraphMixdown {
-            musical_end_tick: session.settings.mixdown.musical_end_tick,
+            musical_end_tick: riffra_core::entire_arrangement_end_tick(session),
             tail_seconds: work.render.tail_seconds,
             fade_out_seconds: session.settings.mixdown.fade_out_seconds,
             plugin_warm_up_seconds: 0.0,
@@ -1191,7 +1191,9 @@ mod tests {
             CachedInstrumentAudio {
                 path: PathBuf::from("cache/keys.wav"),
                 sample_rate: 48_000,
-                frames: 96_000,
+                start_tick: 960,
+                source_start_frame: 4_800,
+                source_end_frame: 96_000,
             },
         );
 
@@ -1213,11 +1215,11 @@ mod tests {
         let cached = &projected.audio_clips[1];
         assert_eq!(cached.path, "cache/keys.wav");
         assert_eq!(cached.source_sample_rate, 48_000);
-        assert_eq!(cached.source_start_frame, 0);
+        assert_eq!(cached.source_start_frame, 4_800);
         assert_eq!(cached.source_end_frame, 96_000);
-        assert_eq!(cached.duration_frames, 96_000);
+        assert_eq!(cached.duration_frames, 91_200);
         assert_eq!(cached.duration_sample_rate, 48_000);
-        assert_eq!(cached.start_tick, 0);
+        assert_eq!(cached.start_tick, 960);
         assert_eq!(cached.fade_in_frames, 0);
         assert_eq!(cached.fade_out_frames, 0);
         assert_eq!(cached.gain_db, 0.0);
@@ -1225,6 +1227,7 @@ mod tests {
         assert_eq!(cached.take_variant, GraphTakeVariant::Raw);
         assert!(!cached.loop_enabled);
         assert!(!cached.muted);
+        assert_eq!(graph.mixdown.musical_end_tick, 1_920);
         assert_eq!(graph.automation.len(), 1);
         assert_eq!(
             graph.automation[0].target,

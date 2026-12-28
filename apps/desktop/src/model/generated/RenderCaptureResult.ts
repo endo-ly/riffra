@@ -13,6 +13,15 @@ export type RenderCaptureResult = { renderId: string, projectId: string, created
  */
 sourceRevision: number, sampleRate: number, startTick: number, endTick: number, frames: number, captures: Array<RenderCapture>, gainReductions: Array<RenderGainReduction>, 
 /**
+ * Warnings about the song the capture plays.
+ */
+warnings: Array<string>, 
+/**
  * External directory containing the copied capture files and `render.json`, when requested.
  */
-exportedDirectory: string | null, pacing: RenderPacing, };
+exportedDirectory: string | null, 
+/**
+ * Seconds processed before the start of the range to build up reverb, dynamics, and held
+ * notes. They are not part of the output.
+ */
+preRollSeconds: number, pacing: RenderPacing, };

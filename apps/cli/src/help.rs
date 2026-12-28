@@ -68,8 +68,9 @@ Render (each result has a renderId and its loudness)
                                            selected outputs
   render stems --all-tracks [RANGE] [--output DIR] --wait
                                            stems for `render remix`
-  render remix --render-id STEMS_ID [--track TRACK=DB] [--pan TRACK=PAN] --wait
-                                           the mix again from stems, without instruments
+  render remix --render-id STEMS_ID [--track TRACK=DB] [--pan TRACK=PAN] [RANGE] --wait
+                                           the mix again from stems, without instruments;
+                                           omit RANGE for everything the stems cover
   render list                              saved Renders
 
 Analysis

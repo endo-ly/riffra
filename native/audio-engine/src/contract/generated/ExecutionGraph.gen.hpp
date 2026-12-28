@@ -444,6 +444,7 @@ struct OfflineRenderRequest final {
     double tailSeconds{};
     ExecutionGraph graph{};
     OfflineRenderOutput output{};
+    std::uint64_t processStartTick{};
     std::uint64_t startTick{};
     std::uint64_t endTick{};
     std::uint32_t sampleRate{};

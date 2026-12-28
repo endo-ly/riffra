@@ -203,7 +203,7 @@ paramsキーはCLIフラグ名と対応する(`--notes-json` → `notes`、`--fi
 
 Score にリンクしていない Project の中身を読むときは、まず `project export-score` で曲フォルダへ書き出す。そのまま YAML で作業を続けるなら `--link` を付けて、書き出した YAML を正本にする。
 
-Score YAML から Project を作ると、Project はそのファイルへリンクされ、YAML が曲の編集正本になる。YAML を直したら `project rebuild-score` で同じ Project を更新する。Live Host では保存を検知して自動で更新されるが、Project に未反映の変更があるあいだは保留する。保存の直後に `project rebuild-score` を呼んでもよく、自動の更新と重なればその完了を待ち、反映済みなら `changed: false` を返す。
+Score YAML から Project を作ると、Project はそのファイルへリンクされ、YAML が曲の編集正本になる。YAML を直したら `project rebuild-score` で同じ Project を更新する。Live Host では、YAML とそれが参照するファイル（音源定義・プラグイン状態・音声）の保存を検知して自動で更新されるが、Project に未反映の変更があるあいだは保留する。`render` は更新を待ってから書き出すため、先に `project rebuild-score` を呼ばなくてよい。保存の直後に `project rebuild-score` を呼んでもよく、自動の更新と重なればその完了を待ち、反映済みなら `changed: false` を返す。
 
 - `project import-score <path>`: YAML を新しい Project として読み込み、リンクする。`--bind ID=DEFINITION` で外部楽器の Definition を結び付ける
 - `project rebuild-score [--path PATH] [--bind ID=DEFINITION]`: アクティブな Project をリンク先の YAML で更新する。`--path` を省略するとリンク先を読む。作り直す前に未反映だったときは、応答の `residual` に、作り直す前の版と作り直した版の差分を返す
@@ -456,30 +456,38 @@ riffra --attach audition stop
 
 ### 書き出しと測定
 
-音声の書き出しは `render start` で行う。ワンショットでは `render start --wait` / `render stems --wait` で完了結果を待てる。
+音声の書き出しは `render start` で行う。`render` の書き出しコマンドに `--wait` を付けると、完了結果を待てる。
 
-Synthesizer V のような、合成を裏で進めるプラグインは、速い書き出しでは合成が追いつかず無音になる。プラグインカタログの各項目の `realtimeWarmUpSeconds` がこの性質を表し、書き出す範囲の信号経路（読み込まれるプラグイン）に印のあるものが1つでもあれば、書き出し全体を自動で実時間（1.0x）にし、準備時間にはそのうち最長のものを使う。印を付けるには `plugin catalog realtime --plugin-id ID --warm-up-seconds 秒`（0〜60）、外すには `--off` を使う。印は再スキャンしても残る。歌を含まない書き出しは自動で最速になる。結果の `pacing` に実際のモード・準備時間・理由のプラグインが出る。`render start --render-mode` は調べるときの強制指定で、実時間が必要な経路への `offline` はプラグイン名つきのエラーで止まる。実時間の書き出しは範囲の長さだけ実時間を要するため、`job wait` のタイムアウトは範囲の長さ以上にする。
+Score にリンクした Project では、書き出しの前に YAML とそれが参照するファイルの変更が自動で反映される。反映できなければ Job は作られず、`error.details.reason` が `scoreNotReflected` のエラーになる。`details.diagnostics` を読んで Score を直し、もう一度書き出す。変更を含まない今の曲でよいときだけ `--allow-stale-score` を付けると、理由が結果の `warnings` に入る。Project に未反映の変更があるときは今の Project の曲が書き出され、ファイルにも変更があれば、それを含まないことが `warnings` に出る。
+
+Synthesizer V のような、合成を裏で進めるプラグインは、速い書き出しでは合成が追いつかず無音になる。プラグインカタログの各項目の `realtimeWarmUpSeconds` がこの性質を表す。印を付けるには `plugin catalog realtime --plugin-id ID --warm-up-seconds 秒`（0〜60）、外すには `--off` を使う。印は再スキャンしても残る。
+
+印のある音源は、エフェクト前の音を実時間（1.0x）で先に合成して保存し、残りを最速で書き出す。歌詞・音符・プラグイン状態など音を決めるものが同じなら保存した音を使い回すので、エフェクトやミックスだけの変更では合成し直さない。結果の `pacing.cachedInstruments` に、Track ごとの `origin` と合成した時刻 `synthesizedAtMs` が出る。`synthesized` はこの Job で合成した音、`reused` は保存済みの音である。歌を直したのに `synthesizedAtMs` が直した時刻より前なら、以前と同じ内容に戻した場合を除き、直した内容は音に入っていない。
+
+印のあるエフェクトか、他の Track の音声を入力に受ける印のある音源が対象の経路にあれば、書き出し全体が実時間になる。`pacing` には実際のモード・準備時間・理由のプラグインも出る。`render start --render-mode` は調べるときの強制指定で、実時間の処理が必要なときの `offline` はエラーで止まる。合成や実時間の書き出しは、少なくとも処理する範囲の長さと準備時間を要するため、`job wait` のタイムアウトはそれより長くする。
 
 自分の state に持つ楽譜で歌うプラグインは、届いた MIDI ノートを試聴音で鳴らすことがある（再生にだけ出て、書き出しには出ない）。`plugin catalog own-score --plugin-id ID` で印を付けると、そのプラグインを挿したトラックの MIDI クリップはノートを除いて送られる（ノートはプロジェクトに残る。外すには `--off`）。印は再スキャンしても残る。再生に反映するには、プロジェクトを開き直すか `audio projection retry` を実行する。
 
 応答は `type: "job"` のジョブIDである。ワンショットは `job wait JOB_ID`、interactiveは `job get` の繰り返しで追跡し、`job cancel` で停止する。待機のタイムアウトは `job wait --timeout-ms` で指定し、無指定なら終了まで待つ。`plugin scan --background` と `analysis measure` も同じ非同期ジョブである。`ok: true` は要求の受付成功を表すので、Job自体の成功は `state: "completed"` で判断する。出力はDataRootの `renders/` 配下へ書き出される。
 
-Scoreから取り込んだProjectでは、`--section <name> --occurrence <n>` でセクションの出現を指定できる。`--occurrence` は同名セクションの1始まりの出現番号で、`--section` と組み合わせる。`--start` / `--end` / `--range loop-range` とは併用せず、`--track-id` とは併用できる。`render start`・`render stems`・`render capture` と `project export-events` は同じ指定を受ける。
+範囲は `--start` / `--end`（音楽座標。終わりは含まない）か `--range loop-range` で指定する。Scoreから取り込んだProjectでは、`--section <name> --occurrence <n>` でセクションの出現を指定できる。`--occurrence` は同名セクションの1始まりの出現番号で、`--section` と組み合わせる。`--start` / `--end` / `--range loop-range` とは併用せず、`--track-id` とは併用できる。`render start`・`render stems`・`render capture`・`render remix` と `project export-events` は同じ指定を受ける。
 
 ```powershell
 riffra --attach render start --section walk --occurrence 2 --wait
 riffra --attach render stems --all-tracks --section walk --occurrence 2 --wait
 ```
 
+区間の書き出しは、範囲の少し前から処理して残響や伸びている音の状態を作り、範囲だけを保存する。直した箇所は、全曲ではなくその区間で確かめられる。コーラスのように周期的に揺れるエフェクトがあると、全曲を書き出した同じ部分と波形は一致しない。変更前後の比較は、同じ範囲の書き出しどうしで行う。
+
 完成WAVをDataRootの外へ出すときは、`render` の各コマンドに `--output` を付ける。Mix は WAV のパス、Stem と Capture はフォルダを指定する。出力先のフォルダがなければ作られる。Stem と Capture の出力先には WAV と `render.json`（Capture ではゲインリダクションの JSON も）がコピーされ、その `render.json` は保存済みRenderの内容で、中のパスはDataRoot内を指す。保存済みRenderの取り出しは `render export --render-id --output`、削除は `render delete --render-id` で行う。
 
 書き出し済みの WAV が今の Project と同じ内容かは、結果と `render.json` の `sourceRevision`（書き出し元の版）で確かめる。Score を反映してから `history diff --from <sourceRevision> --to head` を呼び、`changes` が空なら書き出し直さなくてよい。Score の空白だけの変更は空になり、参照する音源定義の変更は現れる。版が履歴に残っていないときは書き出し直す。Mute・Solo と、プラグインや Riffra の更新による音の違いは現れない。Remix は書き出し元の stems が前の版のことがあるため、`sourceRevision` を持たない。
 
-ミックスの往復（音量を少し変えて測り直す）は、書き出し済みの stems から、その結果の `renderId` を使って `render remix --render-id <render-id> [--track <track>=<dB>,...] [--pan <track>=<値>,...] --wait` で行う。ステムを元のトラックの代わりに置いて、プラグインを読み込まずオフラインで書き出し、通常のRenderとして履歴に残る（測定は `render start` と同じ）。dB は stems に含まれるゲインへの差分で、`--track` と `--pan` を省くとステムそのままで今の Bus・Send・Master を通す。曲の途中から書き出した stems は範囲より前の残響を含まないため、範囲の頭が `render start` と少し違う。プリフェーダーのSend・パンの変更（既にパンされたステムへのバランス）・Sidechainの検出元は近似になる。stems を書き出し直すと基準が変わる。
+ミックスの往復（音量を少し変えて測り直す）は、書き出し済みの stems から、その結果の `renderId` を使って `render remix --render-id <render-id> [--track <track>=<dB>,...] [--pan <track>=<値>,...] --wait` で行う。ステムを元のトラックの代わりに置いて、プラグインを読み込まずオフラインで書き出し、通常のRenderとして履歴に残る（測定は `render start` と同じ）。dB は stems に含まれるゲインへの差分で、`--track` と `--pan` を省くとステムそのままで今の Bus・Send・Master を通す。範囲を省くと stems 全体になり、指定するときは stems の範囲に収める。全曲の stems を1度作れば、直したい区間だけを短時間で測り直せる。Bus と Master の残響などは stems の開始位置から作り直すため、曲の途中から書き出した stems では頭が `render start` と少し違う。テンポ・拍子を変えたら stems を書き出し直す。プリフェーダーのSend・パンの変更（既にパンされたステムへのバランス）・Sidechainの検出元は近似になる。stems を書き出し直すと基準が変わる。
 
 各パートの比較は `render stems` でTrack別WAVを作る。全WAVで開始Tick、終了Tick、Sample Rate、フレーム数が揃い、個別の正規化は行われない。CLIとMCPの結果には、StemもCaptureもファイル全体の測定だけが入り、セクションごとの測定は結果の `directory` の `render.json` に残る。共有する非線形Effectでは、Stemの合計と全体Mixが一致しない場合がある。Stemの設計上の扱いは[音声エンジンの設計](../../../docs/audio-engine.md)を参照。
 
-現在のミックス経路を変えずに複数の信号を同時に取得するのは `render capture` である。各Trackなどの出力に加えて、エフェクトの前後も取得できる。全WAVの開始位置・長さ・Sample Rateは揃い、個別の正規化は行われない。結果の `renderId` を `analysis levels` へ渡すと各信号のRMSとSample Peakを同じ音楽座標で、`analysis measure` へ渡すと区間のラウドネスと帯域を比べられる。`--wait` はRenderとCaptureの両方のJobで使える。Captureの外部コピーは `--output`、保存済みCaptureの一括取り出しは `render export` で行う。
+現在のミックス経路を変えずに複数の信号を同時に取得するのは `render capture` である。各Trackなどの出力に加えて、エフェクトの前後も取得できる。指定した対象に必要な経路だけを処理するため、調べたい信号に絞るほど速い。全WAVの開始位置・長さ・Sample Rateは揃い、個別の正規化は行われない。結果の `renderId` を `analysis levels` へ渡すと各信号のRMSとSample Peakを同じ音楽座標で、`analysis measure` へ渡すと区間のラウドネスと帯域を比べられる。`--wait` はRenderとCaptureの両方のJobで使える。Captureの外部コピーは `--output`、保存済みCaptureの一括取り出しは `render export` で行う。
 
 ```powershell
 # 曲全体のバランスを見る

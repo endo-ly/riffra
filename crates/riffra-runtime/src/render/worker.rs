@@ -1,6 +1,6 @@
 //! Process adapter for device-independent Riffra offline rendering.
 
-use crate::render::{OfflineRenderRequest, OfflineRenderTarget};
+use crate::render::{CancelCheck, OfflineRenderRequest, OfflineRenderTarget};
 use riffra_engine::audio::wire::{OfflineRenderEnvelope, RenderMessage, SIDECAR_PROTOCOL_VERSION};
 use riffra_engine::execution::{
     OfflineCaptureOutput, OfflineGainReductionOutput, OfflineRenderOutput,
@@ -11,7 +11,6 @@ use std::{
     io::{Read, Write},
     path::PathBuf,
     process::{Child, ChildStdin, Output, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -146,9 +145,9 @@ impl RenderWorker {
     fn render_with_cancellation(
         &self,
         request: OfflineRenderRequest,
-        cancelled: &AtomicBool,
+        cancelled: &CancelCheck<'_>,
     ) -> Result<Vec<String>, RenderWorkerError> {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled() {
             return Err(RenderWorkerError::Cancelled);
         }
         let payload = OfflineRenderEnvelope::RenderTimelineOffline {
@@ -181,6 +180,7 @@ impl RenderWorker {
                             .collect(),
                     },
                 },
+                process_start_tick: request.process_start_tick,
                 start_tick: request.start_tick,
                 end_tick: request.end_tick,
                 sample_rate: request.sample_rate,
@@ -227,7 +227,7 @@ impl RenderWorker {
         let stdout_reader = thread::spawn(move || read_stdout(stdout));
         let stderr_reader = thread::spawn(move || read_stderr_tail(stderr));
         let status = loop {
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled() {
                 Self::stop_child(&mut child, request_pipe);
                 let _ = stdout_reader.join();
                 let _ = stderr_reader.join();
@@ -302,15 +302,15 @@ impl RenderWorker {
         }
     }
 
-    /// Runs one offline render while observing a cancellation flag.
+    /// Runs one offline render while observing cancellation.
     ///
     /// # Errors
     /// Returns a host-provided description when the render cannot be completed
-    /// or the flag requests cancellation.
+    /// or `cancelled` reports true.
     pub(super) fn render_timeline_offline_cancellable(
         &self,
         request: OfflineRenderRequest,
-        cancelled: &AtomicBool,
+        cancelled: &CancelCheck<'_>,
     ) -> Result<Vec<String>, String> {
         self.render_with_cancellation(request, cancelled)
             .map_err(|error| error.to_string())
@@ -321,7 +321,6 @@ impl RenderWorker {
 mod tests {
     use super::*;
     use riffra_engine::execution::{ExecutionGraph, GraphLoopRange, GraphTimebase};
-    use std::sync::atomic::AtomicBool;
 
     fn empty_graph() -> ExecutionGraph {
         ExecutionGraph {
@@ -359,6 +358,7 @@ mod tests {
             tail_seconds: 0.0,
             graph: empty_graph(),
             output: OfflineRenderTarget::Mixdown(destination),
+            process_start_tick: 0,
             start_tick: 0,
             end_tick: 960,
             sample_rate: 48_000,
@@ -404,11 +404,10 @@ mod tests {
     #[test]
     fn cancellation_is_observed_before_worker_spawn() {
         let worker = RenderWorker::new(PathBuf::from("missing-render-worker"));
-        let cancelled = AtomicBool::new(true);
         let request = offline_request(PathBuf::from("output.wav"));
 
         let error = worker
-            .render_timeline_offline_cancellable(request, &cancelled)
+            .render_timeline_offline_cancellable(request, &|| true)
             .unwrap_err();
 
         assert_eq!(error, "render worker was cancelled");

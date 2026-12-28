@@ -1,5 +1,5 @@
 use super::lifecycle::default_plugin_root;
-use super::project;
+use super::project::{self, RenderSong};
 use super::*;
 use riffra_api::output::{
     ArrangementMutationResult, ArrangementProjectionOutcome, DeviceCapabilities, DeviceInspection,
@@ -654,7 +654,7 @@ impl HostState {
         mut writer: Option<riffra_host::open_project::ProjectWriter<'_>>,
         source: &riffra_core::CommitSource,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
-        let sequence = current.sequence;
+        let mut sequence = current.sequence;
         let publish = |_: &riffra_host::open_project::ProjectWriter<'_>,
                        committed: riffra_host::open_project::Committed<()>| {
             self.finalize_commit(committed, PublishOptions::RUNTIME).0
@@ -1508,16 +1508,28 @@ impl HostState {
                 ))
             }
             RuntimeCommand::RenderStart(params) => {
-                ControlOutput::Job(Some(self.start_render(current.clone(), params.options)?))
+                let (song, params) =
+                    self.prepare_render(current, params.allow_stale_score, params)?;
+                sequence = song.canonical.sequence;
+                ControlOutput::Job(Some(self.start_render(song, params.options)?))
             }
             RuntimeCommand::RenderStems(params) => {
-                ControlOutput::Job(Some(self.start_render_stems(current.clone(), params)?))
+                let (song, params) =
+                    self.prepare_render(current, params.allow_stale_score, params)?;
+                sequence = song.canonical.sequence;
+                ControlOutput::Job(Some(self.start_render_stems(song, params)?))
             }
             RuntimeCommand::RenderRemix(params) => {
-                ControlOutput::Job(Some(self.start_render_remix(current.clone(), params)?))
+                let (song, params) =
+                    self.prepare_render(current, params.allow_stale_score, params)?;
+                sequence = song.canonical.sequence;
+                ControlOutput::Job(Some(self.start_render_remix(song, params)?))
             }
             RuntimeCommand::RenderCapture(params) => {
-                ControlOutput::Job(Some(self.start_render_capture(current.clone(), params)?))
+                let (song, params) =
+                    self.prepare_render(current, params.allow_stale_score, params)?;
+                sequence = song.canonical.sequence;
+                ControlOutput::Job(Some(self.start_render_capture(song, params)?))
             }
             RuntimeCommand::RenderExport(params) => ControlOutput::RenderExport(
                 render::export_render(&self.data_root, &params.render_id, &params.output_path)
@@ -1729,11 +1741,30 @@ impl HostState {
         })
     }
 
+    /// Fixes the song a render plays and resolves the Score names the request
+    /// uses against it.
+    fn prepare_render<P: serde::Serialize + serde::de::DeserializeOwned>(
+        &self,
+        current: &CanonicalState,
+        allow_stale_score: bool,
+        params: P,
+    ) -> Result<(RenderSong, P), ProtocolError> {
+        let song = project::ensure_score_reflected(self, &current.project_id, allow_stale_score)?;
+        let encoding = |error: serde_json::Error| command_error(error.to_string());
+        let mut params = serde_json::to_value(params).map_err(encoding)?;
+        crate::dispatcher::resolve_score_names(&mut params, &song.canonical.session.arrangement);
+        Ok((song, serde_json::from_value(params).map_err(encoding)?))
+    }
+
     fn start_render(
         &self,
-        current: CanonicalState,
+        song: RenderSong,
         options: Option<RenderOptions>,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
+        let RenderSong {
+            canonical: current,
+            warnings: song_warnings,
+        } = song;
         let session = current.session;
         let work = current.work;
         let project_id = current.project_id;
@@ -1743,6 +1774,7 @@ impl HostState {
         let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
+        let instrument_cache = self.instrument_cache.clone();
         let jobs = self.jobs.clone();
         let (id, status) = jobs.start(JobKind::Render);
         let Some(cancelled) = jobs.cancellation_flag(&id) else {
@@ -1757,13 +1789,15 @@ impl HostState {
                 render::TimelineRenderContext {
                     library_db: library_db.clone(),
                     built_in_instruments: built_in_instruments.as_ref(),
+                    instrument_cache: &instrument_cache,
                     session: &session,
                     work: &work,
                     project_id: Some(&project_id),
                     source_revision: Some(source_revision),
                     created_at_ms: riffra_core::now_ms(),
                     options,
-                    conditions: None,
+                    scope: None,
+                    song_warnings,
                 },
                 cancelled.as_ref(),
                 |p, m| worker_jobs.set_progress(&job_id, p, m),
@@ -1864,9 +1898,13 @@ impl HostState {
 
     fn start_render_remix(
         &self,
-        current: CanonicalState,
+        song: RenderSong,
         params: riffra_api::params::RenderRemixParams,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
+        let RenderSong {
+            canonical: current,
+            warnings: song_warnings,
+        } = song;
         let jobs = self.jobs.clone();
         let render_access = jobs.lock_render_access().map_err(command_error)?;
         let prepared =
@@ -1881,6 +1919,7 @@ impl HostState {
         let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
+        let instrument_cache = self.instrument_cache.clone();
         let project_id = current.project_id;
         let job_id = id.clone();
         let worker_jobs = jobs.clone();
@@ -1892,8 +1931,10 @@ impl HostState {
                     prepared: &prepared,
                     library_db: &library_db,
                     built_in_instruments: built_in_instruments.as_ref(),
+                    instrument_cache: &instrument_cache,
                     project_id: &project_id,
                     created_at_ms: riffra_core::now_ms(),
+                    song_warnings,
                 },
                 cancelled.as_ref(),
                 |p, m| worker_jobs.set_progress(&job_id, p, m),
@@ -1922,15 +1963,20 @@ impl HostState {
 
     fn start_render_capture(
         &self,
-        current: CanonicalState,
+        song: RenderSong,
         params: riffra_api::params::RenderCaptureParams,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
+        let RenderSong {
+            canonical: current,
+            warnings: song_warnings,
+        } = song;
         render::validate_capture_params(&current.session, &current.work, &params)
             .map_err(|error| ProtocolError::new(ErrorCode::InvalidRequest, error))?;
         let data_root = self.data_root.clone();
         let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
+        let instrument_cache = self.instrument_cache.clone();
         let jobs = self.jobs.clone();
         let (id, status) = jobs.start(JobKind::RenderCapture);
         let Some(cancelled) = jobs.cancellation_flag(&id) else {
@@ -1945,12 +1991,14 @@ impl HostState {
                 render::CaptureRenderContext {
                     library_db: library_db.clone(),
                     built_in_instruments: built_in_instruments.as_ref(),
+                    instrument_cache: &instrument_cache,
                     session: &current.session,
                     work: &current.work,
                     project_id: &current.project_id,
                     source_revision: current.history.head.number,
                     created_at_ms: riffra_core::now_ms(),
                     params,
+                    song_warnings,
                 },
                 cancelled.as_ref(),
                 |p, m| worker_jobs.set_progress(&job_id, p, m),
@@ -1979,9 +2027,13 @@ impl HostState {
 
     fn start_render_stems(
         &self,
-        current: CanonicalState,
+        song: RenderSong,
         params: riffra_api::params::RenderStemsParams,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
+        let RenderSong {
+            canonical: current,
+            warnings: song_warnings,
+        } = song;
         let selection =
             render::select_stem_tracks(&current.session, params.all_tracks, &params.track_ids)
                 .map_err(command_error)?;
@@ -1989,6 +2041,7 @@ impl HostState {
         let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
+        let instrument_cache = self.instrument_cache.clone();
         let jobs = self.jobs.clone();
         let (id, status) = jobs.start(JobKind::RenderStems);
         let Some(cancelled) = jobs.cancellation_flag(&id) else {
@@ -2006,6 +2059,7 @@ impl HostState {
                 render::StemRenderContext {
                     library_db: library_db.clone(),
                     built_in_instruments: built_in_instruments.as_ref(),
+                    instrument_cache: &instrument_cache,
                     session: &current.session,
                     work: &current.work,
                     project_id: &current.project_id,
@@ -2014,6 +2068,7 @@ impl HostState {
                     selection,
                     range: params.range,
                     output_directory: params.output_directory,
+                    song_warnings,
                 },
                 cancelled.as_ref(),
                 |p, m| worker_jobs.set_progress(&job_id, p, m),

@@ -2080,21 +2080,8 @@ pub struct ProjectExportEventsArgs {
     /// Track whose built-in instrument plays the events; its mute is ignored.
     #[arg(long)]
     pub track_id: TrackId,
-    /// Exported range: `entire-arrangement` (default) or `loop-range`; supplying --start and --end selects a time range, which cannot be combined with `loop-range`.
-    #[arg(long, default_value = "entire-arrangement", value_parser = ["entire-arrangement", "loop-range"])]
-    pub range: String,
-    /// Range start as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; must be provided together with --end.
-    #[arg(long)]
-    pub start: Option<String>,
-    /// Range end as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; must be provided together with --start.
-    #[arg(long)]
-    pub end: Option<String>,
-    /// Score section name to export; requires --occurrence and cannot be combined with --start, --end, or --range loop-range.
-    #[arg(long)]
-    pub section: Option<String>,
-    /// One-based occurrence of --section among Score regions with the same name.
-    #[arg(long)]
-    pub occurrence: Option<u32>,
+    #[command(flatten)]
+    pub range: RenderRangeArgs,
     /// Frame rate the event positions use; pass the same rate to `sonalloy render events`. Defaults to 48000.
     #[arg(long)]
     pub sample_rate: Option<u32>,
@@ -3064,10 +3051,12 @@ pub enum RenderCommand {
     /// measured like `render start` and appears in the Render history. Gain and pan are applied on
     /// top of what the stem already contains. Without --track and --pan the stems play as rendered
     /// through the current Buses, Sends, and Master.
+    /// Without range options the remix covers everything the stems cover; a range must lie inside
+    /// theirs. After a tempo or meter change, render the stems again.
     /// The remix is an approximation of a full render: a Send taken before the fader follows the
     /// changed gain, a changed pan acts as a balance on the already panned stem, and Sidechain
-    /// sources are the post-fader stems. Stems rendered from the middle of the song lack the reverb
-    /// tails and dynamics state from before their range. Nothing is saved to the Project.
+    /// sources are the post-fader stems. When the stems start in the middle of the song, the reverb
+    /// tails and dynamics state of the Buses and Master build up from there. Nothing is saved to the Project.
     Remix(RenderRemixArgs),
     /// Render the mix, Tracks, Buses, and effect inputs and outputs to separate WAVs in one pass.
     Capture(RenderCaptureArgs),
@@ -3079,26 +3068,33 @@ pub enum RenderCommand {
     Delete(RenderDeleteArgs),
 }
 
+/// The part of the arrangement a command covers.
 #[derive(Debug, Args)]
-pub struct RenderStartArgs {
-    /// Wait for the Job to finish; failure or cancellation exits non-zero (requires --attach).
-    #[arg(long)]
-    pub wait: bool,
-    /// Render range: `entire-arrangement` (default) or `loop-range`; supplying --start and --end switches to a time-selection render, which cannot be combined with `loop-range`.
-    #[arg(long, default_value = "entire-arrangement", value_parser = ["entire-arrangement", "loop-range"])]
-    pub range: String,
-    /// Time-selection start as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; must be provided together with --end.
+pub struct RenderRangeArgs {
+    /// `entire-arrangement` (the default unless the command says otherwise) or the enabled `loop-range`; `loop-range` cannot be combined with --start, --end, or --section.
+    #[arg(long, value_parser = ["entire-arrangement", "loop-range"])]
+    pub range: Option<String>,
+    /// Inclusive range start as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; must be provided together with --end.
     #[arg(long)]
     pub start: Option<String>,
-    /// Time-selection end as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; must be provided together with --start.
+    /// Exclusive range end as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; must be provided together with --start.
     #[arg(long)]
     pub end: Option<String>,
-    /// Score section name to render; requires --occurrence and cannot be combined with --start, --end, or --range loop-range.
+    /// Score section name; requires --occurrence and cannot be combined with --start, --end, or --range loop-range.
     #[arg(long)]
     pub section: Option<String>,
     /// One-based occurrence of --section among Score regions with the same name.
     #[arg(long)]
     pub occurrence: Option<u32>,
+}
+
+#[derive(Debug, Args)]
+pub struct RenderStartArgs {
+    /// Wait for the Job to finish; failure or cancellation exits non-zero (requires --attach).
+    #[arg(long)]
+    pub wait: bool,
+    #[command(flatten)]
+    pub range: RenderRangeArgs,
     /// Peak-normalize the rendered audio to 0.98 of full scale; defaults to false when omitted.
     #[arg(long)]
     pub normalize: Option<bool>,
@@ -3111,6 +3107,9 @@ pub struct RenderStartArgs {
     /// Copy the completed WAV to this path without replacing an existing file; missing parent directories are created.
     #[arg(long = "output", short = 'o')]
     pub output_path: Option<PathBuf>,
+    /// Render the song without the linked Score's changes when they cannot be reflected, and report the reason in the result's `warnings` instead of failing.
+    #[arg(long)]
+    pub allow_stale_score: bool,
 }
 
 #[derive(Debug, Args)]
@@ -3124,24 +3123,14 @@ pub struct RenderStemsArgs {
     /// Tracks to render, comma-separated or repeated; cannot be combined with --all-tracks.
     #[arg(long, visible_alias = "track-ids", value_delimiter = ',')]
     pub track_id: Vec<TrackId>,
-    /// Render range: `entire-arrangement` (default) or `loop-range`; supplying --start and --end switches to a time-selection render.
-    #[arg(long, default_value = "entire-arrangement", value_parser = ["entire-arrangement", "loop-range"])]
-    pub range: String,
-    /// Time-selection start as an arrangement-absolute musical position; must be provided together with --end.
-    #[arg(long)]
-    pub start: Option<String>,
-    /// Time-selection end as an arrangement-absolute musical position; must be provided together with --start.
-    #[arg(long)]
-    pub end: Option<String>,
-    /// Score section name to render; requires --occurrence and cannot be combined with --start, --end, or --range loop-range.
-    #[arg(long)]
-    pub section: Option<String>,
-    /// One-based occurrence of --section among Score regions with the same name.
-    #[arg(long)]
-    pub occurrence: Option<u32>,
+    #[command(flatten)]
+    pub range: RenderRangeArgs,
     /// Copy completed stem WAVs and `render.json` to this directory without replacing files.
     #[arg(long = "output", short = 'o')]
     pub output_directory: Option<PathBuf>,
+    /// Render the song without the linked Score's changes when they cannot be reflected, and report the reason in the result's `warnings` instead of failing.
+    #[arg(long)]
+    pub allow_stale_score: bool,
 }
 
 #[derive(Debug, Args)]
@@ -3158,9 +3147,14 @@ pub struct RenderRemixArgs {
     /// Balance from -1 to 1 for a Track, applied to its already panned stem, comma-separated or repeated.
     #[arg(long = "pan", value_name = "TRACK_ID=PAN", value_delimiter = ',')]
     pub pans: Vec<String>,
+    #[command(flatten)]
+    pub range: RenderRangeArgs,
     /// Copy the completed WAV to this path without replacing an existing file; missing parent directories are created.
     #[arg(long = "output", short = 'o')]
     pub output_path: Option<PathBuf>,
+    /// Render the song without the linked Score's changes when they cannot be reflected, and report the reason in the result's `warnings` instead of failing.
+    #[arg(long)]
+    pub allow_stale_score: bool,
 }
 
 #[derive(Debug, Args)]
@@ -3198,24 +3192,14 @@ pub struct RenderCaptureArgs {
     /// Record the gain reduction of every active effect that reports it, to find where dynamics work too hard or not at all; cannot be combined with --gain-reduction.
     #[arg(long)]
     pub all_gain_reductions: bool,
-    /// Render the entire arrangement or the enabled loop range.
-    #[arg(long, default_value = "entire-arrangement", value_parser = ["entire-arrangement", "loop-range"])]
-    pub range: String,
-    /// Inclusive time-selection start in bar:beat notation; requires --end.
-    #[arg(long)]
-    pub start: Option<String>,
-    /// Exclusive time-selection end in bar:beat notation; requires --start.
-    #[arg(long)]
-    pub end: Option<String>,
-    /// Score section name to capture; requires --occurrence and cannot be combined with --start, --end, or --range loop-range.
-    #[arg(long)]
-    pub section: Option<String>,
-    /// One-based occurrence of --section among Score regions with the same name.
-    #[arg(long)]
-    pub occurrence: Option<u32>,
+    #[command(flatten)]
+    pub range: RenderRangeArgs,
     /// Copy the completed files and `render.json` to this directory, creating it when missing and never replacing files.
     #[arg(long = "output", short = 'o')]
     pub output_directory: Option<PathBuf>,
+    /// Render the song without the linked Score's changes when they cannot be reflected, and report the reason in the result's `warnings` instead of failing.
+    #[arg(long)]
+    pub allow_stale_score: bool,
 }
 
 #[derive(Debug, Args)]
@@ -4107,14 +4091,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 Project::ProjectExportEvents(ProjectExportEventsParams {
                     path: args.path,
                     track_id: args.track_id,
-                    range: render_range(
-                        args.range,
-                        args.start,
-                        args.end,
-                        args.section,
-                        args.occurrence,
-                        "/range",
-                    )?,
+                    range: render_range(args.range, "/range")?.unwrap_or_default(),
                     sample_rate: args.sample_rate,
                 })
                 .into()
@@ -4573,17 +4550,11 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                     all_buses: args.all_buses,
                     gain_reduction: args.gain_reduction,
                     all_gain_reductions: args.all_gain_reductions,
-                    range: render_range(
-                        args.range,
-                        args.start,
-                        args.end,
-                        args.section,
-                        args.occurrence,
-                        "/range",
-                    )?,
+                    range: render_range(args.range, "/range")?.unwrap_or_default(),
                     output_directory: args
                         .output_directory
                         .map(|path| path.to_string_lossy().into_owned()),
+                    allow_stale_score: args.allow_stale_score,
                 })
                 .into()
             }
@@ -4694,14 +4665,7 @@ fn range(args: RangeArgs) -> Result<RangeParams, CommandDecodeError> {
 }
 
 fn render_start(args: RenderStartArgs) -> Result<ControlCommand, RequestError> {
-    let range = render_range(
-        args.range,
-        args.start,
-        args.end,
-        args.section,
-        args.occurrence,
-        "/options/range",
-    )?;
+    let range = render_range(args.range, "/options/range")?.unwrap_or_default();
     Ok(Runtime::RenderStart(RenderStartParams {
         options: Some(RenderOptions {
             range,
@@ -4712,6 +4676,7 @@ fn render_start(args: RenderStartArgs) -> Result<ControlCommand, RequestError> {
                 .output_path
                 .map(|path| path.to_string_lossy().into_owned()),
         }),
+        allow_stale_score: args.allow_stale_score,
     })
     .into())
 }
@@ -4731,17 +4696,11 @@ fn render_stems(args: RenderStemsArgs) -> Result<ControlCommand, RequestError> {
     Ok(Runtime::RenderStems(RenderStemsParams {
         all_tracks: args.all_tracks,
         track_ids: args.track_id,
-        range: render_range(
-            args.range,
-            args.start,
-            args.end,
-            args.section,
-            args.occurrence,
-            "/range",
-        )?,
+        range: render_range(args.range, "/range")?.unwrap_or_default(),
         output_directory: args
             .output_directory
             .map(|path| path.to_string_lossy().into_owned()),
+        allow_stale_score: args.allow_stale_score,
     })
     .into())
 }
@@ -4787,9 +4746,11 @@ fn render_remix(args: RenderRemixArgs) -> Result<ControlCommand, RequestError> {
     Ok(Runtime::RenderRemix(RenderRemixParams {
         render_id: args.render_id,
         tracks,
+        range: render_range(args.range, "/range")?,
         output_path: args
             .output_path
             .map(|path| path.to_string_lossy().into_owned()),
+        allow_stale_score: args.allow_stale_score,
     })
     .into())
 }
@@ -4818,14 +4779,15 @@ fn level_source(source: &str) -> Result<LevelSource, String> {
     }
 }
 
-fn render_range(
-    range: String,
-    start: Option<String>,
-    end: Option<String>,
-    section: Option<String>,
-    occurrence: Option<u32>,
-    pointer: &str,
-) -> Result<RenderRange, RequestError> {
+/// Returns the range the options select, or `None` when no range option is given.
+fn render_range(args: RenderRangeArgs, pointer: &str) -> Result<Option<RenderRange>, RequestError> {
+    let RenderRangeArgs {
+        range,
+        start,
+        end,
+        section,
+        occurrence,
+    } = args;
     let has_start = start.is_some();
     let has_end = end.is_some();
     if has_start != has_end {
@@ -4835,7 +4797,7 @@ fn render_range(
         return Err("--section and --occurrence must be provided together".into());
     }
     if let (Some(section), Some(occurrence)) = (section, occurrence) {
-        if range == "loop-range" {
+        if range.as_deref() == Some("loop-range") {
             return Err("--range loop-range cannot be combined with --section".into());
         }
         if has_start || has_end {
@@ -4847,25 +4809,30 @@ fn render_range(
         if occurrence == 0 {
             return Err("--occurrence must be positive".into());
         }
-        return Ok(RenderRange::Section {
+        return Ok(Some(RenderRange::Section {
             name: section,
             occurrence,
-        });
+        }));
     }
-    Ok(match (range.as_str(), start, end) {
-        ("entire-arrangement", None, None) => RenderRange::EntireArrangement,
-        ("loop-range", None, None) => RenderRange::LoopRange,
-        ("entire-arrangement", Some(start), Some(end)) => RenderRange::TimeSelection {
-            start: text(&format!("{pointer}/start"), start)?,
-            end: text(&format!("{pointer}/end"), end)?,
-        },
-        ("loop-range", _, _) => {
+    Ok(match (range.as_deref(), start, end) {
+        (None, None, None) => None,
+        (Some("entire-arrangement"), None, None) => Some(RenderRange::EntireArrangement),
+        (Some("loop-range"), None, None) => Some(RenderRange::LoopRange),
+        (None | Some("entire-arrangement"), Some(start), Some(end)) => {
+            Some(RenderRange::TimeSelection {
+                start: text(&format!("{pointer}/start"), start)?,
+                end: text(&format!("{pointer}/end"), end)?,
+            })
+        }
+        (Some("loop-range"), _, _) => {
             return Err("--range loop-range cannot be combined with --start or --end".into());
         }
         (other, _, _) => {
-            return Err(
-                format!("--range must be entire-arrangement or loop-range (got {other})").into(),
-            );
+            return Err(format!(
+                "--range must be entire-arrangement or loop-range (got {})",
+                other.unwrap_or_default()
+            )
+            .into());
         }
     })
 }
@@ -5554,12 +5521,14 @@ mod tests {
                 "9:1",
                 "--end",
                 "13:1",
+                "--allow-stale-score",
             ])
             .unwrap(),
         );
 
         assert_eq!(command.name, "render.stems");
         assert_eq!(command.params["allTracks"], false);
+        assert_eq!(command.params["allowStaleScore"], true);
         assert_eq!(command.params["trackIds"], json!(["track:1", "track:2"]));
         assert_eq!(command.params["range"]["kind"], "timeSelection");
         assert_eq!(command.params["range"]["start"], "9:1");
@@ -5695,6 +5664,10 @@ mod tests {
             "bass=-2.5,lead=1",
             "--pan",
             "lead=-0.3",
+            "--start",
+            "33:1",
+            "--end",
+            "37:1",
         ];
 
         // Act
@@ -5710,9 +5683,14 @@ mod tests {
                 {"trackId": "lead", "gainDb": 1.0, "pan": -0.3},
             ])
         );
+        assert_eq!(
+            remix.params["range"],
+            json!({"kind": "timeSelection", "start": "33:1", "end": "37:1"})
+        );
         let unchanged = ["riffra", "render", "remix", "--render-id", "render-1-a"];
         let unchanged = wire(Cli::try_parse_from(unchanged).unwrap());
         assert_eq!(unchanged.params["tracks"], json!([]));
+        assert_eq!(unchanged.params["range"], json!(null));
     }
 
     #[test]

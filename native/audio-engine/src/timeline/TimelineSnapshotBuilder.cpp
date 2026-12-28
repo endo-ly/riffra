@@ -1038,25 +1038,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         std::unique(prepared->timebaseChangeSamples.begin(), prepared->timebaseChangeSamples.end()),
         prepared->timebaseChangeSamples.end());
     prepared->mixEndSample =
-        prepared->timebase.tickToSample(graph.musicalEndTick, outputSampleRate);
-    for (const auto& track : prepared->tracks) {
-        for (const auto& clip : track->clips)
-            prepared->mixEndSample =
-                std::max(prepared->mixEndSample, clip->startSample + clip->durationSamples);
-    }
-    for (const auto& track : graph.tracks)
-        for (const auto& clip : track.midiClips) {
-            const auto end = prepared->timebase.tickToSample(clip.startTick + clip.durationTicks,
-                                                             outputSampleRate);
-            prepared->mixEndSample = std::max(prepared->mixEndSample, end);
-            for (const auto& event : clip.instrumentControlEvents)
-                if (event.tick == clip.durationTicks)
-                    prepared->mixEndSample = std::max(prepared->mixEndSample, end + 1);
-            for (const auto& note : clip.notes)
-                if (note.startTick + note.durationTicks == clip.durationTicks)
-                    prepared->mixEndSample = std::max(prepared->mixEndSample, end + 1);
-        }
-    prepared->mixEndSample +=
+        prepared->timebase.tickToSample(graph.musicalEndTick, outputSampleRate) +
         static_cast<std::int64_t>(std::llround(graph.tailSeconds * outputSampleRate));
     prepared->fadeOutSamples =
         static_cast<std::int64_t>(std::llround(graph.fadeOutSeconds * outputSampleRate));

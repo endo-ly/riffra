@@ -1,11 +1,14 @@
 use super::HostState;
 use super::control::audio_error;
+use super::score_watch::{Verdict, failure_diagnostics, unreadable_score};
 use crate::projects;
 use riffra_api::output::{HistoryDiff, ProjectActivationResult, ProjectState, ScoreRebuild};
 use riffra_api::{ControlOutput, ProjectCommand};
 use riffra_control::{ErrorCode, ProtocolError};
 use riffra_core::{CanonicalState, CommitSource, CreativeSession, Origin};
 use riffra_score::instrument::InstrumentDefinitions;
+use riffra_score::score_yaml::import::ScoreOutcome;
+use riffra_score::score_yaml::inputs::ScoreInputs;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -121,12 +124,7 @@ pub(super) fn dispatch(
             )
             .map_err(|error| command_error(error.message).with_details(error.details))?;
             if imported.source_changed() {
-                let path = imported
-                    .session
-                    .score_source
-                    .as_ref()
-                    .and_then(|source| source.path.clone());
-                return Err(score_source_changed(path));
+                return Err(score_source_changed(score_path(&imported.session)));
             }
             let summary = state
                 .project_store
@@ -138,6 +136,9 @@ pub(super) fn dispatch(
                 .map_err(|error| command_error(error.to_string()))?;
             let result = activate_project(state, writer, &summary.project_id);
             if result.is_ok() {
+                if let Some(path) = score_path(&imported.session) {
+                    state.set_reflected_score(&summary.project_id, path, imported.inputs().clone());
+                }
                 imported.retain();
             } else if let Err(error) = state.project_store.delete(&summary.project_id) {
                 tracing::warn!(%error, "score project cleanup failed");
@@ -162,6 +163,11 @@ pub(super) fn dispatch(
                 .map_err(|error| command_error(error.to_string()))?;
             let (mutation, restored) =
                 state.finalize_commit(restored, super::control::PublishOptions::RUNTIME);
+            state.set_reflected_score(
+                &canonical.project_id,
+                &restored.restore.path,
+                restored.inputs,
+            );
             state.set_score_sync(super::state::score_sync_of(
                 &canonical,
                 restored.diagnostics,
@@ -244,7 +250,7 @@ pub(super) fn dispatch_staged(
             Ok((ControlOutput::ScoreRebuild(result.clone()), result.sequence))
         }
         ProjectCommand::ProjectExportScore(params) => {
-            if params.link && linked(&current.session) {
+            if params.link && score_path(&current.session).is_some() {
                 return Err(
                     command_error("the active Project is already linked to a Score file")
                         .with_details(serde_json::json!({
@@ -300,19 +306,22 @@ pub(super) fn dispatch_staged(
                 sequence,
             ))
         }
-        ProjectCommand::ProjectExportVisual(params) => Ok((
-            ControlOutput::VisualExport(
-                riffra_score::visual::export(
-                    &current.session,
-                    &current.work,
-                    &state.showcase_resources_root,
-                    &instrument_definitions(state),
-                    &params,
-                )
-                .map_err(command_error)?,
-            ),
-            current.sequence,
-        )),
+        ProjectCommand::ProjectExportVisual(params) => {
+            let song = ensure_score_reflected(state, &current.project_id, false)?.canonical;
+            Ok((
+                ControlOutput::VisualExport(
+                    riffra_score::visual::export(
+                        &song.session,
+                        &song.work,
+                        &state.showcase_resources_root,
+                        &instrument_definitions(state),
+                        &params,
+                    )
+                    .map_err(command_error)?,
+                ),
+                song.sequence,
+            ))
+        }
         ProjectCommand::ProjectExportEvents(params) => Ok((
             ControlOutput::EventsExport(
                 projects::export_events(
@@ -406,6 +415,7 @@ fn activate_project(
         .project_store
         .write_workspace(project_id)
         .map_err(|error| command_error(error.to_string()))?;
+    state.forget_reflected_score();
     writer.replace(next);
     let snapshot = state.project.read();
     let sequence = snapshot.canonical.sequence;
@@ -504,7 +514,7 @@ fn canonical_still_is(state: &HostState, expected: &CanonicalState) -> bool {
         && current.canonical.sequence == expected.sequence
 }
 
-fn score_source_changed(path: Option<String>) -> ProtocolError {
+fn score_source_changed(path: Option<&str>) -> ProtocolError {
     ProtocolError::new(
         ErrorCode::Conflict,
         "the linked Score file changed before it could be applied",
@@ -519,7 +529,7 @@ fn score_source_changed(path: Option<String>) -> ProtocolError {
 fn restore_source_changed(
     state: &HostState,
     previous: &CanonicalState,
-    path: Option<String>,
+    path: Option<&str>,
 ) -> ProtocolError {
     if !canonical_still_is(state, previous) {
         return score_source_changed(path);
@@ -569,6 +579,102 @@ impl<'a> ScoreWrite<'_, 'a> {
     }
 }
 
+/// The song one render or visual export plays.
+pub(super) struct RenderSong {
+    pub(super) canonical: CanonicalState,
+    /// What the song leaves out of its linked Score.
+    pub(super) warnings: Vec<String>,
+}
+
+/// Reflects the linked Score file and returns the song to render or export.
+///
+/// Any rebuild of the Score watcher finishes first. The files are compared
+/// again after each rebuild, so the returned song holds what they had when no
+/// newer save was found.
+///
+/// # Errors
+/// Fails when the Project was switched, or when the Score could not be
+/// reflected and `allow_stale` does not accept the song without it.
+pub(super) fn ensure_score_reflected(
+    state: &HostState,
+    project_id: &str,
+    allow_stale: bool,
+) -> Result<RenderSong, ProtocolError> {
+    let _rebuild = state
+        .score_rebuild
+        .lock()
+        .expect("Score rebuild lock was poisoned");
+    let mut attempts = 0;
+    loop {
+        let snapshot = state.project.read();
+        let current = &snapshot.canonical;
+        if current.project_id != project_id {
+            return Err(ProtocolError::project_conflict(
+                project_id,
+                &current.project_id,
+            ));
+        }
+        let path = score_path(&current.session).unwrap_or_default();
+        let song = |warnings| RenderSong {
+            canonical: current.clone(),
+            warnings,
+        };
+        let error = match state.judge_score(&snapshot) {
+            Verdict::Unlinked | Verdict::Synced | Verdict::Unreflected => {
+                return Ok(song(Vec::new()));
+            }
+            Verdict::Held => {
+                return Ok(song(vec![format!(
+                    "changes to the Score file are not included because the Project also has changes the file does not have: {path}"
+                )]));
+            }
+            Verdict::Failed => command_error(unreadable_score(path)),
+            Verdict::Changed if attempts == SCORE_REBUILD_ATTEMPTS => {
+                score_source_changed(Some(path))
+            }
+            Verdict::Changed => {
+                attempts += 1;
+                let source = CommitSource::new(Origin::ScoreFile, "score.rebuild");
+                let mut write = staged_score_write(state, source, current);
+                match rebuild_score_for(state, &mut write, current, &linked_file(), false, None) {
+                    Ok(_) => continue,
+                    Err(error) if overtaken(state, current, &error) => continue,
+                    Err(error) => error,
+                }
+            }
+        };
+        if allow_stale {
+            return Ok(song(vec![format!(
+                "changes to the Score file are not included because they could not be reflected: {}",
+                error.message
+            )]));
+        }
+        return Err(ProtocolError::new(
+            ErrorCode::CommandFailed,
+            format!("the linked Score file is not reflected: {}", error.message),
+        )
+        .with_details(serde_json::json!({
+            "domain": "score",
+            "reason": "scoreNotReflected",
+            "path": path,
+            "diagnostics": failure_diagnostics(&error),
+        })));
+    }
+}
+
+/// Whether another commit or a newly saved file invalidated a rebuild.
+fn overtaken(state: &HostState, prepared: &CanonicalState, error: &ProtocolError) -> bool {
+    error.code == ErrorCode::Conflict || !canonical_still_is(state, prepared)
+}
+
+/// Parameters that rebuild from the linked file as it is linked.
+fn linked_file() -> riffra_api::params::ProjectRebuildScoreParams {
+    riffra_api::params::ProjectRebuildScoreParams {
+        path: None,
+        bindings: BTreeMap::new(),
+    }
+}
+
 /// Rebuilds the active Project after any rebuild of the Score watcher finished.
 ///
 /// A rebuild is prepared against a published snapshot, so another commit or a
@@ -599,8 +705,7 @@ fn rebuild_active_score(
             Ok(rebuild) => return Ok(rebuild),
             Err(error) => error,
         };
-        let overtaken = error.code == ErrorCode::Conflict || !canonical_still_is(state, current);
-        if !overtaken || attempt == SCORE_REBUILD_ATTEMPTS {
+        if !overtaken(state, current, &error) || attempt == SCORE_REBUILD_ATTEMPTS {
             return Err(error);
         }
         tracing::debug!(%error.message, attempt, "Score rebuild was overtaken and starts over");
@@ -628,9 +733,38 @@ fn rebuild_score_for(
     link: bool,
     linked: Option<&CreativeSession>,
 ) -> Result<ScoreRebuild, ProtocolError> {
-    ensure_recording_idle(state)?;
     let previous = linked.unwrap_or(&current.session);
-    let mut rebuilt = if link {
+    let rebuilt = prepare_score(state, previous, params, link).map_err(|failure| *failure.error)?;
+    accept_score(state, write, current, rebuilt, link)
+}
+
+/// A Score that could not be reflected and the files read until it failed.
+pub(super) struct ScoreFailure {
+    pub(super) error: Box<ProtocolError>,
+    pub(super) inputs: ScoreInputs,
+}
+
+impl From<ProtocolError> for ScoreFailure {
+    fn from(error: ProtocolError) -> Self {
+        Self {
+            error: error.into(),
+            inputs: ScoreInputs::default(),
+        }
+    }
+}
+
+/// Builds the candidate a Score file describes without changing the Project.
+fn prepare_score(
+    state: &HostState,
+    previous: &CreativeSession,
+    params: &riffra_api::params::ProjectRebuildScoreParams,
+    link: bool,
+) -> Result<ScoreOutcome, ScoreFailure> {
+    ensure_recording_idle(state)?;
+    let refused = |error: riffra_score::score_yaml::import::ImportError| {
+        command_error(error.message).with_details(error.details)
+    };
+    if link {
         riffra_score::score_yaml::import::link(
             previous,
             params.path.as_deref().expect("linking names a Score file"),
@@ -639,6 +773,7 @@ fn rebuild_score_for(
             &state.binaries.engine,
             &state.binaries.sonalloy,
         )
+        .map_err(|error| refused(error).into())
     } else {
         riffra_score::score_yaml::import::rebuild(
             previous,
@@ -649,13 +784,31 @@ fn rebuild_score_for(
             &state.binaries.engine,
             &state.binaries.sonalloy,
         )
+        .map_err(|failure| ScoreFailure {
+            error: refused(failure.error).into(),
+            inputs: failure.inputs,
+        })
     }
-    .map_err(|error| command_error(error.message).with_details(error.details))?;
-    let path = rebuilt
-        .session
-        .score_source
-        .as_ref()
-        .and_then(|source| source.path.clone());
+}
+
+/// Commits a prepared Score candidate and publishes the synchronized state.
+fn accept_score(
+    state: &HostState,
+    write: &mut ScoreWrite<'_, '_>,
+    current: &CanonicalState,
+    mut rebuilt: ScoreOutcome,
+    link: bool,
+) -> Result<ScoreRebuild, ProtocolError> {
+    let path = score_path(&rebuilt.session).map(str::to_owned);
+    if rebuilt.source_changed() {
+        return Err(score_source_changed(path.as_deref()));
+    }
+    let inputs = rebuilt.inputs().clone();
+    let keep_inputs = || {
+        if let Some(path) = &path {
+            state.set_reflected_score(&current.project_id, path, inputs.clone());
+        }
+    };
     let changed = rebuilt.changed;
     let yaml_changed = rebuilt.yaml_changed;
     let link_changed = rebuilt.link_changed;
@@ -672,6 +825,7 @@ fn rebuild_score_for(
     };
     let committed = match rebuilt.candidate(&current.session) {
         None if current.history.score_base.as_ref() == Some(&current.history.head) => {
+            keep_inputs();
             state.set_score_sync(super::state::score_sync_of(current, diagnostics.clone()));
             state.notify_score_watch();
             return Ok(result(current.sequence, None));
@@ -679,12 +833,10 @@ fn rebuild_score_for(
         None => write.commit(|writer| {
             writer
                 .commit(|mut app| app.adopt_head_as_score_base())
+                .inspect(|_| keep_inputs())
                 .map_err(|error| command_error(error.to_string()))
         })?,
         Some(candidate) => {
-            if rebuilt.source_changed() {
-                return Err(score_source_changed(path.clone()));
-            }
             let key = project_projection_key(current.sequence, &candidate);
             state.discard_pending_plugin_observations()?;
             state
@@ -704,7 +856,7 @@ fn rebuild_score_for(
                     return Err(rebuild_failure(state, current, error));
                 }
                 if rebuilt.source_changed() {
-                    return Err(restore_source_changed(state, current, path));
+                    return Err(restore_source_changed(state, current, path.as_deref()));
                 }
             }
             let action = if link { "score.link" } else { "score.rebuild" };
@@ -718,6 +870,7 @@ fn rebuild_score_for(
                 }
                 writer
                     .commit(|mut app| app.commit_score(candidate, action))
+                    .inspect(|_| keep_inputs())
                     .map_err(|error| command_error(error.to_string()))
             }) {
                 Ok(committed) => committed,
@@ -745,24 +898,29 @@ fn rebuild_score_for(
 }
 
 /// Rebuilds the active Project from its linked Score file.
+///
+/// # Errors
+/// Returns the failure with the files read until then, whose change makes
+/// another attempt worthwhile.
 pub(super) fn synchronize_score(
     state: &HostState,
     writer: &mut riffra_host::open_project::ProjectWriter<'_>,
-) -> Result<(), ProtocolError> {
+) -> Result<(), ScoreFailure> {
     let current = writer.project().core.canonical_state();
-    let mut write = ScoreWrite::Held(writer);
-    rebuild_score_for(
+    let rebuilt = prepare_score(state, &current.session, &linked_file(), false)?;
+    let inputs = rebuilt.inputs().clone();
+    accept_score(
         state,
-        &mut write,
+        &mut ScoreWrite::Held(writer),
         &current,
-        &riffra_api::params::ProjectRebuildScoreParams {
-            path: None,
-            bindings: BTreeMap::new(),
-        },
+        rebuilt,
         false,
-        None,
-    )?;
-    Ok(())
+    )
+    .map(drop)
+    .map_err(|error| ScoreFailure {
+        error: error.into(),
+        inputs,
+    })
 }
 
 fn ensure_recording_idle(state: &HostState) -> Result<(), ProtocolError> {
@@ -814,12 +972,9 @@ fn project_runtime_projection_error(error: riffra_engine::RuntimeError) -> Proto
     }))
 }
 
-/// Reports whether the Project's canonical Score file is linked.
-fn linked(session: &CreativeSession) -> bool {
-    session
-        .score_source
-        .as_ref()
-        .is_some_and(|source| source.path.is_some())
+/// Returns the path of the Score file the Project is linked to.
+fn score_path(session: &CreativeSession) -> Option<&str> {
+    session.score_source.as_ref()?.path.as_deref()
 }
 
 fn export_error(error: riffra_score::score_yaml::export::ExportError) -> ProtocolError {
@@ -1693,6 +1848,62 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
             .unwrap(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_render_plays_the_files_saved_just_before_it_or_reports_why_not() {
+        // Arrange
+        let (host, data_root) = open_safe_host("render-reflected-score");
+        drop(host.score_watch.lock().unwrap().take());
+        register_bass_plugin(&data_root);
+        write_bass_state(&data_root, None);
+        let score = data_root.join("linked.score.yaml");
+        std::fs::write(&score, linked_score_with_state("1", "bass-state.json")).unwrap();
+        let project_id = || host.bootstrap().unwrap().project_state.active_project_id;
+        let request = |command: &str, params| {
+            host.dispatch_control(
+                ControlRequest::new("render-score-test", RequestOrigin::Agent, command, params)
+                    .with_expected_project_id(project_id()),
+            )
+        };
+        assert!(request("project.import-score", json!({"path": score})).ok);
+        let imported = host.canonical_state().unwrap().sequence;
+        std::fs::write(data_root.join("bass-state.json"), "broken").unwrap();
+
+        // Act
+        let refused = request("render.start", json!({}));
+        let rendering = host.state.jobs.rendering();
+        let accepted = request("render.start", json!({"allowStaleScore": true}));
+        write_bass_state(&data_root, Some("c3RhdGU="));
+        let reflected = request("render.start", json!({}));
+
+        // Assert
+        let details = refused.error.unwrap().details.unwrap();
+        assert_eq!(details["reason"], "scoreNotReflected");
+        assert!(
+            details["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("bass-state.json")
+        );
+        assert!(!rendering);
+        assert!(accepted.ok, "{:?}", accepted.error);
+        assert_eq!(accepted.sequence, Some(imported));
+        assert!(reflected.ok, "{:?}", reflected.error);
+        assert_eq!(reflected.sequence, Some(imported + 1));
+
+        // Act: the Project and the file both change
+        assert!(request("track.add", json!({"name": "Own", "kind": "audio"})).ok);
+        std::fs::write(&score, linked_score_with_state("2", "bass-state.json")).unwrap();
+        let edited = host.canonical_state().unwrap();
+        let held = super::ensure_score_reflected(&host.state, &edited.project_id, false).unwrap();
+
+        // Assert
+        assert_eq!(held.canonical, edited);
+        assert_eq!(held.warnings.len(), 1);
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
     }
 
     #[test]

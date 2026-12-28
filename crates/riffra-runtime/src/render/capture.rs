@@ -1,6 +1,6 @@
 //! Observation points of a capture, resolved against the canonical arrangement.
 
-use super::{processing_bus_ids, processing_track_ids_with_required};
+use super::signal_path::{SignalPath, SignalTarget, signal_path};
 use riffra_api::params::{CaptureTarget, RenderCaptureParams};
 use riffra_core::{
     Arrangement, CreativeSession, DeviceId, EffectDevice, EffectOwner, InternalEffectCatalog,
@@ -17,9 +17,27 @@ pub(super) struct ResolvedCapture {
 }
 
 impl ResolvedCapture {
-    /// Tracks that must be processed even when the mix does not hear them.
-    pub(super) fn required_tracks(&self) -> Vec<TrackId> {
-        required_tracks(&self.targets)
+    /// Channels that own the observation points.
+    pub(super) fn signal_targets(&self, arrangement: &Arrangement) -> Vec<SignalTarget> {
+        let effect_owner = |device_id: &DeviceId| {
+            arrangement
+                .device_owner(device_id)
+                .expect("a resolved capture observes existing effects")
+                .into()
+        };
+        self.targets
+            .iter()
+            .map(|target| match target {
+                CaptureTarget::Track { id } | CaptureTarget::TrackSource { id } => {
+                    SignalTarget::Track(id.clone())
+                }
+                CaptureTarget::Bus { id } => SignalTarget::Bus(id.clone()),
+                CaptureTarget::Master => SignalTarget::Master,
+                CaptureTarget::EffectInput { device_id }
+                | CaptureTarget::EffectOutput { device_id } => effect_owner(device_id),
+            })
+            .chain(self.gain_reductions.iter().map(effect_owner))
+            .collect()
     }
 
     /// Effects that must be present in the executed graph.
@@ -38,44 +56,39 @@ impl ResolvedCapture {
     }
 }
 
-fn required_tracks(targets: &[CaptureTarget]) -> Vec<TrackId> {
-    targets
+fn require_processed(
+    arrangement: &Arrangement,
+    processed: &SignalPath,
+    owner: EffectOwner,
+) -> Result<(), String> {
+    if processed.contains(&owner.clone().into()) {
+        return Ok(());
+    }
+    Err(format!(
+        "'{}' is not processed in this render: it is muted, outside the solo, or has no input",
+        owner_name(arrangement, &owner)
+    ))
+}
+
+/// Channels the mix hears, together with the Tracks captured regardless of mute and solo.
+fn processed_channels(
+    session: &CreativeSession,
+    work: &WorkState,
+    targets: &[CaptureTarget],
+) -> SignalPath {
+    let channels = targets
         .iter()
         .filter_map(|target| match target {
-            CaptureTarget::Track { id } => Some(id.clone()),
+            CaptureTarget::Track { id } => Some(SignalTarget::Track(id.clone())),
             CaptureTarget::TrackSource { .. }
             | CaptureTarget::Bus { .. }
             | CaptureTarget::Master
             | CaptureTarget::EffectInput { .. }
             | CaptureTarget::EffectOutput { .. } => None,
         })
-        .collect()
-}
-
-/// Channels whose instrument and effects the capture render executes.
-struct ProcessedChannels {
-    tracks: BTreeSet<TrackId>,
-    buses: BTreeSet<String>,
-}
-
-impl ProcessedChannels {
-    fn contains(&self, owner: &EffectOwner) -> bool {
-        match owner {
-            EffectOwner::Track { id } => self.tracks.contains(id),
-            EffectOwner::Bus { id } => self.buses.contains(id),
-            EffectOwner::Master => true,
-        }
-    }
-
-    fn require(&self, arrangement: &Arrangement, owner: &EffectOwner) -> Result<(), String> {
-        if self.contains(owner) {
-            return Ok(());
-        }
-        Err(format!(
-            "'{}' is not processed in this render: it is muted, outside the solo, or has no input",
-            owner_name(arrangement, owner)
-        ))
-    }
+        .chain([SignalTarget::Master])
+        .collect::<Vec<_>>();
+    signal_path(session, work, &channels)
 }
 
 /// Expands and validates every requested observation point.
@@ -123,11 +136,7 @@ pub(super) fn resolve_capture(
         return Err("capture requires at least one target".into());
     }
 
-    let tracks = processing_track_ids_with_required(session, work, &required_tracks(&targets));
-    let processed = ProcessedChannels {
-        buses: processing_bus_ids(session, work, &tracks),
-        tracks,
-    };
+    let processed = processed_channels(session, work, &targets);
     let mut seen = BTreeSet::new();
     for target in &targets {
         if !seen.insert(target) {
@@ -144,14 +153,18 @@ pub(super) fn resolve_capture(
 
 fn validate_target(
     arrangement: &Arrangement,
-    processed: &ProcessedChannels,
+    processed: &SignalPath,
     target: &CaptureTarget,
 ) -> Result<(), String> {
     match target {
         CaptureTarget::Track { id } => require_track(arrangement, id),
         CaptureTarget::TrackSource { id } => {
             require_track(arrangement, id)?;
-            processed.require(arrangement, &EffectOwner::Track { id: id.clone() })
+            require_processed(
+                arrangement,
+                processed,
+                EffectOwner::Track { id: id.clone() },
+            )
         }
         CaptureTarget::Bus { id } => {
             if arrangement.mixer.buses.iter().any(|bus| bus.id == *id) {
@@ -165,7 +178,7 @@ fn validate_target(
         CaptureTarget::Master => Ok(()),
         CaptureTarget::EffectInput { device_id } | CaptureTarget::EffectOutput { device_id } => {
             let (owner, _) = find_effect(arrangement, device_id)?;
-            processed.require(arrangement, &owner)
+            require_processed(arrangement, processed, owner)
         }
     }
 }
@@ -180,7 +193,7 @@ fn require_track(arrangement: &Arrangement, id: &TrackId) -> Result<(), String> 
 
 fn resolve_gain_reductions(
     arrangement: &Arrangement,
-    processed: &ProcessedChannels,
+    processed: &SignalPath,
     params: &RenderCaptureParams,
 ) -> Result<Vec<DeviceId>, String> {
     if params.all_gain_reductions {
@@ -220,7 +233,7 @@ fn resolve_gain_reductions(
         if !seen.insert(id) {
             return Err("gain reduction devices must be unique".into());
         }
-        processed.require(arrangement, &owner)?;
+        require_processed(arrangement, processed, owner)?;
     }
     Ok(params.gain_reduction.clone())
 }
@@ -542,7 +555,7 @@ mod tests {
         work.track_mut(&"lead".try_into().unwrap()).solo = true;
         let request = params(serde_json::json!({
             "targets": [{"kind": "trackSource", "id": "other"}],
-            "gainReduction": ["other:comp"],
+            "gainReduction": ["lead-bus:comp"],
         }));
 
         // Act
@@ -551,5 +564,12 @@ mod tests {
         // Assert
         assert_eq!(resolved.targets, request.targets);
         assert_eq!(resolved.gain_reductions, request.gain_reduction);
+        assert_eq!(
+            resolved.signal_targets(&session.arrangement),
+            [
+                SignalTarget::Track("other".try_into().unwrap()),
+                SignalTarget::Bus("lead-bus".into()),
+            ]
+        );
     }
 }

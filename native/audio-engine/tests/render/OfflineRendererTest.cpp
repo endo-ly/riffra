@@ -22,10 +22,12 @@ struct ClockedRender final {
 
 ClockedRender renderRange(const ExecutionGraph& graph, juce::AudioFormatManager& formats,
                           const juce::File& destination, const std::uint64_t startTick,
-                          const std::uint64_t endTick, const RenderMode renderMode) {
+                          const std::uint64_t endTick, const RenderMode renderMode,
+                          const std::uint64_t processStartTick = 0) {
     OfflineRenderRequestSpec request;
     request.graph = graph;
     request.destination = destination.getFullPathName();
+    request.processStartTick = processStartTick;
     request.startTick = startTick;
     request.endTick = endTick;
     request.sampleRate = 48'000;
@@ -133,11 +135,11 @@ TEST(OfflineRendererTest, OfflineRendererReturnsIdenticalFrameCountWithAndWithou
     // Act
     const auto renderTo = [&](const ExecutionGraph& graph, const char* fileName) {
         const OfflineRenderRequestSpec request{
-            graph,  directory.get().getChildFile(fileName).getFullPathName(),
-            0,      960,
-            48'000, 512,
-            false,  0.0,
-            true};
+            graph, directory.get().getChildFile(fileName).getFullPathName(),
+            0,     0,
+            960,   48'000,
+            512,   false,
+            0.0,   true};
         const auto renderer = OfflineRenderer::prepare(request, formats, error);
         OfflineRenderer::Result result;
         const auto success = renderer != nullptr && renderer->render(formats, result, error);
@@ -174,11 +176,11 @@ TEST(OfflineRendererTest, OfflineRendererReturnsIdenticalFrameCountWithAndWithou
     const auto renderTo = [&](const ExecutionGraph& graph, const char* fileName,
                               OfflineRenderer::Result& result) {
         const OfflineRenderRequestSpec request{
-            graph,  directory.get().getChildFile(fileName).getFullPathName(),
-            0,      960,
-            48'000, 512,
-            false,  0.0,
-            true};
+            graph, directory.get().getChildFile(fileName).getFullPathName(),
+            0,     0,
+            960,   48'000,
+            512,   false,
+            0.0,   true};
         const auto renderer = OfflineRenderer::prepare(request, formats, error);
         return renderer != nullptr && renderer->render(formats, result, error);
     };
@@ -248,6 +250,36 @@ TEST(OfflineRendererTest, KeepsSamplesAboveFullScale) {
     EXPECT_NEAR(samples.getSample(0, 0), 2.0f, 1e-4f);
 }
 
+TEST(OfflineRendererTest, FadeOutEndsAtTheTailAfterTheSongEndWhateverTheClipsHold) {
+    // Arrange: the song ends at 50 ms and its tail at 100 ms, while the clip plays for 200 ms.
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    test::TemporaryDirectory directory;
+    const auto source = directory.get().getChildFile("source.wav");
+    const auto destination = directory.get().getChildFile("output.wav");
+    ASSERT_TRUE(writeFloatWave(source, std::vector<float>(9'600, 0.5f)));
+    auto graph = makeAudioClipSnapshot(source, 9'600).graph;
+    graph.musicalEndTick = 96;
+    graph.tailSeconds = 0.05;
+    graph.fadeOutSeconds = 0.05;
+
+    // Act
+    const auto rendered = renderRange(graph, formats, destination, 0, 288, RenderMode::offline);
+
+    // Assert
+    ASSERT_TRUE(rendered.rendered) << rendered.error;
+    const auto reader =
+        std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(destination));
+    ASSERT_NE(reader, nullptr);
+    juce::AudioBuffer<float> samples(2, 7'200);
+    ASSERT_TRUE(reader->read(&samples, 0, 7'200, 0, true, true));
+    const auto level = samples.getSample(0, 2'399);
+    EXPECT_GT(level, 0.1f);
+    EXPECT_NEAR(samples.getSample(0, 3'600), level * 0.5f, 1e-3f);
+    EXPECT_GT(samples.getSample(0, 4'790), 0.0f);
+    EXPECT_FLOAT_EQ(samples.getMagnitude(0, 4'799, 2'401), 0.0f);
+}
+
 TEST(OfflineRendererTest, FailsWithoutLeavingAFileWhenASampleIsNotFinite) {
     // Arrange
     juce::AudioFormatManager formats;
@@ -308,9 +340,8 @@ TEST(OfflineRendererTest, RealtimeRenderFollowsWallClockPace) {
 }
 
 TEST(OfflineRendererTest, RealtimeRenderOfALaterRangePacesFromItsFirstBlock) {
-    // Arrange: the range starts 0.5 seconds into the timeline and lasts 0.2 seconds. The engine
-    // processes the graph from the timeline start up to the end tick, so the whole 0.7 seconds
-    // paces; the later start position is not slept a second time.
+    // Arrange: the range starts 0.5 seconds into the timeline and lasts 0.2 seconds. Processing
+    // starts 0.1 seconds before the range.
     juce::ScopedJuceInitialiser_GUI initialiser;
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
@@ -320,13 +351,12 @@ TEST(OfflineRendererTest, RealtimeRenderOfALaterRangePacesFromItsFirstBlock) {
     // Act
     const auto render =
         renderRange(snapshot.graph, formats, directory.get().getChildFile("range.wav"), 960, 1'344,
-                    RenderMode::realtime);
+                    RenderMode::realtime, 768);
 
-    // Assert: pacing counts processed samples, not the timeline position, so the render takes
-    // about 0.7 seconds and never the extra 0.5 seconds of the start position.
+    // Assert: pacing counts the 0.3 processed seconds, not the timeline position.
     ASSERT_TRUE(render.rendered) << render.error;
-    EXPECT_GE(render.elapsed, std::chrono::milliseconds(700));
-    EXPECT_LT(render.elapsed, std::chrono::seconds(1));
+    EXPECT_GE(render.elapsed, std::chrono::milliseconds(300));
+    EXPECT_LT(render.elapsed, std::chrono::milliseconds(600));
     EXPECT_EQ(render.result.frames, 9'600u);
 }
 
@@ -393,18 +423,20 @@ TEST(OfflineRendererTest, WritesGainReductionAlignedWithTheCapturedAudio) {
         effects::test::nativeEffect("fx:limiter", limiter, effects::test::defaultValues(limiter)),
         fastCompressor()};
     juce::String error;
-    const auto render = [&](const std::uint32_t blockSize, TestCapture& capture) {
-        return renderTestCapture(graph, formats,
-                                 directory.get().getChildFile(juce::String(blockSize)), 99, 483,
+    const auto render = [&](const char* name, const std::uint32_t blockSize,
+                            const std::uint64_t processStartTick, TestCapture& capture) {
+        return renderTestCapture(graph, formats, directory.get().getChildFile(name), 99, 483,
                                  blockSize, {{OfflineCaptureKind::effectOutput, "fx:compressor"}},
-                                 {"fx:compressor"}, capture, error);
+                                 {"fx:compressor"}, capture, error, processStartTick);
     };
 
     // Act
     TestCapture small;
     TestCapture large;
-    ASSERT_TRUE(render(64, small)) << error;
-    ASSERT_TRUE(render(512, large)) << error;
+    TestCapture partway;
+    ASSERT_TRUE(render("small", 64, 0, small)) << error;
+    ASSERT_TRUE(render("large", 512, 0, large)) << error;
+    ASSERT_TRUE(render("partway", 512, 50, partway)) << error;
 
     // Assert
     const auto& trace = large.gainReductions.front();
@@ -424,13 +456,18 @@ TEST(OfflineRendererTest, WritesGainReductionAlignedWithTheCapturedAudio) {
     for (std::size_t hop = 0; hop < trace.peakDb.size(); ++hop) {
         EXPECT_NEAR(small.gainReductions.front().peakDb[hop], trace.peakDb[hop], 0.001);
         EXPECT_NEAR(small.gainReductions.front().averageDb[hop], trace.averageDb[hop], 0.001);
+        EXPECT_NEAR(partway.gainReductions.front().peakDb[hop], trace.peakDb[hop], 0.001);
+        EXPECT_NEAR(partway.gainReductions.front().averageDb[hop], trace.averageDb[hop], 0.001);
     }
+    ASSERT_EQ(partway.waves.front().size(), large.waves.front().size());
+    for (std::size_t frame = 0; frame < large.waves.front().size(); ++frame)
+        ASSERT_NEAR(partway.waves.front()[frame], large.waves.front()[frame], 0.0001f) << frame;
 
     // Act: the outputs of an earlier render are in the way.
-    const auto existing = directory.get().getChildFile("512");
+    const auto existing = directory.get().getChildFile("large");
     ASSERT_TRUE(existing.getChildFile("0.wav").deleteFile());
     TestCapture repeated;
-    const auto repeatedRender = render(512, repeated);
+    const auto repeatedRender = render("large", 512, 0, repeated);
 
     // Assert
     EXPECT_FALSE(repeatedRender);

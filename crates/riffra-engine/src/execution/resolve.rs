@@ -20,8 +20,12 @@ pub struct CachedInstrumentAudio {
     pub path: PathBuf,
     /// Sample rate of the cached WAV file.
     pub sample_rate: u32,
-    /// Sample frames in the cached WAV file.
-    pub frames: u64,
+    /// Timeline tick the audio starts playing at.
+    pub start_tick: u64,
+    /// Frame of the WAV file heard at `start_tick`.
+    pub source_start_frame: u64,
+    /// Frame of the WAV file playback ends before.
+    pub source_end_frame: u64,
 }
 
 /// External resources available to an execution-graph projection.
