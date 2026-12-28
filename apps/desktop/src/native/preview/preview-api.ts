@@ -72,7 +72,7 @@ const reads: BrowserPreviewReads = {
   },
   getHostConnectionState: async () => hostConnection,
   onHostConnectionChanged: async () => () => undefined,
-  getBrowserAccessState: async () => ({ revision: 0, access: { mode: 'off' } }),
+  getBrowserAccessState: async () => ({ revision: 0, port: 8447, access: { mode: 'off' } }),
   onBrowserAccessChanged: async () => () => undefined,
   onRuntimeStartupFinished: async () => () => undefined,
   checkForAppUpdate: async () => null,

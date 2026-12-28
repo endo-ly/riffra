@@ -586,6 +586,8 @@ export function createSessionActions(
 
   const applyBrowserAccess = (state: BrowserAccessState) =>
     store.dispatchHostEvent({ type: 'browserAccessChanged', state });
+  // Starting waits for this, so it never publishes on the port being replaced.
+  let portChange: Promise<unknown> = Promise.resolve();
   const browserAccess = {
     apply: applyBrowserAccess,
     async load() {
@@ -595,7 +597,22 @@ export function createSessionActions(
         notify.error('Browser access could not be loaded', { cause: error });
       }
     },
+    /** Resolves to whether the port was changed. */
+    setPort(port: number) {
+      const change = portChange.then(async () => {
+        try {
+          applyBrowserAccess(await api.setBrowserAccessPort(port));
+          return true;
+        } catch (error) {
+          notify.error('Browser access port could not be changed', { cause: error });
+          return false;
+        }
+      });
+      portChange = change;
+      return change;
+    },
     async start() {
+      await portChange;
       try {
         applyBrowserAccess(await api.startBrowserAccess());
       } catch (error) {

@@ -23,6 +23,25 @@
   font-size: var(--font-size-micro);
 }
 
+.portRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-micro);
+}
+
+.portInput {
+  composes: well from '@/shared/ui/controls.module.css';
+  width: 64px;
+  flex: 0 0 auto;
+  padding: 0 var(--space-2);
+  font-family: var(--font-family-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  appearance: textfield;
+}
+
 .urlRow {
   display: flex;
   align-items: center;

@@ -15,6 +15,7 @@
 
 mod asset;
 mod browser_access;
+mod child_process;
 mod host_commands;
 mod host_connection;
 mod host_process;
@@ -31,7 +32,7 @@ use model::BootstrapState;
 use riffra_control::{LoggedProcess, start_process_log};
 use std::path::PathBuf;
 use std::sync::{Arc, Once};
-use tauri::{Manager, RunEvent};
+use tauri::{Emitter, Manager, RunEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_window_state::StateFlags;
 use window_lifecycle::WindowLifecycle;
@@ -144,12 +145,23 @@ fn open_services(app: &tauri::App) -> Result<DesktopServices, String> {
         .map_err(|error| format!("Application resources are unavailable: {error}"))?
         .join("riffra-resources");
     let riffra_binary = beside_executable("riffra")?;
+    let data_directory = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("Application data folder is unavailable: {error}"))?;
+    let app_handle = app.handle().clone();
     let browser_access = BrowserAccessManager::open(
-        app.handle().clone(),
         riffra_binary.clone(),
         resources_root.join("web"),
+        data_directory,
+        move |state| {
+            if let Err(error) = app_handle.emit("browser-access-changed", state) {
+                tracing::debug!(%error, "browser access state event could not be delivered");
+            }
+            window_lifecycle::sync_tray_tooltip(&app_handle);
+        },
     );
-    let resumes_browser_access = browser_access::resume::take(app.handle());
+    let resumes_browser_access = browser_access.take_resume();
     let resuming = Arc::clone(&browser_access);
     let host_connection = HostConnectionManager::open(
         app.handle().clone(),
@@ -251,6 +263,7 @@ pub fn run() {
             browser_access::commands::get_browser_access_state,
             browser_access::commands::start_browser_access,
             browser_access::commands::stop_browser_access,
+            browser_access::commands::set_browser_access_port,
             update_commands::check_for_app_update,
             update_commands::install_app_update
         ])

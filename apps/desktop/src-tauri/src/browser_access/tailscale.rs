@@ -1,7 +1,8 @@
 //! Running the `tailscale` CLI and reading its JSON output.
 
-use super::{BROWSER_ACCESS_PORT, BROWSER_ACCESS_PROXY, BrowserAccessFailure};
-use crate::host_process::{hidden_command, terminate_child, wait_for_exit_within};
+use super::failure::BrowserAccessFailure;
+use super::web_process::WEB_PORT;
+use crate::child_process::{hidden_command, terminate_child, wait_for_exit_within};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::HashMap;
@@ -13,6 +14,10 @@ use std::time::Duration;
 
 const TAILSCALE_TIMEOUT: Duration = Duration::from_secs(10);
 
+fn web_proxy_url() -> String {
+    format!("http://127.0.0.1:{WEB_PORT}")
+}
+
 /// The host name and Tailscale login used to publish browser access.
 #[derive(Debug)]
 pub(super) struct TailscaleDevice {
@@ -21,9 +26,9 @@ pub(super) struct TailscaleDevice {
 }
 
 impl TailscaleDevice {
-    /// The address browsers open.
-    pub(super) fn url(&self) -> String {
-        format!("https://{}:{BROWSER_ACCESS_PORT}", self.hostname)
+    /// The address browsers open for the publication port.
+    pub(super) fn url(&self, port: u16) -> String {
+        format!("https://{}:{port}", self.hostname)
     }
 
     /// Removes the host name and login name from text that may be logged.
@@ -33,9 +38,9 @@ impl TailscaleDevice {
     }
 }
 
-/// Whether port 8447 is free, holds Riffra's publication, or is used by another service.
+/// Whether a Serve port is free, holds Riffra's publication, or is used by another service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Port8447 {
+pub(super) enum ServePort {
     Unused,
     Riffra,
     InUse,
@@ -45,12 +50,12 @@ pub(super) enum Port8447 {
 pub(super) trait TailscaleOperations: Send + Sync {
     /// Reads the device identity and HTTPS availability from Tailscale.
     fn device(&self) -> Result<TailscaleDevice, BrowserAccessFailure>;
-    /// Classifies the current Tailscale Serve configuration for port 8447.
-    fn port_8447(&self, hostname: &str) -> Result<Port8447, BrowserAccessFailure>;
-    /// Publishes the loopback web listener on port 8447.
-    fn publish(&self) -> Result<(), BrowserAccessFailure>;
-    /// Removes the Tailscale Serve configuration for port 8447.
-    fn withdraw(&self) -> Result<(), BrowserAccessFailure>;
+    /// Classifies the current Tailscale Serve configuration for `port`.
+    fn serve_port(&self, hostname: &str, port: u16) -> Result<ServePort, BrowserAccessFailure>;
+    /// Publishes the loopback web listener on `port`.
+    fn publish(&self, port: u16) -> Result<(), BrowserAccessFailure>;
+    /// Removes the Tailscale Serve configuration for `port`.
+    fn withdraw(&self, port: u16) -> Result<(), BrowserAccessFailure>;
 }
 
 /// Runs the `tailscale` CLI.
@@ -62,22 +67,23 @@ impl TailscaleOperations for Tailscale {
         parse_status(&stdout)
     }
 
-    fn port_8447(&self, hostname: &str) -> Result<Port8447, BrowserAccessFailure> {
+    fn serve_port(&self, hostname: &str, port: u16) -> Result<ServePort, BrowserAccessFailure> {
         let stdout = run_tailscale(&["serve", "status", "--json"]).map_err(command_failure)?;
-        Ok(classify_serve_status(&stdout, hostname))
+        Ok(classify_serve_status(&stdout, hostname, port))
     }
 
-    fn publish(&self) -> Result<(), BrowserAccessFailure> {
-        let https = format!("--https={BROWSER_ACCESS_PORT}");
-        match run_tailscale(&["serve", "--bg", &https, BROWSER_ACCESS_PROXY]) {
+    fn publish(&self, port: u16) -> Result<(), BrowserAccessFailure> {
+        let https = format!("--https={port}");
+        let proxy = web_proxy_url();
+        match run_tailscale(&["serve", "--bg", &https, &proxy]) {
             Ok(_) => Ok(()),
             Err(TailscaleError::TimedOut { .. }) => Err(BrowserAccessFailure::PublishTimedOut),
             Err(error) => Err(command_failure(error)),
         }
     }
 
-    fn withdraw(&self) -> Result<(), BrowserAccessFailure> {
-        let https = format!("--https={BROWSER_ACCESS_PORT}");
+    fn withdraw(&self, port: u16) -> Result<(), BrowserAccessFailure> {
+        let https = format!("--https={port}");
         run_tailscale(&["serve", &https, "off"])
             .map(|_| ())
             .map_err(command_failure)
@@ -169,26 +175,27 @@ struct HandlerEntry {
     proxy: String,
 }
 
-fn classify_serve_status(json: &str, hostname: &str) -> Port8447 {
+fn classify_serve_status(json: &str, hostname: &str, port: u16) -> ServePort {
     let Ok(status) = serde_json::from_str::<ServeStatus>(json) else {
-        return Port8447::InUse;
+        return ServePort::InUse;
     };
-    if !status.tcp.contains_key(&BROWSER_ACCESS_PORT.to_string()) {
-        return Port8447::Unused;
+    if !status.tcp.contains_key(&port.to_string()) {
+        return ServePort::Unused;
     }
-    let key = format!("{hostname}:{BROWSER_ACCESS_PORT}");
+    let key = format!("{hostname}:{port}");
+    let proxy = web_proxy_url();
     let only_proxies_riffra = status.web.get(&key).is_some_and(|entry| {
         entry.handlers.len() == 1
             && entry
                 .handlers
                 .get("/")
-                .is_some_and(|handler| handler.proxy == BROWSER_ACCESS_PROXY)
+                .is_some_and(|handler| handler.proxy == proxy)
     });
     let funneled = status.allow_funnel.get(&key).copied().unwrap_or(false);
     if only_proxies_riffra && !funneled {
-        Port8447::Riffra
+        ServePort::Riffra
     } else {
-        Port8447::InUse
+        ServePort::InUse
     }
 }
 
@@ -288,13 +295,15 @@ mod tests {
     use serde_json::{Map, Value, json};
 
     const HOSTNAME: &str = "studio.example.test";
+    const TEST_PORT: u16 = 9447;
 
     fn serve_status(
+        port: u16,
         proxy: &str,
         extra_handler: Option<(&str, &str)>,
         funnel: Option<bool>,
     ) -> String {
-        let key = format!("{HOSTNAME}:{BROWSER_ACCESS_PORT}");
+        let key = format!("{HOSTNAME}:{port}");
         let mut handlers = Map::new();
         handlers.insert("/".into(), json!({"Proxy": proxy}));
         if let Some((path, extra_proxy)) = extra_handler {
@@ -303,7 +312,7 @@ mod tests {
         let mut web = Map::new();
         web.insert(key.clone(), json!({"Handlers": handlers}));
         let mut tcp = Map::new();
-        tcp.insert(BROWSER_ACCESS_PORT.to_string(), json!({"HTTPS": true}));
+        tcp.insert(port.to_string(), json!({"HTTPS": true}));
         let mut status = Map::new();
         status.insert("TCP".into(), Value::Object(tcp));
         status.insert("Web".into(), Value::Object(web));
@@ -334,36 +343,33 @@ mod tests {
     }
 
     #[test]
-    fn serve_status_classifies_port_8447() {
+    fn serve_status_classifies_a_serve_port() {
         // Arrange
+        let proxy = web_proxy_url();
         let cases = [
-            (json!({}).to_string(), Port8447::Unused),
+            (json!({}).to_string(), ServePort::Unused),
             (
-                serve_status(BROWSER_ACCESS_PROXY, None, None),
-                Port8447::Riffra,
+                serve_status(TEST_PORT, &proxy, None, None),
+                ServePort::Riffra,
             ),
             (
-                serve_status("http://127.0.0.1:4999", None, None),
-                Port8447::InUse,
+                serve_status(TEST_PORT, "http://127.0.0.1:4999", None, None),
+                ServePort::InUse,
             ),
             (
-                serve_status(
-                    BROWSER_ACCESS_PROXY,
-                    Some(("/api", BROWSER_ACCESS_PROXY)),
-                    None,
-                ),
-                Port8447::InUse,
+                serve_status(TEST_PORT, &proxy, Some(("/api", proxy.as_str())), None),
+                ServePort::InUse,
             ),
             (
-                serve_status(BROWSER_ACCESS_PROXY, None, Some(true)),
-                Port8447::InUse,
+                serve_status(TEST_PORT, &proxy, None, Some(true)),
+                ServePort::InUse,
             ),
         ];
 
         // Act
         let classified = cases
             .iter()
-            .map(|(json, _)| classify_serve_status(json, HOSTNAME))
+            .map(|(json, _)| classify_serve_status(json, HOSTNAME, TEST_PORT))
             .collect::<Vec<_>>();
 
         // Assert

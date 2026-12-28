@@ -1,7 +1,7 @@
 //! Launching and stopping the `riffra web` child process.
 
-use super::BrowserAccessFailure;
-use crate::host_process::{hidden_command, terminate_child, wait_for_exit_within};
+use super::failure::BrowserAccessFailure;
+use crate::child_process::{hidden_command, terminate_child, wait_for_exit_within};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, ChildStderr, ChildStdin, Stdio};
@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+/// The loopback port `riffra web` listens on and Tailscale Serve forwards to.
+pub(super) const WEB_PORT: u16 = 4820;
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_TIMEOUT: Duration = Duration::from_secs(7);
 const READY_LINE: &str = "riffra web ready";
@@ -22,7 +24,7 @@ pub(super) struct WebLaunch {
 }
 
 /// Launches and monitors the `riffra web` child process.
-pub(super) trait BrowserAccessGateway: Send + Sync + 'static {
+pub(super) trait WebLauncher: Send + Sync + 'static {
     /// Starts `riffra web` and waits until it reports readiness.
     fn launch(&self, launch: &WebLaunch) -> Result<Arc<dyn RunningWeb>, BrowserAccessFailure>;
 }
@@ -36,13 +38,13 @@ pub(super) trait RunningWeb: Send + Sync + 'static {
 }
 
 /// Runs the bundled `riffra web` as a child process.
-pub(super) struct WebGateway {
+pub(super) struct WebProcessLauncher {
     riffra_binary: PathBuf,
     web_root: PathBuf,
 }
 
-impl WebGateway {
-    /// Creates a gateway that launches the bundled `riffra` executable.
+impl WebProcessLauncher {
+    /// Creates a launcher that runs the bundled `riffra` executable.
     pub(super) fn new(riffra_binary: PathBuf, web_root: PathBuf) -> Self {
         Self {
             riffra_binary,
@@ -51,7 +53,7 @@ impl WebGateway {
     }
 }
 
-impl BrowserAccessGateway for WebGateway {
+impl WebLauncher for WebProcessLauncher {
     fn launch(&self, launch: &WebLaunch) -> Result<Arc<dyn RunningWeb>, BrowserAccessFailure> {
         let mut command = hidden_command(&self.riffra_binary);
         command
@@ -62,6 +64,8 @@ impl BrowserAccessGateway for WebGateway {
             .arg(&launch.origin)
             .arg("--allow-user")
             .arg(&launch.login)
+            .arg("--port")
+            .arg(WEB_PORT.to_string())
             .arg("--managed-by-stdin")
             .env("RIFFRA_WEB_ROOT", &self.web_root)
             .stdin(Stdio::piped())

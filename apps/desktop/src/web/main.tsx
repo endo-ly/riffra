@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createNativeApi } from '@/native/api/native-implementation';
-import { browserBrowserAccessApi } from '@/native/api/browser-access';
+import { unsupportedBrowserAccessApi } from '@/native/api/browser-access';
 import { browserUpdaterApi } from '@/native/api/updater';
 import { WebHostChannel } from '@/native/channel/web-channel';
 import { HostBridge } from '@/native/invoke';
@@ -15,7 +15,7 @@ if (!root) throw new Error('Root element was not found.');
 const api = createNativeApi(
   new HostBridge(new WebHostChannel()),
   browserUpdaterApi,
-  browserBrowserAccessApi,
+  unsupportedBrowserAccessApi,
 );
 createRoot(root).render(
   <StrictMode>

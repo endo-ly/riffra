@@ -10,7 +10,6 @@ use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
-use crate::browser_access::resume;
 use crate::host_process::ensure_installation_unused;
 use crate::{AppState, NativeCommandError};
 
@@ -39,15 +38,17 @@ pub(crate) async fn check_for_app_update(
 #[tauri::command]
 pub(crate) async fn install_app_update(app: AppHandle) -> Result<(), NativeCommandError> {
     let host_connection = Arc::clone(app.state::<AppState>().host_connection()?);
+    let browser_access = Arc::clone(app.state::<AppState>().browser_access()?);
     // The hook is built before the check that finds the version.
     let found_version = Arc::new(OnceLock::<String>::new());
     let hook_version = Arc::clone(&found_version);
+    let hook_browser_access = Arc::clone(&browser_access);
     let app_handle = app.clone();
     let updater = app
         .updater_builder()
         .on_before_exit(move || {
             if let Some(version) = hook_version.get() {
-                resume::record(&app_handle, version);
+                hook_browser_access.record_resume(version);
             }
             app_handle.state::<AppState>().shutdown();
             app_handle.cleanup_before_exit();
@@ -74,7 +75,7 @@ pub(crate) async fn install_app_update(app: AppHandle) -> Result<(), NativeComma
         .download_and_install(|_, _| {}, || {})
         .await
         .map_err(|error| NativeCommandError::command_failed(error.to_string()))?;
-    resume::record(&app, &update.version);
+    browser_access.record_resume(&update.version);
     app.request_restart();
     Ok(())
 }

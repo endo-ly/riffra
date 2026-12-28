@@ -4,4 +4,4 @@ import type { BrowserAccessMode } from "./BrowserAccessMode";
 /**
  * A browser access mode together with the revision of its latest change.
  */
-export type BrowserAccessState = { revision: number, access: BrowserAccessMode, };
+export type BrowserAccessState = { revision: number, port: number, access: BrowserAccessMode, };

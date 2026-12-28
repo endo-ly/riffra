@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrowserAccess } from '@/features/project/BrowserAccess';
-import type { BrowserAccessMode, HostConnectionState } from '@/model/generated';
+import type { BrowserAccessMode, BrowserAccessState, HostConnectionState } from '@/model/generated';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import { renderDesktopApp } from '@/test/support/desktop-app';
 import { stubResizeObserver } from '@/test/support/resize-observer';
@@ -38,30 +38,55 @@ const stateCases: {
   hostConnected: boolean;
   checked: boolean;
   disabled: boolean;
+  portVisible: boolean;
 }[] = [
-  { name: 'off', access: { mode: 'off' }, hostConnected: true, checked: false, disabled: false },
+  {
+    name: 'off',
+    access: { mode: 'off' },
+    hostConnected: true,
+    checked: false,
+    disabled: false,
+    portVisible: true,
+  },
   {
     name: 'starting',
     access: { mode: 'starting' },
     hostConnected: true,
     checked: true,
     disabled: true,
+    portVisible: false,
   },
-  { name: 'on', access: on, hostConnected: true, checked: true, disabled: false },
+  {
+    name: 'on',
+    access: on,
+    hostConnected: true,
+    checked: true,
+    disabled: false,
+    portVisible: false,
+  },
   {
     name: 'stopping',
     access: { mode: 'stopping' },
     hostConnected: true,
     checked: false,
     disabled: true,
+    portVisible: false,
   },
-  { name: 'failed', access: failed, hostConnected: true, checked: false, disabled: false },
+  {
+    name: 'failed',
+    access: failed,
+    hostConnected: true,
+    checked: false,
+    disabled: false,
+    portVisible: true,
+  },
   {
     name: 'off while disconnected',
     access: { mode: 'off' },
     hostConnected: false,
     checked: false,
     disabled: true,
+    portVisible: true,
   },
   {
     name: 'failed while disconnected',
@@ -69,6 +94,7 @@ const stateCases: {
     hostConnected: false,
     checked: false,
     disabled: true,
+    portVisible: true,
   },
   {
     name: 'on while disconnected',
@@ -76,13 +102,14 @@ const stateCases: {
     hostConnected: false,
     checked: true,
     disabled: false,
+    portVisible: false,
   },
 ];
 
 describe('BrowserAccess', () => {
   it.each(stateCases)(
-    'shows $name with switch checked=$checked and disabled=$disabled',
-    ({ access, hostConnected, checked, disabled }) => {
+    'shows $name with switch checked=$checked, disabled=$disabled, and port visible=$portVisible',
+    ({ access, hostConnected, checked, disabled, portVisible }) => {
       // Arrange
       const api = createFakeNativeApi({
         ...(hostConnected ? {} : { hostConnection: disconnected }),
@@ -90,7 +117,7 @@ describe('BrowserAccess', () => {
       const session = createTestSession(api);
       session.store.dispatchHostEvent({
         type: 'browserAccessChanged',
-        state: { revision: 1, access },
+        state: { revision: 1, port: 8447, access },
       });
 
       // Act
@@ -102,6 +129,9 @@ describe('BrowserAccess', () => {
       else expect(toggle).not.toBeChecked();
       if (disabled) expect(toggle).toBeDisabled();
       else expect(toggle).toBeEnabled();
+      const port = screen.queryByLabelText('Port');
+      if (portVisible) expect(port).toBeInTheDocument();
+      else expect(port).not.toBeInTheDocument();
       if (access.mode === 'on') {
         expect(screen.getByText(access.url)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
@@ -126,8 +156,12 @@ describe('BrowserAccess', () => {
   it('starts and stops browser access from the switch', async () => {
     // Arrange
     const api = createFakeNativeApi();
-    api.setResponse('startBrowserAccess', { revision: 2, access: on });
-    api.setResponse('stopBrowserAccess', { revision: 3, access: { mode: 'off' } });
+    api.setResponse('startBrowserAccess', { revision: 2, port: 8447, access: on });
+    api.setResponse('stopBrowserAccess', {
+      revision: 3,
+      port: 8447,
+      access: { mode: 'off' },
+    });
     const session = createTestSession(api);
     renderWithSession(<BrowserAccess />, { api, session });
 
@@ -148,20 +182,81 @@ describe('BrowserAccess', () => {
     expect(screen.getByRole('switch', { name: 'Browser access' })).not.toBeChecked();
   });
 
+  it('commits the port before starting and rejects invalid values', async () => {
+    // Arrange
+    const user = userEvent.setup();
+    const api = createFakeNativeApi();
+    let resolvePort: (state: BrowserAccessState) => void = () => undefined;
+    api.setResponse(
+      'setBrowserAccessPort',
+      () =>
+        new Promise<BrowserAccessState>((resolve) => {
+          resolvePort = resolve;
+        }),
+    );
+    api.setResponse('startBrowserAccess', {
+      revision: 3,
+      port: 9000,
+      access: {
+        mode: 'on',
+        url: 'https://riffra.example.ts.net:9000',
+        login: 'tester@example.ts.net',
+      },
+    });
+    const session = createTestSession(api);
+    renderWithSession(<BrowserAccess />, { api, session });
+    const port = screen.getByLabelText('Port');
+    const toggle = screen.getByRole('switch', { name: 'Browser access' });
+
+    // Act: an invalid value reverts without calling the shell.
+    await user.clear(port);
+    await user.type(port, '70000');
+    await user.keyboard('{Enter}');
+
+    // Assert
+    expect(port).toHaveValue(8447);
+    expect(api.calls).not.toContain('setBrowserAccessPort');
+
+    // Act: an unchanged value also sends nothing.
+    await user.clear(port);
+    await user.type(port, '8447');
+    await user.keyboard('{Enter}');
+    expect(api.calls).not.toContain('setBrowserAccessPort');
+
+    // Act: type a new port and press the switch directly.
+    await user.clear(port);
+    await user.type(port, '9000');
+    await user.click(toggle);
+    await waitFor(() => expect(api.calls).toContain('setBrowserAccessPort'));
+
+    // Assert: starting waits for the port change.
+    expect(api.calls).not.toContain('startBrowserAccess');
+    await act(async () => {
+      resolvePort({ revision: 2, port: 9000, access: { mode: 'off' } });
+    });
+    await waitFor(() => expect(api.calls).toContain('startBrowserAccess'));
+    expect(api.calls.indexOf('setBrowserAccessPort')).toBeLessThan(
+      api.calls.indexOf('startBrowserAccess'),
+    );
+    expect(await screen.findByText('https://riffra.example.ts.net:9000')).toBeInTheDocument();
+  });
+
   it('follows shell notifications and ignores an older revision', async () => {
     // Arrange
-    const api = createFakeNativeApi({ browserAccess: { revision: 4, access: on } });
+    const api = createFakeNativeApi({
+      browserAccess: { revision: 4, port: 8447, access: on },
+    });
     renderDesktopApp(api);
     await screen.findByTitle('Browser access is on');
 
     // Act
-    act(() => api.emitBrowserAccessChanged({ revision: 3, access: failed }));
+    act(() => api.emitBrowserAccessChanged({ revision: 3, port: 8447, access: failed }));
 
     // Assert
     expect(screen.getByTitle('Browser access is on')).toBeInTheDocument();
 
     // Act
-    act(() => api.emitBrowserAccessChanged({ revision: 5, access: failed }));
+    act(() => api.emitBrowserAccessChanged({ revision: 5, port: 8447, access: failed }));
 
     // Assert
     expect(screen.queryByTitle('Browser access is on')).not.toBeInTheDocument();
@@ -170,7 +265,7 @@ describe('BrowserAccess', () => {
   it('opens from the command palette and keeps the panel open', async () => {
     // Arrange
     const api = createFakeNativeApi({
-      browserAccess: { revision: 5, access: on },
+      browserAccess: { revision: 5, port: 8447, access: on },
     });
     const user = userEvent.setup();
     renderDesktopApp(api);
@@ -193,7 +288,7 @@ describe('BrowserAccess', () => {
     // Arrange
     const api = createFakeNativeApi({
       atComputer: false,
-      browserAccess: { revision: 5, access: on },
+      browserAccess: { revision: 5, port: 8447, access: on },
     });
     renderDesktopApp(api);
     await screen.findByRole('main');

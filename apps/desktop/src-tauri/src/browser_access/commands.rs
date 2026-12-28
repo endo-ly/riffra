@@ -32,3 +32,12 @@ pub(crate) async fn stop_browser_access(
 ) -> Result<BrowserAccessState, NativeCommandError> {
     run_blocking(app, |state| state.browser_access()?.stop()).await
 }
+
+/// Changes the browser access publication port.
+#[tauri::command]
+pub(crate) async fn set_browser_access_port(
+    app: AppHandle,
+    port: u16,
+) -> Result<BrowserAccessState, NativeCommandError> {
+    run_blocking(app, move |state| state.browser_access()?.set_port(port)).await
+}

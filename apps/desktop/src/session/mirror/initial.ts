@@ -142,7 +142,7 @@ export function disconnectedMirrorState(): HostMirrorState {
     hostReconnecting: false,
     hostError: null,
     ...hostSessionState(),
-    browserAccess: { revision: 0, access: { mode: 'off' } },
+    browserAccess: { revision: 0, port: 8447, access: { mode: 'off' } },
     appUpdate: { availableVersion: null, postponed: false, installing: false },
   };
 }

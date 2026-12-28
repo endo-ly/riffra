@@ -91,6 +91,7 @@ const nativeApiMethods: Record<NativeApiMethod, true> = {
   reconnectHost: true,
   onHostConnectionChanged: true,
   getBrowserAccessState: true,
+  setBrowserAccessPort: true,
   startBrowserAccess: true,
   stopBrowserAccess: true,
   onBrowserAccessChanged: true,

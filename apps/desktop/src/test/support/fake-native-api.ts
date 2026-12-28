@@ -243,7 +243,11 @@ class FakeNativeControls {
       ...this.bootstrapState.hostConnection,
       ...options.hostConnection,
     };
-    this.browserAccessState = options.browserAccess ?? { revision: 0, access: { mode: 'off' } };
+    this.browserAccessState = options.browserAccess ?? {
+      revision: 0,
+      port: 8447,
+      access: { mode: 'off' },
+    };
     this.bootstrapState = {
       ...this.bootstrapState,
       hostConnection: this.hostConnectionState,

@@ -47,6 +47,8 @@ export const tauriUpdaterApi: UpdaterApi = {
 
 export const tauriBrowserAccessApi: BrowserAccessApi = {
   getBrowserAccessState: () => invokeTauri<BrowserAccessState>('get_browser_access_state'),
+  setBrowserAccessPort: (port) =>
+    invokeTauri<BrowserAccessState>('set_browser_access_port', { port }),
   startBrowserAccess: () => invokeTauri<BrowserAccessState>('start_browser_access'),
   stopBrowserAccess: () => invokeTauri<BrowserAccessState>('stop_browser_access'),
   onBrowserAccessChanged: (callback) =>
