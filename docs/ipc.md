@@ -30,16 +30,12 @@ flowchart TB
     end
     SERVE["Host (riffra serve)"]
     TAURI -->|"F: Pipe / Socket"| SERVE
-    TAURI -->|"起動・stdin で停止"| WEB["riffra web"]
-    TAURI -->|"公開設定 8447"| TS["Tailscale Serve"]
-    BROWSER["ブラウザ (PC・スマホ)"] <-->|"G: HTTPS / WSS"| TS
-    TS <-->|"HTTP / WS"| WEB
-    WEB -->|"F: Pipe / Socket"| SERVE
-    CLI["CLI / MCP / 外部クライアント"] -->|"F: Pipe / Socket"| SERVE
-    CLI -->|"起動・停止"| WEB
     SERVE <-->|"C: JSON Lines"| ENGINE_SERVE["riffra-engine --serve"]
     SERVE -->|"D: JSON 1行"| ENGINE_RENDER["riffra-engine --render"]
     SERVE -->|"E: JSON 1行"| ENGINE_PROBE["riffra-engine --probe / --scan"]
+    CLI["CLI / MCP / 外部クライアント"] -->|"F: Pipe / Socket"| SERVE
+    BROWSER["ブラウザ (PC・スマホ)"] <-->|"G: HTTPS / WSS (Tailscale Serve)"| WEB["riffra web"]
+    WEB -->|"F: Pipe / Socket"| SERVE
 ```
 
 | 境界 | 方向                      | 方式                                            | 用途                                                     |
@@ -85,7 +81,6 @@ WebView から Host への制作操作は `dispatch_control` 1 本に集約し�
 | 初期同期と Host 接続 | `get_bootstrap_state` による初期状態取得、Host 接続状態の取得と再接続                                  |
 | ファイル取込         | `import_midi_bytes` によるドロップ済み MIDI バイト列の一時保存と取り込み                               |
 | アプリ更新           | 更新確認と適用。録音・書き出し中と、外部プロセスがインストール先の実行ファイルを使用中のときは拒否する |
-| ブラウザ公開         | 公開状態の取得・開始・停止。Desktop シェルが Tailscale Serve と子プロセスの `riffra web` を管理する    |
 
 UI 側の境界層では、低レベル IPC をドメイン単位の操作へ写像し、次の順序と安全性を保証する。
 
@@ -100,7 +95,7 @@ UI 側の境界層では、低レベル IPC をドメイン単位の操作へ写
 
 ## 4. 境界B: シェル → WebView イベント
 
-Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で確定する。Host のイベントゲートは現在の接続世代のイベントだけを WebView へ届け、WebView 側は表示更新だけを担う。ブラウザ公開の状態は Desktop シェルが持ち、Host の接続世代には属さない。
+Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で確定する。イベントゲートは現在の接続世代のイベントだけを WebView へ届け、WebView 側は表示更新だけを担う。
 
 | イベント                    | 意味                                                                                                                             |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -118,7 +113,6 @@ Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で
 | `audition-status-changed`   | 版の試聴の状態、聴いている版と範囲、準備中の書き出しジョブ                                                                       |
 | `rig-state-changed`         | Host 所有のリグ一覧、演奏中のリグ、最後に鳴らしたリグ                                                                            |
 | `job-status-changed`        | バックグラウンドジョブの受付・進捗・終端を通知する。`BackgroundJobStatus` はジョブの種類(`kind`)ごとに型の定まる `result` をもつ |
-| `browser-access-changed`    | Desktop シェルが管理するブラウザ公開の状態(`BrowserAccessState`)。画面は取得の応答と通知の revision を比べ、古い状態を捨てる     |
 
 ---
 
@@ -250,11 +244,7 @@ Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)、`riff
 
 ## 9. 境界G: ブラウザと `riffra web`
 
-`riffra web` は稼働中の Host を 1 つの URL でブラウザに公開する。制作状態もブラウザ専用の編集命令も持たず、操作は人(`person`)の Control Command として転送する。
-
-`riffra web` は Desktop が子プロセスとして起動するか、画面のない PC では CLI から起動する。Desktop は `--managed-by-stdin` を付け、stdout の `riffra web ready` で待ち受けの開始を知り、stdin を閉じて終了を伝える。Desktop が異常終了しても stdin が切れるため、`riffra web` だけが残ることはない。
-
-Desktop は待ち受けの開始後に、Tailscale Serve の 8447 番を `riffra web` へ向ける。8447 番に別の用途の設定があるときは開始に失敗し、その設定を変更しない。
+`riffra web` は稼働中の Host を 1 つの URL でブラウザに公開する。制作状態もブラウザ専用の編集命令も持たず、操作は人(`person`)の Control Command として転送する。Desktop が起動するときは `--managed-by-stdin` を付け、`riffra web` は待ち受けの開始を stdout に 1 行で知らせ、stdin が閉じると終了する。
 
 | 経路                                | 内容                                                              |
 | ----------------------------------- | ----------------------------------------------------------------- |
