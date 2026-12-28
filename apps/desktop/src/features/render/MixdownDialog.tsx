@@ -4,6 +4,7 @@ import type {
   CreativeSession,
   LoudnessMastering,
   RenderRange,
+  ScoreDiagnostic,
   WorkState,
 } from '@/model/generated';
 import { chooseRenderDirectory, saveRenderWav } from '@/native/dialog';
@@ -18,6 +19,8 @@ import { fileName } from '@/shared/path';
 import { RenderHistoryPanel } from './RenderHistoryPanel';
 import { RenderMeasurements } from './RenderMeasurements';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
+import { ScoreDiagnostics } from '@/shared/ui/ScoreDiagnostics';
+import { scoreNotReflected } from '@/features/render/model/score-not-reflected';
 import { sameMixdownForm, type MixdownForm } from '@/features/render/model/mixdown-settings';
 import { asTrackId } from '@/model/ids';
 
@@ -100,6 +103,7 @@ export function MixdownDialog(props: Props) {
   const [dirty, setDirty] = useState(false);
   const [job, setJob] = useState<BackgroundJobStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [scoreProblems, setScoreProblems] = useState<ScoreDiagnostic[] | null>(null);
   const formId = useId();
   const alive = useRef(true);
   useEffect(() => {
@@ -144,10 +148,11 @@ export function MixdownDialog(props: Props) {
     }
   };
 
-  const save = async (render: boolean) => {
+  const save = async (render: boolean, allowStaleScore = false) => {
     if (busy) return;
     setSaving(true);
     setError(null);
+    setScoreProblems(null);
     try {
       if (!sameMixdownForm(form, canonical)) {
         const result = await sessionCommit(api.setRenderSettings(form));
@@ -166,19 +171,25 @@ export function MixdownDialog(props: Props) {
                 trackIds: trackId ? [trackId] : [],
                 range: renderRange,
                 outputDirectory: outputPath || null,
+                allowStaleScore,
               })
           : () =>
-              api.startRenderJob({
-                range: renderRange,
-                trackId: trackId || null,
-                normalize: false,
-                outputPath: outputPath || null,
-              });
+              api.startRenderJob(
+                {
+                  range: renderRange,
+                  trackId: trackId || null,
+                  normalize: false,
+                  outputPath: outputPath || null,
+                },
+                allowStaleScore,
+              );
         await jobs.run(
           start,
           () => undefined,
-          (message) => {
-            if (alive.current) setError(message);
+          (message, cause) => {
+            if (!alive.current) return;
+            setError(message);
+            setScoreProblems(scoreNotReflected(cause));
           },
         );
       }
@@ -219,7 +230,21 @@ export function MixdownDialog(props: Props) {
               </>
             )}
             {job?.state === 'failed' && <InlineMessage tone="danger">{job.message}</InlineMessage>}
-            {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+            {error && !scoreProblems && <InlineMessage tone="danger">{error}</InlineMessage>}
+            {scoreProblems && (
+              <InlineMessage tone="danger">
+                The Score file could not be applied, so nothing was rendered.
+                <ScoreDiagnostics diagnostics={scoreProblems} />
+                <button
+                  type="button"
+                  className={controls.smallButton}
+                  disabled={busy}
+                  onClick={() => void save(true, true)}
+                >
+                  Render the current song
+                </button>
+              </InlineMessage>
+            )}
           </div>
           {active ? (
             <button
@@ -438,15 +463,22 @@ export function MixdownDialog(props: Props) {
       {result && (
         <DialogSection title="Last render">
           {'stems' in result ? (
-            result.stems.map((stem) => (
-              <article key={stem.trackId} className={styles.result}>
-                <header>
-                  <strong>{stem.trackName}</strong>
-                  <small title={stem.path}>{stem.path}</small>
-                </header>
-                <RenderMeasurements value={stem.measurements} warnings={stem.warnings} />
-              </article>
-            ))
+            <>
+              {result.warnings.map((warning) => (
+                <InlineMessage key={warning} tone="warning">
+                  {warning}
+                </InlineMessage>
+              ))}
+              {result.stems.map((stem) => (
+                <article key={stem.trackId} className={styles.result}>
+                  <header>
+                    <strong>{stem.trackName}</strong>
+                    <small title={stem.path}>{stem.path}</small>
+                  </header>
+                  <RenderMeasurements value={stem.measurements} warnings={stem.warnings} />
+                </article>
+              ))}
+            </>
           ) : (
             <article className={styles.result}>
               <header>

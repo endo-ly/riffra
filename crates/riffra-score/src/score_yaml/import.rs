@@ -6,6 +6,7 @@
 //! Project reuses tracks, devices, and instrument snapshots whose sources did
 //! not change.
 
+use super::inputs::{Fingerprint, ScoreInputs, fingerprint};
 use super::plugin_source::{ResolveField, UnresolvedPlugins};
 use super::{parameters, plugin_source};
 use crate::score::{self, MusicalEvent, ScoreLane, ScorePlan, syntax};
@@ -24,7 +25,6 @@ use riffra_host::LibraryDb;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
@@ -49,51 +49,12 @@ impl From<DomainError> for ImportError {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Fingerprint {
-    bytes: u64,
-    digest: [u8; 32],
-}
-
-pub(super) type Dependencies = BTreeMap<PathBuf, Fingerprint>;
-
-pub(super) fn fingerprint(path: &Path) -> Result<Fingerprint, String> {
-    let mut file =
-        std::fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    let mut bytes = 0_u64;
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        if read == 0 {
-            break;
-        }
-        bytes += read as u64;
-        hasher.update(&buffer[..read]);
-    }
-    Ok(Fingerprint {
-        bytes,
-        digest: hasher.finalize().into(),
-    })
-}
-
-pub(super) fn record_dependency(
-    dependencies: &mut Dependencies,
-    path: &Path,
-) -> Result<(), String> {
-    let canonical =
-        std::fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let value = match dependencies.get(&canonical) {
-        Some(value) => value.clone(),
-        None => fingerprint(&canonical)?,
-    };
-    dependencies.insert(canonical.clone(), value.clone());
-    if path != canonical {
-        dependencies.insert(path.to_path_buf(), value);
-    }
-    Ok(())
+/// A Score that could not be rebuilt and the files read until it failed.
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub struct RebuildError {
+    pub error: ImportError,
+    pub inputs: ScoreInputs,
 }
 
 /// A built-in source a Score instrument resolves to.
@@ -175,7 +136,7 @@ struct ScoreDocument {
     unresolved_automation: BTreeSet<usize>,
     /// Warnings naming what the unresolved plugins leave open.
     unresolved_diagnostics: Vec<ScoreDiagnostic>,
-    dependencies: Dependencies,
+    inputs: ScoreInputs,
 }
 
 fn is_production_instrument(plan: &ScorePlan, id: &str) -> bool {
@@ -190,21 +151,36 @@ fn has_builtin_source(spec: &Value) -> bool {
         || spec.get("external").is_some()
 }
 
-pub(super) fn local_input_path(base: &Path, input: &str) -> Result<PathBuf, String> {
-    let path = Path::new(input);
-    if path.components().any(|part| {
-        !matches!(
-            part,
-            std::path::Component::Normal(_) | std::path::Component::CurDir
-        )
-    }) {
-        return Err(format!(
-            "input path must be relative to the score directory: {input}"
-        ));
+/// Resolves an input path the Score names inside its own folder, without
+/// following links.
+fn local_input_path(base: &Path, input: &str) -> Result<PathBuf, String> {
+    let mut resolved = std::fs::canonicalize(base).map_err(|error| error.to_string())?;
+    for part in Path::new(input).components() {
+        match part {
+            std::path::Component::Normal(part) => resolved.push(part),
+            std::path::Component::CurDir => {}
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::ParentDir => {
+                return Err(format!(
+                    "input path must be relative to the score directory: {input}"
+                ));
+            }
+        }
     }
+    Ok(resolved)
+}
+
+/// Records a file the Score names and returns its canonical path.
+pub(super) fn record_local_input(
+    inputs: &mut ScoreInputs,
+    base: &Path,
+    input: &str,
+) -> Result<PathBuf, String> {
+    let resolved = inputs
+        .record(&local_input_path(base, input)?)
+        .map_err(|error| format!("{input}: {error}"))?;
     let root = std::fs::canonicalize(base).map_err(|error| error.to_string())?;
-    let resolved =
-        std::fs::canonicalize(root.join(path)).map_err(|error| format!("{input}: {error}"))?;
     if !resolved.starts_with(&root) {
         return Err(format!("input path escapes the score directory: {input}"));
     }
@@ -214,7 +190,7 @@ pub(super) fn local_input_path(base: &Path, input: &str) -> Result<PathBuf, Stri
 fn validate_audio(
     plan: &ScorePlan,
     base: &Path,
-    dependencies: &mut Dependencies,
+    inputs: &mut ScoreInputs,
 ) -> Result<(), ImportError> {
     use num_traits::ToPrimitive;
     for (section, clips) in &plan.audio_clips {
@@ -224,8 +200,7 @@ fn validate_audio(
                 details: plan.source_detail(&field, &message),
                 message,
             };
-            let path = local_input_path(base, &clip.file).map_err(fail)?;
-            record_dependency(dependencies, &path).map_err(fail)?;
+            let path = record_local_input(inputs, base, &clip.file).map_err(fail)?;
             let (rate, total) = riffra_host::read_wav_metadata(&path)
                 .map_err(|error| fail(format!("{}: {error}", path.display())))?;
             let frames = |seconds: f64| (seconds * f64::from(rate)).round().to_u64();
@@ -545,7 +520,7 @@ struct ProductionResolutionInput<'a> {
     base: &'a Path,
     data_root: &'a Path,
     scanner: &'a Path,
-    dependencies: &'a mut Dependencies,
+    inputs: &'a mut ScoreInputs,
     previous: Option<&'a CreativeSession>,
     unresolved: UnresolvedPlugins,
 }
@@ -563,7 +538,7 @@ struct PluginResolver<'a> {
     plan: &'a ScorePlan,
     base: &'a Path,
     data_root: &'a Path,
-    dependencies: &'a mut Dependencies,
+    inputs: &'a mut ScoreInputs,
     unresolved: UnresolvedPlugins,
     diagnostics: Vec<ScoreDiagnostic>,
 }
@@ -575,8 +550,8 @@ impl PluginResolver<'_> {
         vst3: &score::production::Vst3Spec,
         role: riffra_api::output::PluginRole,
     ) -> Result<plugin_source::ResolvedPlugin, ImportError> {
-        plugin_source::resolve_plugin(self.data_root, self.base, vst3, role, self.dependencies)
-            .or_else(|error| {
+        plugin_source::resolve_plugin(self.data_root, self.base, vst3, role, self.inputs).or_else(
+            |error| {
                 let path = format!("{field}.vst3.{}", error.field.name());
                 match (self.unresolved, error.field) {
                     (UnresolvedPlugins::Report, ResolveField::Plugin) => {
@@ -592,7 +567,8 @@ impl PluginResolver<'_> {
                         })
                     }
                 }
-            })
+            },
+        )
     }
 }
 
@@ -605,7 +581,7 @@ fn resolve_production(
         base,
         data_root,
         scanner,
-        dependencies,
+        inputs,
         previous,
         unresolved,
     } = input;
@@ -613,7 +589,7 @@ fn resolve_production(
         plan,
         base,
         data_root,
-        dependencies,
+        inputs,
         unresolved,
         diagnostics: Vec::new(),
     };
@@ -1263,7 +1239,7 @@ pub struct ScoreOutcome {
     pub inputs_changed: bool,
     /// Warnings produced while resolving the Score.
     pub diagnostics: Vec<ScoreDiagnostic>,
-    dependencies: Dependencies,
+    inputs: ScoreInputs,
     staged: StagedResources,
 }
 
@@ -1296,17 +1272,16 @@ impl ScoreOutcome {
         self.staged.clear();
     }
 
-    /// Reports whether a dependency changed while the candidate was prepared.
+    /// Returns the files the Session was built from.
+    pub fn inputs(&self) -> &ScoreInputs {
+        &self.inputs
+    }
+
+    /// Reports whether a file changed while the candidate was prepared.
     pub fn source_changed(&self) -> bool {
-        if let Some(source) = self.session.score_source.as_ref()
-            && let Some(path) = source.path.as_deref()
-            && std::fs::read_to_string(path).map_or(true, |text| text != *source.yaml)
-        {
-            return true;
-        }
-        self.dependencies
-            .iter()
-            .any(|(path, expected)| fingerprint(path).map_or(true, |current| current != *expected))
+        !self
+            .inputs
+            .unchanged_in(&self.inputs.observe(self.inputs.paths()))
     }
 }
 
@@ -1343,7 +1318,7 @@ pub fn import(
         link_changed: true,
         inputs_changed: true,
         diagnostics: warnings(&document.plan, catalog),
-        dependencies: std::mem::take(&mut document.dependencies),
+        inputs: document.inputs,
         staged,
     })
 }
@@ -1354,7 +1329,8 @@ pub fn import(
 /// Score no longer uses are dropped.
 ///
 /// # Errors
-/// Returns structured diagnostics for Score, source, and instrument failures.
+/// Returns structured diagnostics for Score, source, and instrument failures
+/// together with the files read until then.
 pub fn rebuild(
     previous: &CreativeSession,
     path: Option<&Path>,
@@ -1363,7 +1339,7 @@ pub fn rebuild(
     catalog: &BuiltInInstrumentCatalog,
     scanner: &Path,
     sonalloy: &Path,
-) -> Result<ScoreOutcome, ImportError> {
+) -> Result<ScoreOutcome, RebuildError> {
     rebuild_input(RebuildInput {
         previous,
         path,
@@ -1404,6 +1380,7 @@ pub fn rebuild_from_text(
         sonalloy,
         allow_unlinked: false,
     })
+    .map_err(|failure| failure.error)
 }
 
 /// Links a Project to a Score file that becomes its new source of truth.
@@ -1442,9 +1419,10 @@ pub fn link(
         sonalloy,
         allow_unlinked: true,
     })
+    .map_err(|failure| failure.error)
 }
 
-fn rebuild_input(input: RebuildInput<'_>) -> Result<ScoreOutcome, ImportError> {
+fn rebuild_input(input: RebuildInput<'_>) -> Result<ScoreOutcome, RebuildError> {
     rebuild_with_probe(
         input,
         &riffra_catalog::plugins::validation::describe_parameters,
@@ -1467,6 +1445,16 @@ struct RebuildInput<'a> {
 fn rebuild_with_probe(
     input: RebuildInput<'_>,
     describe: &impl Fn(&Path, &Vst3Plugin, &[DisplayRequest]) -> Result<ParameterDescription, String>,
+) -> Result<ScoreOutcome, RebuildError> {
+    let mut inputs = ScoreInputs::default();
+    rebuild_reading(input, describe, &mut inputs).map_err(|error| RebuildError { error, inputs })
+}
+
+/// Rebuilds a Project, leaving in `inputs` the files it read when it fails.
+fn rebuild_reading(
+    input: RebuildInput<'_>,
+    describe: &impl Fn(&Path, &Vst3Plugin, &[DisplayRequest]) -> Result<ParameterDescription, String>,
+    inputs: &mut ScoreInputs,
 ) -> Result<ScoreOutcome, ImportError> {
     let RebuildInput {
         previous,
@@ -1526,18 +1514,20 @@ fn rebuild_with_probe(
         text,
         describe,
         &|definition| inspect_definition(sonalloy, definition),
+        inputs,
     )?;
     let store = UserInstrumentStore::new(data_root, sonalloy);
     let mut staged = StagedResources::new(db);
-    let session = build(
+    let built = build(
         &mut document,
         Some(previous),
         &store,
         &mut staged,
         BuildMode::Stage,
-    )?;
+    );
+    *inputs = std::mem::take(&mut document.inputs);
+    let session = built?;
     let diagnostics = warnings(&document.plan, catalog);
-    let dependencies = std::mem::take(&mut document.dependencies);
     let yaml_changed = previous
         .score_source
         .as_ref()
@@ -1553,7 +1543,7 @@ fn rebuild_with_probe(
         session,
         yaml_changed,
         diagnostics,
-        dependencies,
+        inputs: std::mem::take(inputs),
         staged,
     })
 }
@@ -2321,6 +2311,7 @@ fn read(input: ReadInput<'_>) -> Result<ScoreDocument, ImportError> {
         None,
         &riffra_catalog::plugins::validation::describe_parameters,
         &|definition| inspect_definition(&sonalloy, definition),
+        &mut ScoreInputs::default(),
     )
 }
 
@@ -2329,6 +2320,7 @@ fn read_with_probe(
     text: Option<&str>,
     describe: &impl Fn(&Path, &Vst3Plugin, &[DisplayRequest]) -> Result<ParameterDescription, String>,
     inspect: &impl Fn(&Path) -> Result<Value, String>,
+    inputs: &mut ScoreInputs,
 ) -> Result<ScoreDocument, ImportError> {
     let ReadInput {
         path,
@@ -2341,24 +2333,29 @@ fn read_with_probe(
         previous,
         unresolved,
     } = input;
+    let unreadable = |error: String| format!("could not read score: {}: {error}", path.display());
+    let path = inputs
+        .record(path)
+        .map_err(|error| unreadable(error.to_string()))?;
     let yaml = match text {
         Some(text) => text.to_owned(),
-        None => std::fs::read_to_string(path)
-            .map_err(|error| format!("could not read score: {}: {error}", path.display()))?,
+        None => {
+            let content = inputs
+                .read(&path)
+                .map_err(|error| unreadable(error.to_string()))?;
+            String::from_utf8(content).map_err(|error| unreadable(error.to_string()))?
+        }
     };
-    let path = std::fs::canonicalize(path).map_err(|error| error.to_string())?;
     let plan = score::compile(&yaml).map_err(score_error)?;
     let base = path.parent().expect("canonical file has a parent");
-    let mut dependencies = Dependencies::new();
-    record_dependency(&mut dependencies, &path).map_err(ImportError::from)?;
-    validate_audio(&plan, base, &mut dependencies)?;
+    validate_audio(&plan, base, inputs)?;
     let resolution = resolve_production(
         ProductionResolutionInput {
             plan: &plan,
             base,
             data_root,
             scanner,
-            dependencies: &mut dependencies,
+            inputs,
             previous,
             unresolved,
         },
@@ -2401,18 +2398,17 @@ fn read_with_probe(
             continue;
         }
         let field = format!("instruments.{id}");
-        let definition =
-            resolve_definition(spec, bindings.get(id), base, catalog).map_err(|message| {
-                ImportError {
-                    details: plan.source_detail(&field, &message),
-                    message,
-                }
+        let definition = resolve_definition(spec, bindings.get(id), base, catalog, inputs)
+            .map_err(|message| ImportError {
+                details: plan.source_detail(&field, &message),
+                message,
             })?;
-        let canonical =
-            std::fs::canonicalize(&definition).map_err(|error| format!("{field}: {error}"))?;
-        record_dependency(&mut dependencies, &canonical).map_err(|message| ImportError {
-            details: plan.source_detail(&field, &message),
-            message,
+        let canonical = inputs.record(&definition).map_err(|error| {
+            let message = format!("{field}: {}: {error}", definition.display());
+            ImportError {
+                details: plan.source_detail(&field, &message),
+                message,
+            }
         })?;
         if spec["external"] == true {
             effective.insert(id.clone(), canonical.clone());
@@ -2454,7 +2450,7 @@ fn read_with_probe(
         production_inputs: resolution.inputs,
         unresolved_automation: resolution.unresolved_automation,
         unresolved_diagnostics: resolution.unresolved_diagnostics,
-        dependencies,
+        inputs: std::mem::take(inputs),
     })
 }
 
@@ -2526,7 +2522,7 @@ fn build(
         production_inputs: _,
         unresolved_automation,
         unresolved_diagnostics: _,
-        dependencies,
+        inputs,
     } = document;
     let sources = sources.clone();
     for (id, spec) in &plan.instruments {
@@ -2833,7 +2829,7 @@ fn build(
         staged,
         mode,
         &instrument_tracks,
-        dependencies,
+        inputs,
     )?;
 
     let regions = plan
@@ -3074,7 +3070,7 @@ fn build_audio_clips(
     staged: &mut StagedResources,
     mode: BuildMode,
     instrument_tracks: &BTreeMap<String, Vec<TrackId>>,
-    dependencies: &Dependencies,
+    inputs: &ScoreInputs,
 ) -> Result<Vec<AudioClip>, ImportError> {
     use num_traits::ToPrimitive;
     let mut clips = Vec::new();
@@ -3097,8 +3093,8 @@ fn build_audio_clips(
         }
         let digest = if mode == BuildMode::Stage {
             Some(
-                dependencies
-                    .get(file)
+                inputs
+                    .content(file)
                     .cloned()
                     .ok_or_else(|| format!("audio clip {} was not validated", file.display()))?,
             )
@@ -4529,9 +4525,10 @@ fn resolve_definition(
     binding: Option<&PathBuf>,
     base: &Path,
     catalog: &BuiltInInstrumentCatalog,
+    inputs: &mut ScoreInputs,
 ) -> Result<PathBuf, String> {
     if let Some(definition) = spec["definition"].as_str() {
-        return local_input_path(base, definition);
+        return record_local_input(inputs, base, definition);
     }
     if spec["external"] == true {
         return binding
@@ -4692,6 +4689,7 @@ pub(crate) mod tests {
     ) -> Result<ScoreOutcome, ImportError> {
         let db = LibraryDb::open(data_root).unwrap();
         super::rebuild(previous, path, bindings, &db, catalog, scanner, sonalloy)
+            .map_err(|failure| failure.error)
     }
 
     fn validate(
@@ -4758,6 +4756,7 @@ pub(crate) mod tests {
                     .map_err(|error| error.to_string())
                     .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
             },
+            &mut ScoreInputs::default(),
         )
         .unwrap();
         let store = UserInstrumentStore::new(data_root, Path::new("unused"));
@@ -4813,7 +4812,7 @@ pub(crate) mod tests {
             production_inputs: BTreeMap::new(),
             unresolved_automation: BTreeSet::new(),
             unresolved_diagnostics: Vec::new(),
-            dependencies: Dependencies::new(),
+            inputs: ScoreInputs::default(),
         }
     }
 
@@ -4923,7 +4922,7 @@ pub(crate) mod tests {
             production_inputs: BTreeMap::new(),
             unresolved_automation: BTreeSet::new(),
             unresolved_diagnostics: Vec::new(),
-            dependencies: Dependencies::new(),
+            inputs: ScoreInputs::default(),
         }
     }
 
@@ -5034,7 +5033,8 @@ pub(crate) mod tests {
                 &json!({"preset":"FAKE/001-decoy"}),
                 None,
                 &score_dir,
-                catalog
+                catalog,
+                &mut ScoreInputs::default(),
             )
             .is_err()
         );
@@ -5308,6 +5308,7 @@ pub(crate) mod tests {
                 .unwrap())
             },
             &|_| Ok(json!({})),
+            &mut ScoreInputs::default(),
         ) else {
             panic!("VST3 value > 1.0 must fail validation");
         };
@@ -6747,6 +6748,7 @@ pub(crate) mod tests {
                     .map_err(|error| error.to_string())
                     .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
             },
+            &mut ScoreInputs::default(),
         )
         .unwrap();
         let session = build(&mut document, None, &store, &mut staged, BuildMode::Stage).unwrap();
@@ -7151,7 +7153,7 @@ pub(crate) mod tests {
         let yaml = with_audio_clip(PRODUCTION);
         let mut document = production_document(&yaml);
         document.path = score_path.clone();
-        validate_audio(&document.plan, &score_dir, &mut document.dependencies).unwrap();
+        validate_audio(&document.plan, &score_dir, &mut document.inputs).unwrap();
         let mut staged = new_staged(&root);
         let session =
             build(&mut document, None, &store, &mut staged, BuildMode::Stage).expect("audio build");
@@ -7205,7 +7207,7 @@ pub(crate) mod tests {
 
         let mut second = production_document(&yaml);
         second.path = score_path.clone();
-        validate_audio(&second.plan, &score_dir, &mut second.dependencies).unwrap();
+        validate_audio(&second.plan, &score_dir, &mut second.inputs).unwrap();
         let mut unchanged = new_staged(&root);
         let rebuilt = build(
             &mut second,
@@ -7236,7 +7238,7 @@ pub(crate) mod tests {
         assert_ne!(renamed_yaml, yaml);
         let mut renamed = production_document(&renamed_yaml);
         renamed.path = score_path.clone();
-        validate_audio(&renamed.plan, &score_dir, &mut renamed.dependencies).unwrap();
+        validate_audio(&renamed.plan, &score_dir, &mut renamed.inputs).unwrap();
         let mut renamed_staged = new_staged(&root);
         let rebuilt = build(
             &mut renamed,
@@ -7268,7 +7270,7 @@ pub(crate) mod tests {
         std::fs::write(score_dir.join("audio/rain.wav"), changed_wav).unwrap();
         let mut third = production_document(&yaml);
         third.path = score_path.clone();
-        validate_audio(&third.plan, &score_dir, &mut third.dependencies).unwrap();
+        validate_audio(&third.plan, &score_dir, &mut third.inputs).unwrap();
         let mut replaced = new_staged(&root);
         let rebuilt = build(
             &mut third,
@@ -7302,7 +7304,7 @@ pub(crate) mod tests {
 
         let mut validated = production_document(&yaml);
         validated.path = score_path;
-        validate_audio(&validated.plan, &score_dir, &mut validated.dependencies).unwrap();
+        validate_audio(&validated.plan, &score_dir, &mut validated.inputs).unwrap();
         let mut dry = new_staged(&root);
         build(&mut validated, None, &store, &mut dry, BuildMode::Validate)
             .expect("audio validation");
@@ -7782,35 +7784,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn source_changes_are_detected_from_dependency_content() {
-        let root = std::env::temp_dir().join(format!(
-            "riffra-score-dependencies-{}",
-            riffra_core::new_instance_id()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let library = root.join("state.json");
-        std::fs::write(&library, "one").unwrap();
-        let mut dependencies = Dependencies::new();
-        record_dependency(&mut dependencies, &library).unwrap();
-        let outcome = ScoreOutcome {
-            session: CreativeSession::new(1),
-            yaml_changed: false,
-            changed: false,
-            link_changed: false,
-            inputs_changed: false,
-            diagnostics: Vec::new(),
-            dependencies,
-            staged: new_staged(&root),
-        };
-        assert!(!outcome.source_changed());
-        std::fs::write(&library, "two").unwrap();
-        assert!(outcome.source_changed());
-        std::fs::remove_file(&library).unwrap();
-        assert!(outcome.source_changed());
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn rebuild_decisions_distinguish_performance_body_and_link_changes() {
         let mut session = CreativeSession::new(1);
         session.score_source = Some(ScoreSource {
@@ -7829,7 +7802,7 @@ pub(crate) mod tests {
             link_changed: false,
             inputs_changed: false,
             diagnostics: Vec::new(),
-            dependencies: Dependencies::new(),
+            inputs: ScoreInputs::default(),
             staged: new_staged(Path::new("")),
         };
         assert!(unchanged.candidate(&session).is_none());
@@ -7845,7 +7818,7 @@ pub(crate) mod tests {
             link_changed: true,
             inputs_changed: false,
             diagnostics: Vec::new(),
-            dependencies: Dependencies::new(),
+            inputs: ScoreInputs::default(),
             staged: new_staged(Path::new("")),
         };
         let candidate = outcome.candidate(&session).expect("a link change commits");
@@ -7877,7 +7850,7 @@ pub(crate) mod tests {
             link_changed: false,
             inputs_changed: true,
             diagnostics: Vec::new(),
-            dependencies: Dependencies::new(),
+            inputs: ScoreInputs::default(),
             staged: new_staged(Path::new("")),
         };
         let candidate = outcome

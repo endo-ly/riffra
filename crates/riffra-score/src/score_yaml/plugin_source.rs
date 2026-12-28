@@ -74,7 +74,7 @@ pub(super) fn resolve_plugin(
     base: &Path,
     vst3: &Vst3Spec,
     role: PluginRole,
-    dependencies: &mut super::import::Dependencies,
+    inputs: &mut super::inputs::ScoreInputs,
 ) -> Result<ResolvedPlugin, ResolveError> {
     let name = &vst3.plugin;
     let entry = riffra_catalog::plugins::catalog::selected_named_plugin(
@@ -87,11 +87,9 @@ pub(super) fn resolve_plugin(
     let mut plugin = Vst3Plugin::new(entry.path.clone());
     plugin.plugin_identifier = entry.identifier.clone();
     if let Some(path) = &vst3.state {
-        let path = super::import::local_input_path(base, path)
+        let path = super::import::record_local_input(inputs, base, path)
             .map_err(|error| ResolveError::new(ResolveField::State, error))?;
-        super::import::record_dependency(dependencies, &path)
-            .map_err(|error| ResolveError::new(ResolveField::State, error))?;
-        let bytes = std::fs::read(&path).map_err(|error| {
+        let bytes = inputs.read(&path).map_err(|error| {
             ResolveError::new(
                 ResolveField::State,
                 format!("could not read plugin state {}: {error}", path.display()),
@@ -189,50 +187,30 @@ mod tests {
             patch: Vec::new(),
             params: BTreeMap::new(),
         };
-        let mut dependencies = crate::score_yaml::import::Dependencies::new();
-        let resolved = resolve_plugin(
-            &root,
-            &root,
-            &spec,
-            PluginRole::Instrument,
-            &mut dependencies,
-        )
-        .unwrap();
+        let mut inputs = crate::score_yaml::inputs::ScoreInputs::default();
+        let resolved =
+            resolve_plugin(&root, &root, &spec, PluginRole::Instrument, &mut inputs).unwrap();
         assert_eq!(resolved.plugin.path, plugin_path.to_string_lossy());
         assert_eq!(resolved.plugin.parameter_values, [0.75]);
         assert_eq!(resolved.plugin.state_data.as_deref(), Some("c3RhdGU="));
-        assert!(
-            resolve_plugin(&root, &root, &spec, PluginRole::Effect, &mut dependencies).is_err()
-        );
+        assert!(resolve_plugin(&root, &root, &spec, PluginRole::Effect, &mut inputs).is_err());
 
         let mut outside = spec.clone();
         outside.state = Some("../state.json".into());
         assert!(
-            resolve_plugin(
-                &root,
-                &root,
-                &outside,
-                PluginRole::Instrument,
-                &mut dependencies
-            )
-            .err()
-            .unwrap()
-            .message
-            .contains("relative")
+            resolve_plugin(&root, &root, &outside, PluginRole::Instrument, &mut inputs)
+                .err()
+                .unwrap()
+                .message
+                .contains("relative")
         );
         outside.state = Some(state_path.to_string_lossy().into_owned());
         assert!(
-            resolve_plugin(
-                &root,
-                &root,
-                &outside,
-                PluginRole::Instrument,
-                &mut dependencies
-            )
-            .err()
-            .unwrap()
-            .message
-            .contains("relative")
+            resolve_plugin(&root, &root, &outside, PluginRole::Instrument, &mut inputs)
+                .err()
+                .unwrap()
+                .message
+                .contains("relative")
         );
 
         let mut patched = spec.clone();
@@ -241,48 +219,29 @@ mod tests {
             value: riffra_api::output::PluginStateValue::Text("Warm".into()),
         }];
         assert!(
-            resolve_plugin(
-                &root,
-                &root,
-                &patched,
-                PluginRole::Instrument,
-                &mut dependencies
-            )
-            .is_err()
+            resolve_plugin(&root, &root, &patched, PluginRole::Instrument, &mut inputs).is_err()
         );
 
         let mut different = snapshot.clone();
         different.plugin_identifier = "other-class".into();
         std::fs::write(&state_path, serde_json::to_vec(&different).unwrap()).unwrap();
         assert!(
-            resolve_plugin(
-                &root,
-                &root,
-                &spec,
-                PluginRole::Instrument,
-                &mut dependencies
-            )
-            .err()
-            .unwrap()
-            .message
-            .contains("different VST3")
+            resolve_plugin(&root, &root, &spec, PluginRole::Instrument, &mut inputs)
+                .err()
+                .unwrap()
+                .message
+                .contains("different VST3")
         );
 
         let mut invalid = snapshot;
         invalid.state_data = Some("invalid-base64".into());
         std::fs::write(&state_path, serde_json::to_vec(&invalid).unwrap()).unwrap();
         assert!(
-            resolve_plugin(
-                &root,
-                &root,
-                &spec,
-                PluginRole::Instrument,
-                &mut dependencies
-            )
-            .err()
-            .unwrap()
-            .message
-            .contains("base64")
+            resolve_plugin(&root, &root, &spec, PluginRole::Instrument, &mut inputs)
+                .err()
+                .unwrap()
+                .message
+                .contains("base64")
         );
         std::fs::remove_dir_all(root).unwrap();
     }

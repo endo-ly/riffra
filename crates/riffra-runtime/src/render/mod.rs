@@ -107,6 +107,8 @@ pub(crate) struct SharedRenderConditions {
     process_start_tick: u64,
     start_tick: u64,
     end_tick: u64,
+    /// Tick the song ends at, wherever the range ends. The mix fade-out follows it.
+    song_end_tick: u64,
     tail_seconds: f64,
     block_size: u32,
     sample_rate: u32,
@@ -154,6 +156,8 @@ pub(crate) struct TimelineRenderContext<'a> {
     pub(crate) options: RenderOptions,
     /// Scope fixed by the caller instead of resolved from `options`.
     pub(crate) scope: Option<&'a RenderScope>,
+    /// Warnings about the song, reported with the result.
+    pub(crate) song_warnings: Vec<String>,
 }
 
 /// Validated Track order and skipped IDs for a stem render request.
@@ -186,6 +190,8 @@ pub(crate) struct StemRenderContext<'a> {
     pub(crate) range: RenderRange,
     /// Absolute directory for external copies of the completed stem files.
     pub(crate) output_directory: Option<String>,
+    /// Warnings about the song, reported with the result.
+    pub(crate) song_warnings: Vec<String>,
 }
 
 /// Stem metadata and cleanup guard awaiting atomic job completion.
@@ -211,6 +217,8 @@ pub(crate) struct CaptureRenderContext<'a> {
     pub(crate) source_revision: RevisionNumber,
     pub(crate) created_at_ms: u64,
     pub(crate) params: riffra_api::params::RenderCaptureParams,
+    /// Warnings about the song, reported with the result.
+    pub(crate) song_warnings: Vec<String>,
 }
 
 /// Timeline metadata and cleanup guard awaiting atomic job completion.
@@ -367,6 +375,7 @@ fn render_timeline_pending(
         created_at_ms,
         options,
         scope,
+        song_warnings,
     } = context;
     let output_path = options
         .output_path
@@ -443,6 +452,7 @@ fn render_timeline_pending(
     )?;
     warnings.extend(plan.dependency_warnings.iter().cloned());
     warnings.append(&mut automation_warnings);
+    warnings.extend(song_warnings);
 
     let timebase = &session.arrangement.timebase;
     let range_start_ms =
@@ -694,6 +704,7 @@ fn render_conditions(
         process_start_tick: process_start_tick(session, path, start_tick),
         start_tick,
         end_tick,
+        song_end_tick: riffra_core::entire_arrangement_end_tick(session),
         tail_seconds,
         block_size: work.render.block_size.unwrap_or(DEFAULT_OFFLINE_BLOCK_SIZE),
         sample_rate: work.render.sample_rate.unwrap_or(source_sample_rate),
@@ -857,6 +868,7 @@ fn render_capture_pending(
         source_revision,
         created_at_ms,
         params,
+        song_warnings,
     } = context;
     let resolved = capture::resolve_capture(session, work, &params)?;
     let external = params
@@ -1090,6 +1102,7 @@ fn render_capture_pending(
         frames,
         captures,
         gain_reductions,
+        warnings: song_warnings,
         exported_directory: None,
         pre_roll_seconds: plan
             .conditions
@@ -1199,6 +1212,7 @@ fn render_stems_pending(
         selection,
         range,
         output_directory,
+        song_warnings,
     } = context;
     let data_root = library_db.data_root();
     let output_directory = output_directory
@@ -1494,6 +1508,7 @@ fn render_stems_pending(
         frames,
         stems,
         skipped_track_ids: selection.skipped_track_ids,
+        warnings: song_warnings,
         section_name,
         section_occurrence,
         pre_roll_seconds: plan
@@ -1915,6 +1930,7 @@ fn build_render_plan_with_required(
         cached_audio.push(cached.lease);
     }
     let (mut graph, diagnostics) = project_graph(&render_session, &render_work, &resources)?;
+    graph.mixdown.musical_end_tick = conditions.song_end_tick;
     graph.mixdown.plugin_warm_up_seconds = pacing.plugin_warm_up_seconds;
     let dependency_warnings = validate_render_dependencies(&render_session, &diagnostics)?;
 
@@ -2086,6 +2102,13 @@ pub(crate) fn resolve_range(
     }
 }
 
+fn greatest_common_divisor(mut left: u64, mut right: u64) -> u64 {
+    while right != 0 {
+        (left, right) = (right, left % right);
+    }
+    left
+}
+
 fn section_identity(range: &RenderRange) -> (Option<String>, Option<u32>) {
     match range {
         RenderRange::Section { name, occurrence } => (Some(name.clone()), Some(*occurrence)),
@@ -2251,6 +2274,7 @@ pub(super) mod tests {
             created_at_ms,
             options,
             scope: None,
+            song_warnings: Vec::new(),
         }
     }
 
@@ -2337,6 +2361,7 @@ pub(super) mod tests {
                 source_revision: 42,
                 created_at_ms: 1,
                 params,
+                song_warnings: Vec::new(),
             },
             |request, _| {
                 calls.fetch_add(1, Ordering::Relaxed);
@@ -2451,6 +2476,7 @@ pub(super) mod tests {
                     all_gain_reductions: true,
                     ..Default::default()
                 },
+                song_warnings: Vec::new(),
             },
             |request, _| {
                 let OfflineRenderTarget::Captures {
@@ -2494,6 +2520,7 @@ pub(super) mod tests {
                     targets: vec![CaptureTarget::Master],
                     ..Default::default()
                 },
+                song_warnings: Vec::new(),
             },
             |request, _| {
                 assert!(request.graph.tracks[0].muted);
@@ -2534,6 +2561,7 @@ pub(super) mod tests {
                     }],
                     ..Default::default()
                 },
+                song_warnings: Vec::new(),
             },
             |_, _| unreachable!("a missing plugin fails before rendering"),
             None,
@@ -2675,6 +2703,7 @@ pub(super) mod tests {
                 selection: select_stem_tracks(&session, true, &[]).unwrap(),
                 range: RenderRange::EntireArrangement,
                 output_directory: None,
+                song_warnings: Vec::new(),
             },
             |request, _| {
                 for (_, path) in request.capture_outputs() {
@@ -2844,6 +2873,7 @@ pub(super) mod tests {
                 selection,
                 range: RenderRange::EntireArrangement,
                 output_directory: None,
+                song_warnings: Vec::new(),
             },
             |request, _| {
                 assert_eq!(request.graph.tracks[0].audio_clips.len(), 1);
@@ -2990,6 +3020,7 @@ pub(super) mod tests {
                 selection,
                 range: RenderRange::EntireArrangement,
                 output_directory: None,
+                song_warnings: Vec::new(),
             },
             |request, _| {
                 calls.fetch_add(1, Ordering::Relaxed);
@@ -3173,6 +3204,7 @@ pub(super) mod tests {
                 selection,
                 range: RenderRange::EntireArrangement,
                 output_directory: None,
+                song_warnings: Vec::new(),
             },
             |request, _| {
                 calls.fetch_add(1, Ordering::Relaxed);
@@ -3258,6 +3290,7 @@ pub(super) mod tests {
                 selection,
                 range: RenderRange::EntireArrangement,
                 output_directory: None,
+                song_warnings: Vec::new(),
             },
             |request, _| {
                 for (_, path) in request.capture_outputs() {
@@ -4093,6 +4126,7 @@ pub(super) mod tests {
                 selection,
                 range: RenderRange::EntireArrangement,
                 output_directory: Some(stem_directory.to_string_lossy().into_owned()),
+                song_warnings: Vec::new(),
             },
             |request, _| {
                 for (_, path) in request.capture_outputs() {
@@ -4148,6 +4182,7 @@ pub(super) mod tests {
                 selection: select_stem_tracks(&multi, true, &[]).unwrap(),
                 range: RenderRange::EntireArrangement,
                 output_directory: Some(stem_directory.to_string_lossy().into_owned()),
+                song_warnings: Vec::new(),
             },
             |_, _| unreachable!("an existing stem fails before rendering"),
             None,
@@ -4431,6 +4466,7 @@ pub(super) mod tests {
                     .unwrap(),
                 range: RenderRange::EntireArrangement,
                 output_directory: None,
+                song_warnings: Vec::new(),
             },
             |request, _| {
                 calls.fetch_add(1, Ordering::Relaxed);
@@ -4710,6 +4746,7 @@ pub(super) mod tests {
                 process_start_tick: 0,
                 start_tick: 0,
                 end_tick: 3_840,
+                song_end_tick: 3_840,
                 tail_seconds: 0.25,
                 block_size: 512,
                 sample_rate: 48_000,
@@ -4792,6 +4829,7 @@ pub(super) mod tests {
                 source_revision: 1,
                 created_at_ms: 10,
                 params,
+                song_warnings: Vec::new(),
             },
             |request, _| {
                 render_calls.fetch_add(1, Ordering::Relaxed);

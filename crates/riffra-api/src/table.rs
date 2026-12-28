@@ -726,9 +726,9 @@ control_commands! {
         TakeComparisonSwitch = "take.comparison.switch" (TakeComparisonParams) -> AudioStatus, project, web(browser);
         TakeComparisonStop = "take.comparison.stop" (EmptyParams) -> AudioStatus, project, web(browser);
 
-        RenderStart = "render.start" (RenderStartParams) -> Job, project;
-        RenderStems = "render.stems" (RenderStemsParams) -> Job, project;
-        RenderRemix = "render.remix" (RenderRemixParams) -> Job, project;
+        RenderStart = "render.start" (RenderStartParams) -> Job, project(long);
+        RenderStems = "render.stems" (RenderStemsParams) -> Job, project(long);
+        RenderRemix = "render.remix" (RenderRemixParams) -> Job, project(long);
         RenderCapture = "render.capture" (RenderCaptureParams) -> Job, project(long);
         RenderExport = "render.export" (RenderExportParams) -> RenderExport, host;
         RenderList = "render.list" (EmptyParams) -> RenderList, host;

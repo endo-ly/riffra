@@ -10,9 +10,7 @@ import {
 } from '@/session';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { Notice } from '@/shared/ui/message/Notice';
-import styles from './ScoreSyncNotice.module.css';
-
-const MAX_DIAGNOSTICS = 5;
+import { ScoreDiagnostics } from '@/shared/ui/ScoreDiagnostics';
 
 /** Notices for a linked Score whose file and Project have diverged. */
 const DIVERGED_NOTICES = {
@@ -88,19 +86,7 @@ export function ScoreSyncNotice() {
           diagnostics.length > 0
             ? {
                 summary: `${diagnostics.length} issue${diagnostics.length === 1 ? '' : 's'}`,
-                content: (
-                  <ul className={styles.diagnostics}>
-                    {diagnostics.slice(0, MAX_DIAGNOSTICS).map((diagnostic, index) => (
-                      <li key={`${diagnostic.path}-${index}`}>
-                        <code>
-                          {diagnostic.path || 'score'}
-                          {diagnostic.line > 0 ? `:${diagnostic.line}:${diagnostic.column}` : ''}
-                        </code>{' '}
-                        {diagnostic.message}
-                      </li>
-                    ))}
-                  </ul>
-                ),
+                content: <ScoreDiagnostics diagnostics={diagnostics} />,
               }
             : undefined
         }

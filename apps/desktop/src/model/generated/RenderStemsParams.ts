@@ -22,4 +22,9 @@ range: RenderRange,
  * Absolute directory outside Riffra's render store for the completed WAVs and `render.json`;
  * it is created when missing.
  */
-outputDirectory?: string | null, };
+outputDirectory?: string | null, 
+/**
+ * Render the song without the linked Score's changes when they cannot be reflected, and
+ * report the reason in the result's `warnings` instead of failing.
+ */
+allowStaleScore: boolean, };

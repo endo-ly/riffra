@@ -31,7 +31,7 @@ export function createJobRunner(api: Pick<NativeApi, 'cancelBackgroundJob'>, sto
     async run<J extends Exclude<BackgroundJobStatus, { kind: 'audition' }>>(
       start: () => Promise<J>,
       onCompleted: (result: NonNullable<J['result']>) => void,
-      onFailed: (message: string) => void,
+      onFailed: (message: string, cause?: unknown) => void,
     ): Promise<boolean> {
       const { foregroundJobId, jobsById, hostScope } = mirror();
       const foreground = foregroundJobId ? jobsById[foregroundJobId] : undefined;
@@ -41,7 +41,7 @@ export function createJobRunner(api: Pick<NativeApi, 'cancelBackgroundJob'>, sto
       try {
         started = await start();
       } catch (error) {
-        if (mirror().hostScope === hostScope) onFailed(errorText(error));
+        if (mirror().hostScope === hostScope) onFailed(errorText(error), error);
         return false;
       } finally {
         starting = false;

@@ -202,6 +202,7 @@ impl DawHost {
             score_sync: Mutex::new(super::state::initial_score_sync(&project.read().canonical)),
             score_watch_handle: Mutex::new(None),
             score_rebuild: Mutex::new(()),
+            reflected_score: Mutex::new(None),
             lease: Mutex::new(None),
             audition_cache_cleanup: Mutex::new(None),
             identity: identity.clone(),

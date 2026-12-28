@@ -289,6 +289,8 @@ pub struct RenderStemsResult {
     pub stems: Vec<RenderStem>,
     /// Tracks skipped by an all-Tracks request because they had no unmuted Clips.
     pub skipped_track_ids: Vec<TrackId>,
+    /// Warnings about the song the stems play.
+    pub warnings: Vec<String>,
     /// Score section name for a section render.
     #[serde(default)]
     pub section_name: Option<String>,
@@ -330,6 +332,8 @@ pub struct RenderCaptureResult {
     pub frames: u64,
     pub captures: Vec<RenderCapture>,
     pub gain_reductions: Vec<RenderGainReduction>,
+    /// Warnings about the song the capture plays.
+    pub warnings: Vec<String>,
     /// External directory containing the copied capture files and `render.json`, when requested.
     pub exported_directory: Option<String>,
     /// Seconds processed before the start of the range to build up reverb, dynamics, and held

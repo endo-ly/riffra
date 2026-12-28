@@ -1,6 +1,6 @@
 //! Which Track instruments are cached, and the content key that names their audio.
 
-use super::super::SharedRenderConditions;
+use super::super::{SharedRenderConditions, greatest_common_divisor};
 use riffra_core::{
     AutomationInterpolation, AutomationLane, AutomationPoint, AutomationTarget, CreativeSession,
     FrameRange, InstrumentControlEvent, InstrumentControlEventKind, InstrumentKeyswitch,
@@ -400,13 +400,6 @@ impl MidiClipKey<'_> {
     }
 }
 
-fn greatest_common_divisor(mut left: u64, mut right: u64) -> u64 {
-    while right != 0 {
-        (left, right) = (right, left % right);
-    }
-    left
-}
-
 fn cache_key(input: TrackCacheInput<'_>) -> Result<String, String> {
     let TrackCacheInput {
         session,
@@ -759,6 +752,7 @@ mod tests {
             process_start_tick: start_tick,
             start_tick,
             end_tick,
+            song_end_tick: end_tick,
             tail_seconds: 0.5,
             block_size: 512,
             sample_rate: 48_000,

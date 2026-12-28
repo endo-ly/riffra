@@ -5,6 +5,7 @@
 
 pub mod export;
 pub mod import;
+pub mod inputs;
 
 pub mod locate;
 mod parameters;

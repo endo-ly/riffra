@@ -1,11 +1,15 @@
-//! File watching for the active Project's linked Score YAML.
+//! File watching for the active Project's linked Score and the files it reads.
 
 use super::HostState;
-use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use super::state::ReflectedScore;
+use notify::event::{AccessKind, AccessMode, ModifyKind};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use riffra_api::output::{ScoreDiagnostic, ScoreSyncState, ScoreSyncStatus};
-use riffra_control::ProtocolError;
+use riffra_control::{ErrorCode, ProtocolError};
 use riffra_core::{CanonicalState, CommitSource, Origin};
-use riffra_host::open_project::{ProjectWriter, ScoreLinkView};
+use riffra_host::open_project::{ProjectSnapshot, ProjectWriter, ScoreLinkView};
+use riffra_score::score_yaml::inputs::ScoreInputs;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, TryLockError, Weak};
@@ -57,21 +61,9 @@ impl HostState {
     }
 }
 
-struct Pending {
-    project_id: String,
-    path: String,
-    yaml: String,
-}
-
-impl Pending {
-    fn is(&self, project_id: &str, path: &str, yaml: &str) -> bool {
-        self.project_id == project_id && self.path == path && self.yaml == yaml
-    }
-}
-
-/// What the watcher concludes from the linked Project and its Score file.
-#[derive(Debug, PartialEq, Eq)]
-enum Verdict {
+/// How the linked Project relates to its Score file and the files it reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Verdict {
     Unlinked,
     Failed,
     Synced,
@@ -81,7 +73,20 @@ enum Verdict {
 }
 
 impl Verdict {
-    fn state(&self) -> ScoreSyncState {
+    /// Asks for a rebuild of a Score that matches while the status is still
+    /// `Failed` or `Reading`, so that the diagnostics the status lost are
+    /// computed again.
+    fn restoring(self, status: ScoreSyncState) -> Self {
+        if self == Self::Synced
+            && matches!(status, ScoreSyncState::Failed | ScoreSyncState::Reading)
+        {
+            Self::Changed
+        } else {
+            self
+        }
+    }
+
+    fn state(self) -> ScoreSyncState {
         match self {
             Self::Unlinked => ScoreSyncState::Unlinked,
             Self::Failed => ScoreSyncState::Failed,
@@ -93,69 +98,117 @@ impl Verdict {
     }
 }
 
-/// Judges the Score file against the published state of the Project.
+/// Judges the observed files against the published state of the Project.
 ///
-/// A file equal to the score base but seen while the status is still
-/// `Failed` or `Reading` is `Changed`, so that the rebuild recomputes the
-/// diagnostics the status lost.
-fn judge(link: Option<&ScoreLinkView>, file: Option<&str>, current: ScoreSyncState) -> Verdict {
+/// `reflected` holds the files the score base was built from. Without them a
+/// file besides the Score may have changed unnoticed, so the Score counts as
+/// changed unless the Project has changes of its own to keep.
+fn judge(
+    link: Option<&ScoreLinkView>,
+    reflected: Option<&ScoreInputs>,
+    observed: &ScoreInputs,
+) -> Verdict {
     let Some(link) = link else {
         return Verdict::Unlinked;
     };
-    let Some(file) = file else {
+    let path = Path::new(&link.path);
+    if !observed.is_readable(path) {
         return Verdict::Failed;
-    };
+    }
     let Some(base) = &link.base_yaml else {
         return Verdict::Held;
     };
-    match (**base == *file, link.unreflected) {
-        (true, true) => Verdict::Unreflected,
-        (true, false) if matches!(current, ScoreSyncState::Failed | ScoreSyncState::Reading) => {
-            Verdict::Changed
-        }
-        (true, false) => Verdict::Synced,
-        (false, true) => Verdict::Held,
-        (false, false) => Verdict::Changed,
+    let changed = !observed.holds_text(path, base)
+        || reflected.is_some_and(|reflected| !reflected.unchanged_in(observed));
+    match (changed, link.unreflected) {
+        (true, true) => Verdict::Held,
+        (false, true) => Verdict::Unreflected,
+        (true, false) => Verdict::Changed,
+        (false, false) if reflected.is_none() => Verdict::Changed,
+        (false, false) => Verdict::Synced,
     }
 }
 
-/// The linked Score file as it was last read.
+impl HostState {
+    fn reflected_for(&self, snapshot: &ProjectSnapshot) -> Option<Arc<ReflectedScore>> {
+        let link = snapshot.score_link.as_ref()?;
+        self.reflected_score(&snapshot.canonical.project_id, &link.path)
+    }
+
+    /// Judges the linked Score by what its files hold now.
+    pub(super) fn judge_score(&self, snapshot: &ProjectSnapshot) -> Verdict {
+        let link = snapshot.score_link.as_ref();
+        let reflected = self.reflected_for(snapshot);
+        let inputs = reflected.as_ref().map(|reflected| &reflected.inputs);
+        let unknown = ScoreInputs::default();
+        let observed = inputs.unwrap_or(&unknown).observe(
+            link.map(|link| Path::new(&link.path))
+                .into_iter()
+                .chain(inputs.into_iter().flat_map(ScoreInputs::paths)),
+        );
+        let verdict = judge(link, inputs, &observed);
+        if verdict == Verdict::Synced
+            && let Some(reflected) = &reflected
+        {
+            self.renew_reflected_score(reflected, observed);
+        }
+        verdict
+    }
+}
+
+/// The files that decide whether the Project has its Score, as last observed.
 #[derive(Default)]
-struct WatchedFile {
-    path: String,
-    content: Option<String>,
+struct WatchedFiles {
+    /// Project and link the files belong to.
+    link: Option<(String, String)>,
+    reflected: Option<Arc<ReflectedScore>>,
+    observed: ScoreInputs,
+    targets: Vec<PathBuf>,
 }
 
-impl WatchedFile {
-    fn refresh(&mut self, path: &str) {
-        let content = match std::fs::read_to_string(path) {
-            Ok(content) => Some(content),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => {
-                tracing::warn!(%error, path, "linked Score file could not be read");
-                None
-            }
-        };
-        self.path = path.to_owned();
-        self.content = content;
+impl WatchedFiles {
+    fn belong_to(&self, reflected: Option<&Arc<ReflectedScore>>) -> bool {
+        self.reflected.as_ref().map(Arc::as_ptr) == reflected.map(Arc::as_ptr)
     }
 
-    fn content(&self, path: &str) -> Option<&str> {
-        if self.path != path {
-            return None;
-        }
-        self.content.as_deref()
-    }
-
-    fn clear(&mut self) {
-        self.path.clear();
-        self.content = None;
+    /// Observes the Score file, the files behind the score base, and those the
+    /// last failed attempt read. Their folders are watched before the files are
+    /// read, so a later write is either observed here or reported as an event.
+    fn refresh(
+        &mut self,
+        backend: &mut EventBackend,
+        reflected: Option<Arc<ReflectedScore>>,
+        failed: Option<&ScoreInputs>,
+    ) {
+        let paths = self
+            .link
+            .iter()
+            .map(|(_, path)| Path::new(path))
+            .chain(
+                reflected
+                    .iter()
+                    .flat_map(|reflected| reflected.inputs.paths()),
+            )
+            .chain(failed.into_iter().flat_map(ScoreInputs::paths))
+            .collect::<BTreeSet<_>>();
+        backend.set_targets(
+            paths
+                .iter()
+                .filter_map(|path| watch_directory(path))
+                .collect(),
+        );
+        self.targets = paths
+            .iter()
+            .map(|path| event_path(&absolute(path)))
+            .collect();
+        self.observed = self.observed.observe(paths);
+        self.reflected = reflected;
     }
 }
 
 struct NativeWatch {
     watcher: RecommendedWatcher,
-    watched_dir: Option<PathBuf>,
+    watched_dirs: BTreeSet<PathBuf>,
 }
 
 impl NativeWatch {
@@ -167,32 +220,46 @@ impl NativeWatch {
         })?;
         Ok(Self {
             watcher,
-            watched_dir: None,
+            watched_dirs: BTreeSet::new(),
         })
     }
 
-    fn set_target(&mut self, directory: Option<PathBuf>) -> bool {
-        if self.watched_dir == directory {
-            return true;
-        }
-        if let Some(old) = self.watched_dir.take()
-            && let Err(error) = self.watcher.unwatch(&old)
-        {
-            tracing::warn!(%error, path = %old.display(), "linked Score directory could not be unwatched");
-        }
-        let Some(new) = directory else {
-            return true;
-        };
-        match self.watcher.watch(&new, RecursiveMode::NonRecursive) {
-            Ok(()) => {
-                self.watched_dir = Some(new);
-                true
+    fn set_targets(&mut self, directories: BTreeSet<PathBuf>) -> bool {
+        for old in self.watched_dirs.difference(&directories) {
+            if let Err(error) = self.watcher.unwatch(old) {
+                tracing::warn!(%error, path = %old.display(), "linked Score directory could not be unwatched");
             }
-            Err(error) => {
+        }
+        for new in directories.difference(&self.watched_dirs) {
+            if let Err(error) = self.watcher.watch(new, RecursiveMode::NonRecursive) {
                 tracing::warn!(%error, path = %new.display(), "linked Score directory could not be watched");
-                false
+                return false;
             }
         }
+        self.watched_dirs = directories;
+        true
+    }
+
+    /// Ends the watch of a folder that was removed or renamed, so that a folder
+    /// taking its place is watched anew.
+    fn drop_moved(&mut self, event: &Event) {
+        if !matches!(
+            event.kind,
+            EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+        ) {
+            return;
+        }
+        let watcher = &mut self.watcher;
+        self.watched_dirs.retain(|directory| {
+            let moved = event
+                .paths
+                .iter()
+                .any(|path| event_path(path) == event_path(directory));
+            if moved && let Err(error) = watcher.unwatch(directory) {
+                tracing::debug!(%error, path = %directory.display(), "watch of a moved folder had already ended");
+            }
+            !moved
+        });
     }
 }
 
@@ -212,14 +279,14 @@ impl EventBackend {
         }
     }
 
-    fn set_target(&mut self, directory: Option<PathBuf>) {
+    fn set_targets(&mut self, directories: BTreeSet<PathBuf>) {
         let fallback = match self {
             Self::Native(watcher) => {
-                if watcher.set_target(directory) {
+                if watcher.set_targets(directories) {
                     false
                 } else {
                     tracing::warn!(
-                        "OS Score file watching could not watch the linked Score directory; falling back to polling"
+                        "OS Score file watching could not watch every linked Score directory; falling back to polling"
                     );
                     true
                 }
@@ -231,12 +298,19 @@ impl EventBackend {
         }
     }
 
+    fn drop_moved(&mut self, event: &Event) {
+        match self {
+            Self::Native(watcher) => watcher.drop_moved(event),
+            Self::Poll => {}
+        }
+    }
+
     fn polls(&self) -> bool {
         matches!(self, Self::Poll)
     }
 }
 
-/// Watches the one Score file the active Project links and applies changes.
+/// Watches the files behind the Score the active Project links and applies changes.
 pub(super) struct ScoreWatcher {
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     sender: Sender<WatchSignal>,
@@ -311,32 +385,53 @@ fn earliest(current: Option<Instant>, candidate: Instant) -> Option<Instant> {
     Some(current.map_or(candidate, |current| current.min(candidate)))
 }
 
-fn watch_directory(path: &str) -> PathBuf {
-    let path = Path::new(path);
-    path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .to_path_buf()
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn same_file_name(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> bool {
+/// Returns the nearest existing folder above a file, where the file or a folder
+/// leading to it appears.
+fn watch_directory(path: &Path) -> Option<PathBuf> {
+    absolute(path)
+        .ancestors()
+        .skip(1)
+        .find(|directory| directory.is_dir())
+        .map(Path::to_path_buf)
+}
+
+/// Returns the form in which paths of events and watched files compare equal.
+fn event_path(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
-        left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+        PathBuf::from(path.to_string_lossy().to_lowercase())
     }
     #[cfg(not(windows))]
     {
-        left == right
+        path.to_path_buf()
     }
 }
 
-fn event_touches(event: &Event, target: &str) -> bool {
-    let Some(target_name) = Path::new(target).file_name() else {
-        return false;
+/// Whether an event may have changed what one of the watched files holds.
+///
+/// Reading a file is no change. A folder matters only when it appears or
+/// disappears, because its own metadata moves with every file inside it.
+fn event_touches(event: &Event, targets: &[PathBuf]) -> bool {
+    if event.need_rescan() {
+        return true;
+    }
+    let entry_moved = match event.kind {
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => false,
+        EventKind::Access(_) => return false,
+        EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_)) => {
+            true
+        }
+        EventKind::Any | EventKind::Modify(_) | EventKind::Other => false,
     };
     event.paths.iter().any(|path| {
-        path.file_name()
-            .is_some_and(|name| same_file_name(name, target_name))
+        let path = event_path(path);
+        targets
+            .iter()
+            .any(|target| *target == path || (entry_moved && target.starts_with(&path)))
     })
 }
 
@@ -351,15 +446,14 @@ impl Drop for SyncAck {
 }
 
 fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: EventBackend) {
-    let mut pending: Option<Pending> = None;
-    let mut failed: Option<Pending> = None;
-    let mut watched = WatchedFile::default();
-    let mut target: Option<String> = None;
+    let mut pending: Option<ScoreInputs> = None;
+    let mut failed: Option<ScoreInputs> = None;
+    let mut watched = WatchedFiles::default();
     let mut dirty_since: Option<Instant> = None;
     let mut retry_at: Option<Instant> = None;
     let mut poll_at = Instant::now() + POLL_INTERVAL;
     let mut evaluate = true;
-    let mut refresh_file = true;
+    let mut refresh_files = true;
     #[cfg(test)]
     let mut sync_ack: Option<Sender<()>> = None;
 
@@ -389,10 +483,8 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
                 }
                 Ok(WatchSignal::File(result)) => match result {
                     Ok(event) => {
-                        if target
-                            .as_deref()
-                            .is_some_and(|target| event_touches(&event, target))
-                        {
+                        backend.drop_moved(&event);
+                        if event_touches(&event, &watched.targets) {
                             dirty_since = Some(Instant::now());
                         }
                     }
@@ -408,7 +500,7 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
             if dirty_since.is_some_and(|dirty| now >= dirty + SETTLE_TIME) {
                 dirty_since = None;
                 evaluate = true;
-                refresh_file = true;
+                refresh_files = true;
             }
             if dirty_since.is_none() {
                 if retry_at.is_some_and(|retry| now >= retry) {
@@ -418,7 +510,7 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
                 if backend.polls() && now >= poll_at {
                     poll_at = now + POLL_INTERVAL;
                     evaluate = true;
-                    refresh_file = true;
+                    refresh_files = true;
                 }
             }
             if !evaluate {
@@ -428,7 +520,7 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
         evaluate = false;
         #[cfg(test)]
         let _sync_ack = sync_ack.take().map(SyncAck);
-        let mut refresh = std::mem::take(&mut refresh_file);
+        let mut refresh = std::mem::take(&mut refresh_files);
         let Some(state) = shared.upgrade() else {
             break;
         };
@@ -441,10 +533,9 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
         }
         let snapshot = state.project.read();
         let link = snapshot.score_link.as_ref();
-        let next_target = link.map(|link| link.path.clone());
-        if next_target != target {
-            target = next_target;
-            backend.set_target(target.as_deref().map(watch_directory));
+        let next_link = link.map(|link| (snapshot.canonical.project_id.clone(), link.path.clone()));
+        if next_link != watched.link {
+            watched.link = next_link;
             dirty_since = None;
             pending = None;
             failed = None;
@@ -453,22 +544,27 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
         if dirty_since.is_some() && !refresh {
             continue;
         }
-        if refresh {
-            if let Some(link) = link {
-                watched.refresh(&link.path);
-            } else {
-                watched.clear();
-            }
+        let reflected = state.reflected_for(&snapshot);
+        if refresh || !watched.belong_to(reflected.as_ref()) {
+            watched.refresh(&mut backend, reflected, failed.as_ref());
         }
-        let file = link.and_then(|link| watched.content(&link.path));
+        let observed = &watched.observed;
         let current = state.score_sync_status();
-        let verdict = judge(link, file, current.state);
-        let (Verdict::Changed, Some(link), Some(yaml)) = (&verdict, link, file) else {
+        let verdict = judge(
+            link,
+            watched
+                .reflected
+                .as_ref()
+                .map(|reflected| &reflected.inputs),
+            observed,
+        )
+        .restoring(current.state);
+        let (Verdict::Changed, Some(link)) = (verdict, link) else {
             pending = None;
             failed = None;
-            let target_status = status_of(&snapshot.canonical, link, &verdict, &current);
+            let target_status = status_of(&snapshot.canonical, link, verdict, &current);
             if target_status != current {
-                if let Some(_writer) = lock_if_unchanged(&state, &snapshot, file, &verdict) {
+                if let Some(_writer) = lock_if_unchanged(&state, &snapshot, observed, verdict) {
                     state.set_score_sync(target_status);
                 } else {
                     retry_at = Some(Instant::now() + BUSY_RETRY);
@@ -476,30 +572,25 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
             }
             continue;
         };
-        let project_id = &snapshot.canonical.project_id;
         if failed
             .as_ref()
-            .is_some_and(|item| item.is(project_id, &link.path, yaml))
+            .is_some_and(|failed| failed.unchanged_in(observed))
         {
             continue;
         }
         if !pending
             .as_ref()
-            .is_some_and(|item| item.is(project_id, &link.path, yaml))
+            .is_some_and(|pending| pending.unchanged_in(observed))
         {
-            let Some(_writer) = lock_if_unchanged(&state, &snapshot, file, &verdict) else {
+            let Some(_writer) = lock_if_unchanged(&state, &snapshot, observed, verdict) else {
                 retry_at = Some(Instant::now() + BUSY_RETRY);
                 continue;
             };
-            pending = Some(Pending {
-                project_id: project_id.clone(),
-                path: link.path.clone(),
-                yaml: yaml.to_owned(),
-            });
+            pending = Some(observed.clone());
             state.set_score_sync(status_of(
                 &snapshot.canonical,
                 Some(link),
-                &verdict,
+                verdict,
                 &current,
             ));
         }
@@ -520,15 +611,29 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
             }
             Err(TryLockError::Poisoned(_)) => panic!("Score rebuild lock was poisoned"),
         };
-        let Some(mut writer) = lock_if_unchanged(&state, &snapshot, file, &verdict) else {
+        let Some(mut writer) = lock_if_unchanged(&state, &snapshot, observed, verdict) else {
             retry_at = Some(Instant::now() + BUSY_RETRY);
             continue;
         };
-        let item = pending.take();
-        if let Err(error) = super::project::synchronize_score(&state, &mut writer) {
-            state.set_score_sync(failed_status(project_id, &link.path, diagnostics(&error)));
-            failed = item;
+        pending = None;
+        let Err(failure) = super::project::synchronize_score(&state, &mut writer) else {
+            failed = None;
+            continue;
+        };
+        if failure.error.code == ErrorCode::Conflict {
+            dirty_since = Some(Instant::now());
+            continue;
         }
+        state.set_score_sync(failed_status(
+            &snapshot.canonical.project_id,
+            &link.path,
+            failure_diagnostics(&failure.error),
+        ));
+        let mut attempted = observed.clone();
+        attempted.extend(failure.inputs);
+        failed = Some(attempted);
+        evaluate = true;
+        refresh_files = true;
     }
 }
 
@@ -538,9 +643,9 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
 /// command is writing, so it is made again once the lock is held.
 fn lock_if_unchanged<'a>(
     state: &'a HostState,
-    expected: &riffra_host::open_project::ProjectSnapshot,
-    file: Option<&str>,
-    verdict: &Verdict,
+    expected: &ProjectSnapshot,
+    observed: &ScoreInputs,
+    verdict: Verdict,
 ) -> Option<ProjectWriter<'a>> {
     let writer = state
         .project
@@ -554,14 +659,21 @@ fn lock_if_unchanged<'a>(
         return None;
     }
     let current_state = state.score_sync_status().state;
-    (judge(current.score_link.as_ref(), file, current_state) == *verdict).then_some(writer)
+    let reflected = state.reflected_for(&current);
+    let now = judge(
+        current.score_link.as_ref(),
+        reflected.as_ref().map(|reflected| &reflected.inputs),
+        observed,
+    )
+    .restoring(current_state);
+    (now == verdict).then_some(writer)
 }
 
 /// Builds the status the verdict calls for.
 fn status_of(
     canonical: &CanonicalState,
     link: Option<&ScoreLinkView>,
-    verdict: &Verdict,
+    verdict: Verdict,
     current: &ScoreSyncStatus,
 ) -> ScoreSyncStatus {
     let project_id = canonical.project_id.clone();
@@ -571,7 +683,7 @@ fn status_of(
             ..ScoreSyncStatus::default()
         };
     };
-    if *verdict == Verdict::Failed {
+    if verdict == Verdict::Failed {
         return failed_status(&canonical.project_id, &link.path, unreadable(&link.path));
     }
     let state = verdict.state();
@@ -594,11 +706,15 @@ fn status_of(
     }
 }
 
+pub(super) fn unreadable_score(path: &str) -> String {
+    format!("the linked Score file could not be read: {path}")
+}
+
 fn unreadable(path: &str) -> Vec<ScoreDiagnostic> {
     vec![ScoreDiagnostic {
         severity: riffra_api::output::ScoreDiagnosticSeverity::Error,
         path: String::new(),
-        message: format!("the linked Score file could not be read: {path}"),
+        message: unreadable_score(path),
         line: 0,
         column: 0,
         detail: None,
@@ -619,7 +735,7 @@ fn failed_status(
     }
 }
 
-fn diagnostics(error: &ProtocolError) -> Vec<ScoreDiagnostic> {
+pub(super) fn failure_diagnostics(error: &ProtocolError) -> Vec<ScoreDiagnostic> {
     let detail = error.details.clone().unwrap_or_default();
     vec![ScoreDiagnostic {
         severity: riffra_api::output::ScoreDiagnosticSeverity::Error,
@@ -808,6 +924,7 @@ mod tests {
         let score_path = root.join("score.yaml");
         let (state, _) = linked_watch_state(&root, &score_path, &score_yaml("1"));
         let watcher = ScoreWatcher::start(&state).unwrap();
+        watcher.synchronize();
         let subscription = state.subscribe_events().unwrap();
         while try_recv(&subscription).is_ok() {}
         let before = state.project.read().canonical.sequence;
@@ -859,6 +976,7 @@ mod tests {
             &score_yaml("1"),
         );
         let watcher = ScoreWatcher::start(&state).unwrap();
+        watcher.synchronize();
         let before = state.project.read().canonical.sequence;
 
         std::fs::write(&score_path, score_yaml("2")).unwrap();
@@ -877,6 +995,7 @@ mod tests {
         let score_path = root.join("score.yaml");
         let (state, _) = linked_watch_state(&root, &score_path, &score_yaml("1"));
         let watcher = ScoreWatcher::start(&state).unwrap();
+        watcher.synchronize();
         let before = state.project.read().canonical.sequence;
         state
             .audio
@@ -909,7 +1028,9 @@ mod tests {
         let yaml_a = score_yaml("1");
         let (state, _) = linked_watch_state(&root, &score_a, &yaml_a);
         let watcher = ScoreWatcher::start(&state).unwrap();
-        let score_b = root.join("b/score.yaml");
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        std::fs::write(root.join("b/score.yaml"), &yaml_a).unwrap();
+        let score_b = std::fs::canonicalize(root.join("b/score.yaml")).unwrap();
         let project_b_id = {
             let mut session_b = state.project.read().canonical.session.clone();
             let source = session_b.score_source.as_mut().unwrap();
@@ -925,8 +1046,6 @@ mod tests {
                 .unwrap()
                 .project_id
         };
-        std::fs::create_dir_all(score_b.parent().unwrap()).unwrap();
-        std::fs::write(&score_b, score_yaml("1")).unwrap();
         let current_project = state.project.read().canonical.project_id.clone();
         let response = state.dispatch_request(
             ControlRequest::new(
@@ -973,7 +1092,7 @@ mod tests {
         let mut backend = EventBackend::start(sender);
 
         // Act
-        backend.set_target(Some(root.join("missing")));
+        backend.set_targets(BTreeSet::from([root.join("missing")]));
 
         // Assert
         assert!(backend.polls());
@@ -989,45 +1108,174 @@ mod tests {
     }
 
     #[test]
-    fn the_verdict_follows_the_file_the_score_base_and_the_unreflected_flag() {
-        let verdict = |link: Option<ScoreLinkView>, file: Option<&str>, current| {
-            judge(link.as_ref(), file, current)
+    fn the_verdict_follows_the_files_the_score_base_and_the_unreflected_flag() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!(
+            "riffra-score-watch-verdict-{}",
+            riffra_core::new_instance_id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let score = root.join("score.yaml");
+        let state = root.join("state.json");
+        let observe = |yaml: &str, plugin_state: &str| {
+            std::fs::write(&score, yaml).unwrap();
+            std::fs::write(&state, plugin_state).unwrap();
+            ScoreInputs::default().observe([score.as_path(), state.as_path()])
         };
-        let synced = ScoreSyncState::Synced;
+        let linked = |base, unreflected| ScoreLinkView {
+            path: score.to_string_lossy().into_owned(),
+            ..link(base, unreflected)
+        };
+        let reflected = observe("a", "1");
+        let same = reflected.clone();
+        let new_state = observe("a", "2");
+        let new_yaml = observe("b", "1");
+        std::fs::remove_file(&score).unwrap();
+        let missing = reflected.observe(reflected.paths());
+        let _ = std::fs::remove_dir_all(root);
 
-        assert_eq!(verdict(None, Some("a"), synced), Verdict::Unlinked);
+        for (base, unreflected, known, observed, expected) in [
+            (Some("a"), false, true, &same, Verdict::Synced),
+            (Some("a"), false, true, &new_state, Verdict::Changed),
+            (Some("a"), false, true, &new_yaml, Verdict::Changed),
+            (Some("a"), false, false, &same, Verdict::Changed),
+            (Some("a"), true, true, &same, Verdict::Unreflected),
+            (Some("a"), true, false, &same, Verdict::Unreflected),
+            (Some("a"), true, true, &new_state, Verdict::Held),
+            (Some("a"), true, true, &new_yaml, Verdict::Held),
+            (None, false, false, &same, Verdict::Held),
+            (Some("a"), false, true, &missing, Verdict::Failed),
+        ] {
+            // Act
+            let verdict = judge(
+                Some(&linked(base, unreflected)),
+                known.then_some(&reflected),
+                observed,
+            );
+
+            // Assert
+            assert_eq!(verdict, expected, "{base:?} {unreflected} {known}");
+        }
+        assert_eq!(judge(None, None, &same), Verdict::Unlinked);
         assert_eq!(
-            verdict(Some(link(Some("a"), false)), None, synced),
-            Verdict::Failed
-        );
-        assert_eq!(
-            verdict(Some(link(Some("a"), false)), Some("a"), synced),
-            Verdict::Synced
-        );
-        assert_eq!(
-            verdict(Some(link(Some("a"), true)), Some("a"), synced),
-            Verdict::Unreflected
-        );
-        assert_eq!(
-            verdict(Some(link(Some("a"), false)), Some("b"), synced),
+            Verdict::Synced.restoring(ScoreSyncState::Failed),
             Verdict::Changed
         );
-        assert_eq!(
-            verdict(Some(link(Some("a"), true)), Some("b"), synced),
-            Verdict::Held
-        );
-        assert_eq!(
-            verdict(Some(link(None, false)), Some("a"), synced),
-            Verdict::Held
-        );
-        assert_eq!(
-            verdict(
-                Some(link(Some("a"), false)),
-                Some("a"),
-                ScoreSyncState::Failed
+    }
+
+    #[test]
+    fn only_events_that_may_change_a_watched_file_are_accepted() {
+        use notify::event::{CreateKind, DataChange, MetadataKind, RemoveKind};
+
+        // Arrange
+        let song = std::env::temp_dir().join("song");
+        let targets = [event_path(&song.join("voices/lead.json"))];
+        let write = EventKind::Modify(ModifyKind::Data(DataChange::Any));
+
+        for (kind, path, expected) in [
+            (write, "voices/lead.json", true),
+            (EventKind::Create(CreateKind::Any), "voices/lead.json", true),
+            (EventKind::Remove(RemoveKind::Any), "voices", true),
+            (write, "voices/other.json", false),
+            (write, "lead.json", false),
+            (
+                EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)),
+                "voices",
+                false,
             ),
-            Verdict::Changed
-        );
+            (EventKind::Modify(ModifyKind::Any), "voices", false),
+            (
+                EventKind::Access(AccessKind::Open(AccessMode::Any)),
+                "voices/lead.json",
+                false,
+            ),
+        ] {
+            // Act
+            let touches = event_touches(&Event::new(kind).add_path(song.join(path)), &targets);
+
+            // Assert
+            assert_eq!(touches, expected, "{kind:?} {path}");
+        }
+    }
+
+    #[test]
+    fn files_the_score_reads_are_reflected_and_retried_after_a_failure() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!(
+            "riffra-score-watch-inputs-{}",
+            riffra_core::new_instance_id()
+        ));
+        let score_path = root.join("score.yaml");
+        let yaml = |state: &str| {
+            score_yaml("1").replace(
+                r#""plugin":"Bass""#,
+                &format!(r#""plugin":"Bass","state":"{state}""#),
+            )
+        };
+        let plugin_state = |data: &str| {
+            serde_json::json!({
+                "schemaVersion": 2,
+                "pluginIdentifier": "bass-class",
+                "pluginPath": "Bass.vst3",
+                "parameterValues": [],
+                "stateData": data,
+            })
+            .to_string()
+        };
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("lead.json"), plugin_state("b25l")).unwrap();
+        let (state, _) = linked_watch_state(&root, &score_path, &yaml("lead.json"));
+        let watcher = ScoreWatcher::start(&state).unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Synced, None);
+        watcher.synchronize();
+        let before = state.project.read().canonical.sequence;
+        let reflected_state = || {
+            let snapshot = state.project.read();
+            snapshot.canonical.session.arrangement.tracks[0]
+                .instrument
+                .as_ref()
+                .unwrap()
+                .as_vst3()
+                .unwrap()
+                .state_data
+                .as_deref()
+                .map(str::to_owned)
+        };
+
+        // Act and assert: a changed state file alone is reflected
+        std::fs::write(root.join("lead.json"), plugin_state("dHdv")).unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 1));
+        assert_eq!(reflected_state().as_deref(), Some("dHdv"));
+
+        // Act and assert: correcting a broken state file retries the reflection
+        std::fs::write(root.join("lead.json"), "broken").unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Failed, None);
+        std::fs::write(root.join("lead.json"), plugin_state("dGhyZWU=")).unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 2));
+        assert_eq!(reflected_state().as_deref(), Some("dGhyZWU="));
+
+        // Act and assert: so does a file that appears in a folder that was missing
+        std::fs::write(&score_path, yaml("voices/lead.json")).unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Failed, None);
+        std::fs::create_dir_all(root.join("voices")).unwrap();
+        std::fs::write(root.join("voices/lead.json"), plugin_state("Zm91cg==")).unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 3));
+        assert_eq!(reflected_state().as_deref(), Some("Zm91cg=="));
+
+        // Act and assert: a folder that takes the place of a removed one is watched
+        std::fs::remove_dir_all(root.join("voices")).unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Failed, None);
+        std::fs::create_dir_all(root.join("voices")).unwrap();
+        std::fs::write(root.join("voices/lead.json"), plugin_state("Zml2ZQ==")).unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 4));
+        std::fs::write(root.join("voices/lead.json"), plugin_state("c2l4")).unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 5));
+        assert_eq!(reflected_state().as_deref(), Some("c2l4"));
+        assert_eq!(state.project.read().canonical.sequence, before + 5);
+
+        watcher.shutdown();
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1056,9 +1304,9 @@ mod tests {
 
         // Act
         canonical.sequence = 8;
-        let same = status_of(&canonical, Some(&held), &Verdict::Held, &current);
+        let same = status_of(&canonical, Some(&held), Verdict::Held, &current);
         canonical.project_id = "other-project".into();
-        let other = status_of(&canonical, Some(&held), &Verdict::Held, &current);
+        let other = status_of(&canonical, Some(&held), Verdict::Held, &current);
 
         // Assert
         assert_eq!(same.state, ScoreSyncState::Held);

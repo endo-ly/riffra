@@ -3,6 +3,7 @@ import { createTestSession, TestSessionProvider } from '@/test/support/session-p
 import type { MixdownSettings, RenderResult, RenderSettingsPatch } from '@/model/generated';
 import { canonicalState, defaultSession, defaultWork } from '@/native/preview/fixtures';
 import { asAssetId } from '@/model/ids';
+import { NativeCommandError } from '@/native/invoke';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -205,6 +206,56 @@ it('releases local dirty state when the form returns to canonical values', () =>
   fireEvent.click(screen.getByRole('button', { name: 'External tail update' }));
 
   expect(screen.getByLabelText('Tail (seconds)')).toHaveValue(5);
+});
+
+it('offers the current song when the Score file could not be reflected', async () => {
+  const api = createFakeNativeApi();
+  const startRenderJob = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new NativeCommandError({
+        code: 'commandFailed',
+        message: 'the linked Score file is not reflected',
+        details: {
+          reason: 'scoreNotReflected',
+          diagnostics: [
+            {
+              severity: 'error',
+              path: 'phrases.theme',
+              message: 'unknown degree',
+              line: 12,
+              column: 3,
+            },
+          ],
+        },
+      }),
+    )
+    .mockResolvedValue({
+      kind: 'render',
+      id: 'job:render',
+      state: 'running',
+      progress: 0,
+      message: 'rendering',
+      result: null,
+    });
+  api.startRenderJob = startRenderJob;
+  render(
+    <TestSessionProvider api={api}>
+      <MixdownDialog session={defaultSession()} work={defaultWork()} onClose={() => undefined} />
+    </TestSessionProvider>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save and render' }));
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('phrases.theme:12:3 unknown degree');
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Render the current song' })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Render the current song' }));
+
+  await waitFor(() => expect(startRenderJob).toHaveBeenCalledTimes(2));
+  expect(startRenderJob.mock.calls.map((call) => call[1])).toEqual([false, true]);
+  await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
 });
 
 it('does not report a user-cancelled render as an error', async () => {

@@ -61,6 +61,10 @@ stems: Array<RenderStem>,
  */
 skippedTrackIds: Array<TrackId>, 
 /**
+ * Warnings about the song the stems play.
+ */
+warnings: Array<string>, 
+/**
  * Score section name for a section render.
  */
 sectionName: string | null, 

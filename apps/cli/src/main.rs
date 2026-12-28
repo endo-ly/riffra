@@ -463,6 +463,7 @@ fn render_visual_export_audio(
             render_mode: None,
             output_path: Some(output_path),
         }),
+        allow_stale_score: false,
     }));
     let render_response = attached.request(ONE_SHOT_REQUEST_ID.into(), render_command, None)?;
     if !render_response.ok {
