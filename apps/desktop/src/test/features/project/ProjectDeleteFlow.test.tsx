@@ -4,8 +4,8 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProjectHostSelector } from '@/features/project/ProjectHostSelector';
 import { ToastStack } from '@/shared/ui/message/ToastStack';
+import { ControlledProjectHostSelector } from '@/test/support/project-host-selector';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import { renderWithSession } from '@/test/support/session-provider';
 
@@ -40,7 +40,7 @@ describe('project deletion flow', () => {
     const user = userEvent.setup();
     renderWithSession(
       <>
-        <ProjectHostSelector />
+        <ControlledProjectHostSelector />
         <ToastStack />
       </>,
       { api },

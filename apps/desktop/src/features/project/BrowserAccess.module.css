@@ -1,0 +1,73 @@
+.browserAccess {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1-5) 0;
+}
+
+.header {
+  min-height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.label {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-small);
+}
+
+.status {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-micro);
+}
+
+.urlRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.url {
+  min-width: 0;
+  flex: 1;
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-micro);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.urlRow > button {
+  flex: 0 0 auto;
+}
+
+.published {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.published > svg {
+  width: 120px;
+  height: 120px;
+  border-radius: var(--radius-sm);
+}
+
+.login {
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+.trayNote {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-micro);
+  line-height: 1.5;
+}

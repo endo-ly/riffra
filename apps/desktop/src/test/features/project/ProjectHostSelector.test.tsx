@@ -1,4 +1,3 @@
-import { createSession } from '@/session/session-context';
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
@@ -8,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostConnectionState, ProjectState } from '@/model/generated';
 import { defaultProjectState } from '@/native/preview/fixtures';
 import { openProjectPackage } from '@/native/dialog';
-import { ProjectHostSelector } from '@/features/project/ProjectHostSelector';
+import { createSession } from '@/session/session-context';
+import { ControlledProjectHostSelector } from '@/test/support/project-host-selector';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 import { createTestSession, renderWithSession } from '@/test/support/session-provider';
 
@@ -58,7 +58,7 @@ async function renderSelector({
   const { store } = testSession;
   store.dispatchHostEvent({ type: 'hostConnectionChanged', state, bootstrap: null, error: null });
   if (hostError) store.dispatchHostEvent({ type: 'hostErrorChanged', error: hostError });
-  renderWithSession(<ProjectHostSelector />, { api, session: testSession });
+  renderWithSession(<ControlledProjectHostSelector />, { api, session: testSession });
   return { api, session: testSession };
 }
 

@@ -43,8 +43,7 @@
   gap: 1px;
 }
 
-.projectName,
-.hostLine {
+.projectName {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -58,8 +57,31 @@
 }
 
 .hostLine {
+  min-width: 0;
+  display: flex;
+  align-items: center;
   color: var(--color-text-muted);
   font-size: var(--font-size-micro);
+}
+
+.hostName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.publishedIcon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-left: var(--space-1);
+  color: var(--color-accent);
+}
+
+.publishedIcon svg {
+  width: var(--size-icon-sm);
+  height: var(--size-icon-sm);
 }
 
 .saveDot,
