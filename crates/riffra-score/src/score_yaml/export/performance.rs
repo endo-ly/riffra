@@ -357,14 +357,7 @@ fn drum_phrase(content: &Content) -> Map<String, Value> {
     let mut definition = Map::new();
     for members in content.drums.values() {
         for (member, bars) in members {
-            definition.insert(
-                member.clone(),
-                if bars.len() == 1 {
-                    Value::String(bars[0].clone())
-                } else {
-                    Value::Array(bars.iter().map(|bar| Value::String(bar.clone())).collect())
-                },
-            );
+            definition.insert(member.clone(), Value::String(bars.join(" || ")));
         }
     }
     definition

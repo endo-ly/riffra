@@ -1,3 +1,4 @@
+mod drums;
 pub(crate) mod emit;
 mod lower;
 mod parse;
@@ -172,6 +173,22 @@ impl Error {
         self.context.get_or_insert_with(Box::default).token_location =
             Some((offset, token.to_owned()));
         self
+    }
+    /// Places an error raised while reading one `bar` of the scalar at `path`,
+    /// where the bar starts at `offset`.
+    fn in_bar(mut self, path: &str, offset: usize, bar: &str) -> Self {
+        let context = self.context.get_or_insert_with(Box::default);
+        if context.token_location.is_none() {
+            // A folded scalar breaks lines between words, so only a word can be
+            // found in the source text.
+            let word = bar.split_whitespace().next().unwrap_or_default();
+            context.token_location = Some((bar.len() - bar.trim_start().len(), word.to_owned()));
+            self.actual = Some(Box::new(Value::String(bar.trim().to_owned())));
+        }
+        if let Some((start, _)) = &mut context.token_location {
+            *start += offset;
+        }
+        self.at(path)
     }
     fn with_score_position(mut self, position: time::Quarter, source_bar: Option<usize>) -> Self {
         let context = self.context.get_or_insert_with(Box::default);
@@ -2179,7 +2196,7 @@ mod tests {
         doc["form"][0]["bars"] = json!(4);
         doc["sections"]["a"] = json!({"drums":"beat"});
         doc["instruments"]["drum"] = json!({"external":true,"trigger_note_midi":36});
-        doc["drums"] = json!({"beat":{"drum":["x... .... .... ....",".... x... .... ...."],"overrides":[{"when":{"bars":[3,"last"]},"drum":".... .... X... ...."}]}});
+        doc["drums"] = json!({"beat":{"drum":"x... .... .... .... || .... x... .... ....","overrides":[{"when":{"bars":[3,"last"]},"drum":".... .... X... ...."}]}});
         assert_eq!(
             notes(&compile(&doc.to_string()).unwrap(), "drum")
                 .iter()
@@ -2197,8 +2214,58 @@ mod tests {
         assert_eq!(error.path, "drums.beat.drum");
         assert_eq!(
             error.message,
-            "section bars must be a multiple of the phrase length"
+            "a 2-bar drum pattern cannot repeat evenly over 3 bars"
         );
+    }
+
+    #[test]
+    fn drum_notes_point_at_their_token_and_fit_a_short_last_bar() {
+        let score = "\
+meta: {title: Drums, bpm: 120, meter: 4/4, gate: 1}
+form:
+  - {section: a, bars: 2, tonic: C, last_bar_quarters: 2}
+sections:
+  a: {drums: beat}
+drums:
+  beat:
+    items:
+      - kick: 'x... .... | .... x... || x... ...X'
+instruments:
+  kick: {external: true, trigger_note_midi: 36}
+";
+        let plan = compile(score).unwrap();
+        assert_eq!(
+            plan.lanes[0]
+                .sources
+                .iter()
+                .map(|source| (source.bar, source.step.as_str(), source.line, source.column))
+                .collect::<Vec<_>>(),
+            [
+                (1, "1", 9, 16),
+                (1, "13", 9, 33),
+                (2, "1", 9, 41),
+                (2, "8", 9, 49)
+            ]
+        );
+        assert_eq!(plan.lanes[0].sources[3].path, "drums.beat.items[0].kick");
+
+        let error = compile(
+            &score
+                .replace("...X'", "....'")
+                .replace("|| x...", "|| x..z"),
+        )
+        .unwrap_err();
+        assert_eq!((error.line, error.column), (9, 44));
+        let error = compile(&score.replace("...X'", "... .... ....'")).unwrap_err();
+        assert_eq!((error.line, error.column), (9, 41));
+
+        let folded = score.replace(
+            "  a: {drums: beat}\n",
+            "  a:\n    drums: beat\n    chords:\n    - >-\n      1:maj ||\n      4:maj:8\n      5:7:8\n",
+        );
+        let error = compile(&folded).unwrap_err();
+        assert_eq!((error.line, error.column), (10, 7));
+        assert_eq!(error.detail["actual"], "4:maj:8 5:7:8");
     }
 
     #[test]
@@ -3295,6 +3362,25 @@ mod tests {
         );
         doc["form"].as_array_mut().unwrap().pop();
 
+        doc["form"][0]["bars"] = json!(6);
+        doc["sections"]["phrase"]["parts"]["main"]["loop"] = json!(true);
+        doc["sections"]["phrase"]["parts"]["main"]["pedal"] =
+            json!(["p--------------- || ---------------.", "................"]);
+        assert_eq!(
+            pedals(&compile(&doc.to_string()).unwrap()),
+            [
+                (q(0, 1), true),
+                (q(31, 4), false),
+                (q(12, 1), true),
+                (q(79, 4), false)
+            ],
+            "the three bars of the list repeat over the part"
+        );
+        doc["form"][0]["bars"] = json!(4);
+        let error = compile(&doc.to_string()).unwrap_err();
+        assert_eq!(error.path, "sections.phrase.parts.main.pedal");
+        doc["form"][0]["bars"] = json!(1);
+
         doc["sections"]["phrase"]["parts"]["main"]["pedal"] = json!(["-p-- ---- ---- ----"]);
         let error = compile(&doc.to_string()).unwrap_err();
         assert!(error.message.contains("without a preceding pedal press"));
@@ -3396,7 +3482,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("parts");
-        doc["sections"]["phrase"]["chords"] = json!(["1:maj:8 4:maj:8", "<5:maj"]);
+        doc["sections"]["phrase"]["chords"] = json!(["1:maj:8 4:maj:8 || <5:maj"]);
         let plan = compile(&doc.to_string()).unwrap();
         let ppq = u64::from(plan.ticks_per_beat);
         assert_eq!(
@@ -3411,11 +3497,28 @@ mod tests {
                 (15 * ppq / 4, "5:maj".to_owned())
             ]
         );
-        doc["sections"]["phrase"]["chords"] = json!(["1:maj:8 4:maj:4", "1:maj"]);
-        assert!(
-            compile(&doc.to_string()).is_err(),
-            "explicit lengths must sum to the bar"
-        );
+        for (chords, path, actual) in [
+            (
+                json!(["1:maj || 1:maj:8 4:maj:4"]),
+                "sections.phrase.chords[0]",
+                json!("1:maj:8 4:maj:4"),
+            ),
+            (
+                json!(["1:maj", "1:maj 4:what"]),
+                "sections.phrase.chords[1]",
+                json!("4:what"),
+            ),
+            (
+                json!(["1:maj || 4:maj", "5:maj"]),
+                "sections.phrase.chords",
+                Value::Null,
+            ),
+        ] {
+            doc["sections"]["phrase"]["chords"] = chords;
+            let error = compile(&doc.to_string()).unwrap_err();
+            assert_eq!(error.path, path);
+            assert_eq!(error.detail["actual"], actual);
+        }
     }
 
     #[test]

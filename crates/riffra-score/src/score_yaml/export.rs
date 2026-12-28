@@ -1013,7 +1013,7 @@ mod tests {
             "bass_line":["1:16","5:16"],
             "chorus_line":["6:8 b7:8","1':16"]
         },
-        "drums":{"beat":{"kick":["x... .... .... ...."],"snare":[".... .... x... ...."]}},
+        "drums":{"beat":{"kick":"x... .... .... ....","snare":".... .... x... ...."}},
         "instruments":{
             "lead":{"source":{"vst3":{"plugin":"Synth"}},"gain_db":-3},
             "bass":{"source":{"vst3":{"plugin":"Bass"}}},
@@ -1949,7 +1949,7 @@ mix:
                 "events":[{"kind":"hit","instrument":"kick","at":{"bar":2,"step":1},"velocity":64}]
             }
         },
-        "drums":{"beat":{"kick":["x...x.","x....."],"snare":["....x.","..x..."]}},
+        "drums":{"beat":{"kick":"x...x. || x.....","snare":"....x. || ..x..."}},
         "instruments":{
             "kick":{"kit":"drums","trigger_note_midi":36,"role":"Kick role","sound":"Kick sound"},
             "snare":{"kit":"drums","trigger_note_midi":38,"role":"Snare role","sound":"Snare sound"}

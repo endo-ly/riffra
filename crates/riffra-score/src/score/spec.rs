@@ -99,8 +99,9 @@ sections:
         pedal: ["p--- ---- p--- ----", "p--- ---- ---- ----"]
         phrase: ["(1 3 5):4 (4 6 1'):4 (3 5 7):8 | (5 7 2'):8~ (4 6 1'):8"]
     drums:
-      kick: "X... .... | X... ...."
-      hat: "xoxx xoxx | xoxx xoxX"
+      items:
+        - kick: "X... .... | X... .... || X... ..x. | X... ...."
+          hat:  "xoxx xoxx | xoxx xoxX"
 instruments:
   lead: { preset: LEAD/001-analog-saw-lead }
   piano: { source: { vst3: { plugin: Example Piano } } }
