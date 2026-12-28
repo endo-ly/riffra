@@ -23,6 +23,7 @@ mod model;
 #[cfg(test)]
 mod types;
 mod update_commands;
+mod window_lifecycle;
 
 use browser_access::BrowserAccessManager;
 use host_commands::*;
@@ -30,15 +31,11 @@ use host_connection::{DesktopHostSettings, HostConnectionManager, NativeCommandE
 use model::BootstrapState;
 use riffra_control::{LoggedProcess, start_process_log};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once};
-use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri::{Manager, RunEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_window_state::StateFlags;
-
-/// Set while a close request waits for the Host or for the user's answer.
-/// Starting Riffra again clears it, which keeps the window open.
-static CLOSE_PENDING: AtomicBool = AtomicBool::new(false);
+use window_lifecycle::WindowLifecycle;
 
 /// The services that exist once Desktop startup has succeeded.
 struct DesktopServices {
@@ -148,6 +145,13 @@ fn open_services(app: &tauri::App) -> Result<DesktopServices, String> {
         .map_err(|error| format!("Application resources are unavailable: {error}"))?
         .join("riffra-resources");
     let riffra_binary = beside_executable("riffra")?;
+    let browser_access = BrowserAccessManager::open(
+        app.handle().clone(),
+        riffra_binary.clone(),
+        resources_root.join("web"),
+    );
+    let resumes_browser_access = browser_access::resume::take(app.handle());
+    let resuming = Arc::clone(&browser_access);
     let host_connection = HostConnectionManager::open(
         app.handle().clone(),
         DesktopHostSettings {
@@ -155,15 +159,15 @@ fn open_services(app: &tauri::App) -> Result<DesktopServices, String> {
             built_in_instruments_root: resources_root.join("instruments").join("builtin"),
             showcase_resources_root: resources_root.join("showcase"),
             safe_mode,
-            riffra_binary: riffra_binary.clone(),
+            riffra_binary,
             engine_binary: engine_binary_path()?,
         },
+        move |host| {
+            if resumes_browser_access && let Err(error) = resuming.start(host.instance_id) {
+                tracing::warn!(%error, "browser access could not resume after the update");
+            }
+        },
     )?;
-    let browser_access = BrowserAccessManager::open(
-        app.handle().clone(),
-        riffra_binary,
-        resources_root.join("web"),
-    );
     Ok(DesktopServices {
         host_connection,
         browser_access,
@@ -180,72 +184,6 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
         shutdown_once: Once::new(),
     });
     outcome
-}
-
-/// Brings the main window to the front, whatever state it was left in.
-fn show_main_window(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
-        return;
-    };
-    for result in [window.show(), window.unminimize(), window.set_focus()] {
-        if let Err(error) = result {
-            tracing::warn!(%error, "main window could not be brought to the front");
-        }
-    }
-}
-
-/// Closes the window once the user accepts losing the work its Host is still
-/// doing. Runs on its own thread because it waits for the Host and the user.
-fn close_after_confirmation(window: tauri::Window, host: Arc<HostConnectionManager>) {
-    if CLOSE_PENDING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let closing = window.clone();
-    let spawned = std::thread::Builder::new()
-        .name("riffra-desktop-close".into())
-        .spawn(move || {
-            if let Some(work) = host.interrupted_work() {
-                let confirmed = closing
-                    .dialog()
-                    .message(format!("{work} in progress. Closing Riffra stops it."))
-                    .title("Close Riffra?")
-                    .kind(MessageDialogKind::Warning)
-                    .buttons(MessageDialogButtons::OkCancelCustom(
-                        "Close Riffra".into(),
-                        "Keep open".into(),
-                    ))
-                    .parent(&closing)
-                    .blocking_show();
-                // The answer outweighs a start requested while it was awaited.
-                CLOSE_PENDING.store(confirmed, Ordering::Release);
-            }
-            finish_close(&closing);
-        });
-    if let Err(error) = spawned {
-        tracing::error!(%error, "running work could not be checked before closing");
-        finish_close(&window);
-    }
-}
-
-/// Closes the window unless the close request was withdrawn. The decision and
-/// the release of the single-instance lock share the main thread with incoming
-/// start requests, so a new start either keeps this window or opens its own.
-fn finish_close(window: &tauri::Window) {
-    let closing = window.clone();
-    let scheduled = window.run_on_main_thread(move || {
-        if !CLOSE_PENDING.swap(false, Ordering::AcqRel) {
-            return;
-        }
-        tracing::info!("Riffra is closing");
-        // The lock belongs to the application, not to the window.
-        tauri_plugin_single_instance::destroy(closing.app_handle());
-        if let Err(error) = closing.destroy() {
-            tracing::error!(%error, "main window could not be closed");
-        }
-    });
-    if let Err(error) = scheduled {
-        tracing::error!(%error, "main window could not be closed");
-    }
 }
 
 /// Reports a startup failure to the user and exits with a non-zero status
@@ -277,9 +215,8 @@ pub fn run() {
     // A development build runs beside the installed application.
     if !cfg!(debug_assertions) {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            let kept_open = CLOSE_PENDING.swap(false, Ordering::AcqRel);
-            tracing::info!(kept_open, "Riffra was started again");
-            show_main_window(app);
+            tracing::info!("Riffra was started again");
+            window_lifecycle::open(app);
         }));
     }
     let app = match builder
@@ -292,22 +229,13 @@ pub fn run() {
                 .with_state_flags(StateFlags::all() - StateFlags::VISIBLE)
                 .build(),
         )
-        .on_window_event(|window, event| {
-            let WindowEvent::CloseRequested { api, .. } = event else {
-                return;
-            };
-            let Some(state) = window.try_state::<AppState>() else {
-                return;
-            };
-            let Some(services) = state.services.as_ref() else {
-                return;
-            };
-            api.prevent_close();
-            close_after_confirmation(window.clone(), Arc::clone(&services.host_connection));
-        })
+        .manage(WindowLifecycle::default())
+        .on_window_event(window_lifecycle::on_window_event)
+        .on_menu_event(|app, event| window_lifecycle::on_menu_event(app, &event))
+        .on_tray_icon_event(|app, event| window_lifecycle::on_tray_icon_event(app, &event))
         .setup(|app| {
             match initialize(app) {
-                Ok(()) => show_main_window(app.handle()),
+                Ok(()) => window_lifecycle::show_main_window(app.handle()),
                 Err(error) => {
                     tracing::error!(%error, "Riffra Desktop could not start");
                     report_startup_failure(app, &error);
@@ -336,11 +264,15 @@ pub fn run() {
             std::process::exit(1);
         }
     };
-    app.run(|app, event| {
-        if matches!(event, RunEvent::Exit)
-            && let Some(state) = app.try_state::<AppState>()
-        {
-            state.shutdown();
+    app.run(|app, event| match event {
+        RunEvent::ExitRequested { code, api, .. } => {
+            window_lifecycle::on_exit_requested(app, code, &api);
         }
+        RunEvent::Exit => {
+            if let Some(state) = app.try_state::<AppState>() {
+                state.shutdown();
+            }
+        }
+        _ => {}
     });
 }

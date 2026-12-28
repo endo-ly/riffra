@@ -18,6 +18,7 @@ mod gateway;
 mod tailscale;
 
 pub(crate) mod commands;
+pub(crate) mod resume;
 
 /// The current browser access mode and the values the user sees.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -97,6 +98,7 @@ impl BrowserAccessOutlet for TauriBrowserAccessOutlet {
         if let Err(error) = self.app.emit("browser-access-changed", state) {
             tracing::debug!(%error, "Browser access state event could not be delivered");
         }
+        crate::window_lifecycle::sync_tray_tooltip(&self.app);
     }
 }
 
