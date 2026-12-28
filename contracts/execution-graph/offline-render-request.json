@@ -754,7 +754,8 @@
     "kind": "mixdown",
     "destination": "renders/song.wav"
   },
-  "startTick": 0,
+  "processStartTick": 480,
+  "startTick": 960,
   "endTick": 7680,
   "sampleRate": 48000,
   "blockSize": 512,

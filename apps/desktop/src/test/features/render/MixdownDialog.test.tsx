@@ -100,7 +100,13 @@ it.each(['measured', 'unavailable'] as const)(
       trackId: null,
       sectionName: null,
       sectionOccurrence: null,
-      pacing: { renderMode: 'offline', pluginWarmUpSeconds: 0, realtimePlugins: [] },
+      preRollSeconds: 0,
+      pacing: {
+        renderMode: 'offline',
+        pluginWarmUpSeconds: 0,
+        realtimePlugins: [],
+        cachedInstruments: [],
+      },
       state: 'completed',
       message: 'completed',
     };

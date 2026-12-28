@@ -220,6 +220,7 @@ impl DawHost {
             output_listeners,
             binaries: config.binaries.clone(),
             render_worker: render::RenderWorker::new(config.binaries.engine.clone()),
+            instrument_cache: render::InstrumentCache::default(),
             audio_preferences: Mutex::new(preferences.clone()),
             startup_gate: Mutex::new(()),
             lifecycle: HostLifecycle::new(),

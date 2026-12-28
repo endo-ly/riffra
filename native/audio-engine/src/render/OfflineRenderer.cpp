@@ -196,6 +196,8 @@ std::unique_ptr<OfflineRenderer> OfflineRenderer::prepare(const OfflineRenderReq
     timelineTimebase.ppq = request.graph.timebase.ppq;
     timelineTimebase.tempoChanges = request.graph.timebase.tempoChanges;
     timelineTimebase.timeSignatureChanges = request.graph.timebase.timeSignatureChanges;
+    const auto processStartSample =
+        timelineTimebase.tickToSample(request.processStartTick, sampleRate);
     const auto startSample = timelineTimebase.tickToSample(request.startTick, sampleRate);
     const auto musicalEndSample = timelineTimebase.tickToSample(request.endTick, sampleRate);
     auto processFinalEvents = false;
@@ -283,6 +285,8 @@ std::unique_ptr<OfflineRenderer> OfflineRenderer::prepare(const OfflineRenderReq
                     request.gainReductions,
                     sampleRate,
                     blockSize,
+                    request.processStartTick,
+                    processStartSample,
                     startSample,
                     outputEndSample,
                     processingEnd,
@@ -364,7 +368,7 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
         }
     }
     // The render thread owns the engine's realtime state, so both requests apply immediately.
-    if (!engine->seekToTick(0).has_value() || !engine->play().has_value()) {
+    if (!engine->seekToTick(plan.processStartTick).has_value() || !engine->play().has_value()) {
         error = "Offline Render transport could not start.";
         return false;
     }
@@ -424,8 +428,8 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
     const auto writeBegin = plan.startSample + plan.latencySamples;
     const auto writeEnd = plan.outputEndSample + plan.latencySamples;
     std::uint64_t writtenFrames = 0;
-    // Cumulative samples the production loop has processed, counted from sample 0 of the graph.
-    std::int64_t position = 0;
+    // Engine-stream position of the next block.
+    std::int64_t position = plan.processStartSample;
     {
         const bool realtimePacing = plan.renderMode == RenderMode::realtime;
         // The pacing clock starts immediately before the production loop: the warm-up and the
@@ -477,8 +481,9 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
             }
             position += count;
             // Pacing is measured by the samples this loop produced, not by the timeline position,
-            // so a range that starts later than zero paces from its first block.
-            if (realtimePacing && !waitForPacing(pacingWaiter, pacedStart, position)) {
+            // so a render that starts later than zero paces from its first block.
+            if (realtimePacing &&
+                !waitForPacing(pacingWaiter, pacedStart, position - plan.processStartSample)) {
                 error = "Offline Render was cancelled.";
                 return false;
             }

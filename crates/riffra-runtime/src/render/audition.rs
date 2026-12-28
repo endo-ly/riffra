@@ -8,8 +8,8 @@
 //! leaves audio the next audition would play.
 
 use super::{
-    OfflineRenderRequest, PlanOutput, RenderWorker, build_render_plan, render_conditions,
-    render_plan_output,
+    OfflineRenderRequest, PlanOutput, RenderScope, RenderWorker, SignalTarget, build_render_plan,
+    render_conditions, render_plan_output, signal_path,
 };
 use riffra_api::params::RenderOptions;
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 /// Rendered auditions kept per Project.
@@ -58,7 +58,7 @@ pub(crate) fn render_audition(
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
     render_audition_with(context, output, Some(cancelled), |request| {
-        renderer.render_timeline_offline_cancellable(request, cancelled)
+        renderer.render_timeline_offline_cancellable(request, &|| cancelled.load(Ordering::Acquire))
     })
 }
 
@@ -76,13 +76,16 @@ fn render_audition_with(
         work,
         range,
     } = context;
+    let path = signal_path(session, work, &[SignalTarget::Master]);
     let conditions = render_conditions(
         session,
         work,
         range.start_tick,
         range.end_tick,
         work.render.tail_seconds,
+        &path,
     )?;
+    let scope = RenderScope { path, conditions };
     let plan = build_render_plan(
         &library_db,
         built_in_instruments,
@@ -90,7 +93,7 @@ fn render_audition_with(
         work,
         riffra_core::now_ms(),
         &RenderOptions::default(),
-        Some(&conditions),
+        Some(&scope),
     )?;
     let directory = output
         .parent()

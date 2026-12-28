@@ -141,6 +141,8 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
         << error.toStdString();
     EXPECT_EQ(render.graph.masterGainDb, -6.0);
     EXPECT_EQ(render.destination, "renders/song.wav");
+    EXPECT_EQ(render.processStartTick, 480u);
+    EXPECT_EQ(render.startTick, 960u);
 
     PluginStateSpec state;
     error.clear();
@@ -282,6 +284,13 @@ TEST(ExecutionGraphContractTest, RejectsValuesOutsideContractRanges) {
         setValue(mutated, pathToValue, invalid);
         expectTimelineSnapshotRejected(mutated);
     }
+
+    auto processesPastStart = fixture("offline-render-request.json");
+    processesPastStart.getDynamicObject()->setProperty("processStartTick", 961);
+    OfflineRenderRequestSpec render;
+    juce::String error;
+    EXPECT_FALSE(decodeOfflineRenderRequest(processesPastStart, render, error));
+    EXPECT_TRUE(error.contains("request.processStartTick")) << error;
 
     auto invalidLoop = cloneJson(full);
     setValue(invalidLoop, {"graph", "loopRange", "endTick"}, 120);

@@ -1743,6 +1743,7 @@ impl HostState {
         let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
+        let instrument_cache = self.instrument_cache.clone();
         let jobs = self.jobs.clone();
         let (id, status) = jobs.start(JobKind::Render);
         let Some(cancelled) = jobs.cancellation_flag(&id) else {
@@ -1757,13 +1758,14 @@ impl HostState {
                 render::TimelineRenderContext {
                     library_db: library_db.clone(),
                     built_in_instruments: built_in_instruments.as_ref(),
+                    instrument_cache: &instrument_cache,
                     session: &session,
                     work: &work,
                     project_id: Some(&project_id),
                     source_revision: Some(source_revision),
                     created_at_ms: riffra_core::now_ms(),
                     options,
-                    conditions: None,
+                    scope: None,
                 },
                 cancelled.as_ref(),
                 |p, m| worker_jobs.set_progress(&job_id, p, m),
@@ -1881,6 +1883,7 @@ impl HostState {
         let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
+        let instrument_cache = self.instrument_cache.clone();
         let project_id = current.project_id;
         let job_id = id.clone();
         let worker_jobs = jobs.clone();
@@ -1892,6 +1895,7 @@ impl HostState {
                     prepared: &prepared,
                     library_db: &library_db,
                     built_in_instruments: built_in_instruments.as_ref(),
+                    instrument_cache: &instrument_cache,
                     project_id: &project_id,
                     created_at_ms: riffra_core::now_ms(),
                 },
@@ -1931,6 +1935,7 @@ impl HostState {
         let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
+        let instrument_cache = self.instrument_cache.clone();
         let jobs = self.jobs.clone();
         let (id, status) = jobs.start(JobKind::RenderCapture);
         let Some(cancelled) = jobs.cancellation_flag(&id) else {
@@ -1945,6 +1950,7 @@ impl HostState {
                 render::CaptureRenderContext {
                     library_db: library_db.clone(),
                     built_in_instruments: built_in_instruments.as_ref(),
+                    instrument_cache: &instrument_cache,
                     session: &current.session,
                     work: &current.work,
                     project_id: &current.project_id,
@@ -1989,6 +1995,7 @@ impl HostState {
         let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
+        let instrument_cache = self.instrument_cache.clone();
         let jobs = self.jobs.clone();
         let (id, status) = jobs.start(JobKind::RenderStems);
         let Some(cancelled) = jobs.cancellation_flag(&id) else {
@@ -2006,6 +2013,7 @@ impl HostState {
                 render::StemRenderContext {
                     library_db: library_db.clone(),
                     built_in_instruments: built_in_instruments.as_ref(),
+                    instrument_cache: &instrument_cache,
                     session: &current.session,
                     work: &current.work,
                     project_id: &current.project_id,

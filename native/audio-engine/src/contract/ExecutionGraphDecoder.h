@@ -623,6 +623,7 @@ inline OfflineRenderRequestSpec projectOfflineRenderRequest(
         for (const auto& output : capture.gainReductions)
             result.gainReductions.push_back({output.deviceId, output.destination});
     }
+    result.processStartTick = request.processStartTick;
     result.startTick = request.startTick;
     result.endTick = request.endTick;
     result.sampleRate = request.sampleRate;
@@ -1136,6 +1137,8 @@ inline bool validateOfflineRenderRequest(const OfflineRenderRequestSpec& request
     }
     if (request.tailSeconds < 0.0)
         return failGraph(error, "request.tailSeconds", "must be nonnegative");
+    if (request.processStartTick > request.startTick)
+        return failGraph(error, "request.processStartTick", "must not be after startTick");
     if (request.endTick <= request.startTick)
         return failGraph(error, "request.endTick", "must be greater than startTick");
     if (request.sampleRate == 0)

@@ -6,8 +6,8 @@
 //! instruments, effects, gain, and pan, which is why none of them is loaded again.
 
 use super::{
-    DEFAULT_OFFLINE_BLOCK_SIZE, PendingRenderTimeline, RenderWorker, SharedRenderConditions,
-    TimelineRenderContext, history,
+    DEFAULT_OFFLINE_BLOCK_SIZE, InstrumentCache, PendingRenderTimeline, RenderScope, RenderWorker,
+    SharedRenderConditions, SignalTarget, TimelineRenderContext, history, signal_path,
 };
 use riffra_api::params::{RenderOptions, RenderRange, RenderRemixParams};
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
@@ -23,7 +23,7 @@ pub(crate) struct PreparedRemix {
     session: CreativeSession,
     work: WorkState,
     options: RenderOptions,
-    conditions: SharedRenderConditions,
+    scope: RenderScope,
 }
 
 /// Builds the session a remix renders from the current Project and a stems Render.
@@ -172,6 +172,7 @@ pub(crate) fn prepare_remix(
     let musical_frames = sample_at(source.end_tick) - sample_at(source.start_tick);
     let tail_seconds = ((source.frames as f64 - musical_frames) / sample_rate).max(0.0);
     let conditions = SharedRenderConditions {
+        process_start_tick: source.start_tick,
         start_tick: source.start_tick,
         end_tick: source.end_tick,
         tail_seconds,
@@ -181,6 +182,7 @@ pub(crate) fn prepare_remix(
             .unwrap_or(DEFAULT_OFFLINE_BLOCK_SIZE),
         sample_rate: remix_work.render.sample_rate.unwrap_or(source.sample_rate),
     };
+    let path = signal_path(&remix, &remix_work, &[SignalTarget::Master]);
     Ok(PreparedRemix {
         session: remix,
         work: remix_work,
@@ -191,7 +193,7 @@ pub(crate) fn prepare_remix(
             render_mode: None,
             output_path: params.output_path.clone(),
         },
-        conditions,
+        scope: RenderScope { path, conditions },
     })
 }
 
@@ -204,6 +206,7 @@ pub(crate) struct RemixRenderRequest<'a> {
     pub(crate) prepared: &'a PreparedRemix,
     pub(crate) library_db: &'a LibraryDb,
     pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
+    pub(crate) instrument_cache: &'a InstrumentCache,
     pub(crate) project_id: &'a str,
     pub(crate) created_at_ms: u64,
 }
@@ -218,6 +221,7 @@ pub(crate) fn render_remix_with_cancellation(
         prepared,
         library_db,
         built_in_instruments,
+        instrument_cache,
         project_id,
         created_at_ms,
     } = request;
@@ -226,13 +230,14 @@ pub(crate) fn render_remix_with_cancellation(
         TimelineRenderContext {
             library_db: library_db.clone(),
             built_in_instruments,
+            instrument_cache,
             session: &prepared.session,
             work: &prepared.work,
             project_id: Some(project_id),
             source_revision: None,
             created_at_ms,
             options: prepared.options.clone(),
-            conditions: Some(prepared.conditions),
+            scope: Some(&prepared.scope),
         },
         cancelled,
         progress,
@@ -258,6 +263,7 @@ mod tests {
             StemRenderContext {
                 library_db: LibraryDb::open(&root).unwrap(),
                 built_in_instruments: crate::test_support::empty_built_in_catalog(),
+                instrument_cache: &InstrumentCache::default(),
                 session: &session,
                 work: &WorkState::for_song(&session),
                 project_id: "project-1",
@@ -267,7 +273,7 @@ mod tests {
                 range: RenderRange::EntireArrangement,
                 output_directory: None,
             },
-            |request| {
+            |request, _| {
                 for (_, path) in request.capture_outputs() {
                     fs::write(path, wav(request.sample_rate, 128)).unwrap();
                 }
@@ -317,8 +323,8 @@ mod tests {
         assert_eq!(arrangement.audio_clips.len(), 1);
         assert_eq!(arrangement.audio_clips[0].asset_id, stem_asset);
         assert_eq!(arrangement.audio_clips[0].gain_db, 0.0);
-        assert_eq!(remix.conditions.start_tick, 0);
-        assert_eq!(remix.conditions.end_tick, pending.result.end_tick);
+        assert_eq!(remix.scope.conditions.start_tick, 0);
+        assert_eq!(remix.scope.conditions.end_tick, pending.result.end_tick);
         assert!(matches!(
             remix.options.range,
             RenderRange::EntireArrangement

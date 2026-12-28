@@ -79,6 +79,8 @@ export type { BrowserAccessState } from './BrowserAccessState';
 export type { BusAudioMeter } from './BusAudioMeter';
 export type { BusMixParameter } from './BusMixParameter';
 export type { BusWork } from './BusWork';
+export type { CachedInstrumentOrigin } from './CachedInstrumentOrigin';
+export type { CachedInstrumentUse } from './CachedInstrumentUse';
 export type { CanonicalCommand } from './CanonicalCommand';
 export type { CaptureTarget } from './CaptureTarget';
 export type { ChangeGroup } from './ChangeGroup';

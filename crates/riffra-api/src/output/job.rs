@@ -214,6 +214,9 @@ pub struct RenderResult {
     /// One-based Score section occurrence for a section render.
     #[serde(default)]
     pub section_occurrence: Option<u32>,
+    /// Seconds processed before the start of the range to build up reverb, dynamics, and held
+    /// notes. They are not part of the output.
+    pub pre_roll_seconds: f64,
     pub pacing: RenderPacing,
     pub state: String,
     pub message: String,
@@ -230,6 +233,27 @@ pub struct RenderPacing {
     /// Plugins in the signal path that need wall-clock processing, which is why the render is
     /// real-time.
     pub realtime_plugins: Vec<String>,
+    /// Track instruments that played from cached audio.
+    pub cached_instruments: Vec<CachedInstrumentUse>,
+}
+
+/// Cached audio one Track instrument played from.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CachedInstrumentUse {
+    pub track_id: TrackId,
+    pub origin: CachedInstrumentOrigin,
+    pub synthesized_at_ms: u64,
+}
+
+/// Whether a render produced the cached audio it played.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum CachedInstrumentOrigin {
+    /// This Job synthesized the audio.
+    Synthesized,
+    /// The audio was already cached or synthesized by another Job.
+    Reused,
 }
 
 /// Result metadata for an aligned set of rendered Track stems.
@@ -271,6 +295,9 @@ pub struct RenderStemsResult {
     /// One-based Score section occurrence for a section render.
     #[serde(default)]
     pub section_occurrence: Option<u32>,
+    /// Seconds processed before the start of the range to build up reverb, dynamics, and held
+    /// notes. They are not part of the output.
+    pub pre_roll_seconds: f64,
     pub pacing: RenderPacing,
 }
 
@@ -305,6 +332,9 @@ pub struct RenderCaptureResult {
     pub gain_reductions: Vec<RenderGainReduction>,
     /// External directory containing the copied capture files and `render.json`, when requested.
     pub exported_directory: Option<String>,
+    /// Seconds processed before the start of the range to build up reverb, dynamics, and held
+    /// notes. They are not part of the output.
+    pub pre_roll_seconds: f64,
     pub pacing: RenderPacing,
 }
 

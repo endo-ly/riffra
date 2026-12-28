@@ -371,6 +371,9 @@ pub struct OfflineRenderRequest {
     pub tail_seconds: f64,
     pub graph: ExecutionGraph,
     pub output: OfflineRenderOutput,
+    /// Tick the engine starts processing from, at or before `start_tick`. Audio before
+    /// `start_tick` builds up device state and is not written.
+    pub process_start_tick: u64,
     pub start_tick: u64,
     pub end_tick: u64,
     pub sample_rate: u32,
@@ -998,7 +1001,8 @@ mod tests {
                     output: OfflineRenderOutput::Mixdown {
                         destination: "renders/song.wav".into(),
                     },
-                    start_tick: 0,
+                    process_start_tick: 480,
+                    start_tick: 960,
                     end_tick: 7_680,
                     sample_rate: 48_000,
                     block_size: 512,
@@ -1055,6 +1059,7 @@ mod tests {
                             destination: "renders/compressor.json".into(),
                         }],
                     },
+                    process_start_tick: 0,
                     start_tick: 0,
                     end_tick: 7_680,
                     sample_rate: 48_000,

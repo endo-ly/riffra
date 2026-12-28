@@ -518,6 +518,8 @@ enum class RenderMode { offline, realtime };
 struct OfflineRenderRequestSpec final {
     ExecutionGraph graph;
     juce::String destination;
+    /// Processing starts here, at or before `startTick`, so device state builds up unwritten.
+    std::uint64_t processStartTick = 0;
     std::uint64_t startTick = 0;
     std::uint64_t endTick = 0;
     std::uint32_t sampleRate = 0;
