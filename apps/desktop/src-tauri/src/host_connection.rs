@@ -958,6 +958,15 @@ impl HostConnectionManager {
         self.active_state()
     }
 
+    /// Returns the instance id of the attached Host, or `None` while disconnected.
+    pub(crate) fn attached_instance_id(&self) -> Option<String> {
+        let state = self.state();
+        match state.mode {
+            HostConnectionMode::Attached => state.instance_id,
+            HostConnectionMode::Disconnected => None,
+        }
+    }
+
     fn active_state(&self) -> HostConnectionState {
         self.active
             .read()

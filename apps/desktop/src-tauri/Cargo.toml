@@ -30,6 +30,7 @@ tauri-plugin-single-instance = "2"
 # dependency carries unpatched advisories.
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-window-state = "2"
+thiserror = "2"
 tracing = "0.1"
 ts-rs = "12"
 

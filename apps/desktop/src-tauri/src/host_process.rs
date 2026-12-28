@@ -1,14 +1,43 @@
 //! Launching the Desktop-owned Riffra Host process.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
-/// Builds the command for a Desktop-owned `riffra serve` process.
-///
-/// The Host is intentionally not attached to the Desktop's managed-sidecar Job
-/// Object: when the Desktop is forced to stop, the Host must keep running long
-/// enough to observe its client PID disappear and shut down gracefully.
-pub(crate) fn detached_host_command(program: &Path) -> Command {
+const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+/// Waits for the child to exit before the deadline.
+pub(crate) fn wait_for_exit_within(
+    child: &mut Child,
+    timeout: Duration,
+) -> std::io::Result<Option<ExitStatus>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        thread::sleep(PROCESS_POLL_INTERVAL);
+    }
+}
+
+/// Terminates the child and reaps its exit status.
+pub(crate) fn terminate_child(child: &mut Child) {
+    if let Err(error) = child.kill()
+        && !matches!(child.try_wait(), Ok(Some(_)))
+    {
+        tracing::warn!(%error, "child process could not be terminated");
+    }
+    if let Err(error) = child.wait() {
+        tracing::warn!(%error, "child process could not be reaped");
+    }
+}
+
+/// Builds a command that runs without opening a console window on Windows.
+pub(crate) fn hidden_command(program: &Path) -> Command {
     let mut command = Command::new(program);
     #[cfg(windows)]
     {
@@ -17,6 +46,16 @@ pub(crate) fn detached_host_command(program: &Path) -> Command {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    command
+}
+
+/// Builds the command for a Desktop-owned `riffra serve` process.
+///
+/// The Host is intentionally not attached to the Desktop's managed-sidecar Job
+/// Object: when the Desktop is forced to stop, the Host must keep running long
+/// enough to observe its client PID disappear and shut down gracefully.
+pub(crate) fn detached_host_command(program: &Path) -> Command {
+    let mut command = hidden_command(program);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

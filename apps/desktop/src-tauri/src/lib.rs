@@ -15,6 +15,7 @@
 //! events to the WebView.
 
 mod asset;
+mod browser_access;
 mod host_commands;
 mod host_connection;
 mod host_process;
@@ -23,13 +24,14 @@ mod model;
 mod types;
 mod update_commands;
 
+use browser_access::BrowserAccessManager;
 use host_commands::*;
 use host_connection::{DesktopHostSettings, HostConnectionManager, NativeCommandError};
 use model::BootstrapState;
 use riffra_control::{LoggedProcess, start_process_log};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Once};
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_window_state::StateFlags;
@@ -38,19 +40,51 @@ use tauri_plugin_window_state::StateFlags;
 /// Starting Riffra again clears it, which keeps the window open.
 static CLOSE_PENDING: AtomicBool = AtomicBool::new(false);
 
+/// The services that exist once Desktop startup has succeeded.
+struct DesktopServices {
+    host_connection: Arc<HostConnectionManager>,
+    browser_access: Arc<BrowserAccessManager>,
+}
+
 struct AppState {
-    pub(crate) host_connection: Option<Arc<HostConnectionManager>>,
+    services: Option<DesktopServices>,
+    shutdown_once: Once,
 }
 
 impl AppState {
     pub(crate) fn host_connection(
         &self,
     ) -> Result<&Arc<HostConnectionManager>, NativeCommandError> {
-        self.host_connection.as_ref().ok_or_else(|| {
-            NativeCommandError::host_unavailable(
-                "The Host is unavailable because Desktop startup did not complete.",
-            )
-        })
+        self.services
+            .as_ref()
+            .map(|services| &services.host_connection)
+            .ok_or_else(|| {
+                NativeCommandError::host_unavailable(
+                    "The Host is unavailable because Desktop startup did not complete.",
+                )
+            })
+    }
+
+    pub(crate) fn browser_access(&self) -> Result<&Arc<BrowserAccessManager>, NativeCommandError> {
+        self.services
+            .as_ref()
+            .map(|services| &services.browser_access)
+            .ok_or_else(|| {
+                NativeCommandError::command_failed(
+                    "Browser access is unavailable because Desktop startup did not complete.",
+                )
+            })
+    }
+
+    /// Stops browser access and then the Host. Later calls wait for the first
+    /// one and do nothing.
+    pub(crate) fn shutdown(&self) {
+        self.shutdown_once.call_once(|| {
+            if let Some(services) = &self.services {
+                services.browser_access.shutdown();
+                services.host_connection.shutdown();
+            }
+        });
     }
 }
 
@@ -94,7 +128,7 @@ fn engine_binary_path() -> Result<PathBuf, String> {
     beside_executable("riffra-engine")
 }
 
-fn open_host_connection(app: &tauri::App) -> Result<Arc<HostConnectionManager>, String> {
+fn open_services(app: &tauri::App) -> Result<DesktopServices, String> {
     let safe_mode = safe_mode_requested();
     let data_root = app
         .path()
@@ -113,34 +147,39 @@ fn open_host_connection(app: &tauri::App) -> Result<Arc<HostConnectionManager>, 
         .resource_dir()
         .map_err(|error| format!("Application resources are unavailable: {error}"))?
         .join("riffra-resources");
-    let built_in_instruments_root = resources_root.join("instruments").join("builtin");
-    let showcase_resources_root = resources_root.join("showcase");
-    HostConnectionManager::open(
+    let riffra_binary = beside_executable("riffra")?;
+    let host_connection = HostConnectionManager::open(
         app.handle().clone(),
         DesktopHostSettings {
             data_root,
-            built_in_instruments_root,
-            showcase_resources_root,
+            built_in_instruments_root: resources_root.join("instruments").join("builtin"),
+            showcase_resources_root: resources_root.join("showcase"),
             safe_mode,
-            riffra_binary: beside_executable("riffra")?,
+            riffra_binary: riffra_binary.clone(),
             engine_binary: engine_binary_path()?,
         },
-    )
+    )?;
+    let browser_access = BrowserAccessManager::open(
+        app.handle().clone(),
+        riffra_binary,
+        resources_root.join("web"),
+    );
+    Ok(DesktopServices {
+        host_connection,
+        browser_access,
+    })
 }
 
 fn initialize(app: &mut tauri::App) -> Result<(), String> {
-    let opened = open_host_connection(app);
-    let host_connection = match opened {
-        Ok(manager) => Some(manager),
-        Err(error) => {
-            app.manage(AppState {
-                host_connection: None,
-            });
-            return Err(error);
-        }
+    let (services, outcome) = match open_services(app) {
+        Ok(services) => (Some(services), Ok(())),
+        Err(error) => (None, Err(error)),
     };
-    app.manage(AppState { host_connection });
-    Ok(())
+    app.manage(AppState {
+        services,
+        shutdown_once: Once::new(),
+    });
+    outcome
 }
 
 /// Brings the main window to the front, whatever state it was left in.
@@ -254,21 +293,17 @@ pub fn run() {
                 .build(),
         )
         .on_window_event(|window, event| {
+            let WindowEvent::CloseRequested { api, .. } = event else {
+                return;
+            };
             let Some(state) = window.try_state::<AppState>() else {
                 return;
             };
-            let Some(host) = state.host_connection.as_ref() else {
+            let Some(services) = state.services.as_ref() else {
                 return;
             };
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                close_after_confirmation(window.clone(), Arc::clone(host));
-            } else if matches!(event, WindowEvent::Destroyed) {
-                // The window is actually gone. A Desktop-managed Host is
-                // stopped gracefully; an external Host only loses its
-                // Desktop-side connection.
-                host.shutdown();
-            }
+            api.prevent_close();
+            close_after_confirmation(window.clone(), Arc::clone(&services.host_connection));
         })
         .setup(|app| {
             match initialize(app) {
@@ -286,6 +321,9 @@ pub fn run() {
             host_commands::get_host_connection_state,
             host_commands::reconnect_host,
             asset::commands::import_midi_bytes,
+            browser_access::commands::get_browser_access_state,
+            browser_access::commands::start_browser_access,
+            browser_access::commands::stop_browser_access,
             update_commands::check_for_app_update,
             update_commands::install_app_update
         ])
@@ -301,11 +339,8 @@ pub fn run() {
     app.run(|app, event| {
         if matches!(event, RunEvent::Exit)
             && let Some(state) = app.try_state::<AppState>()
-            && let Some(host) = state.host_connection.as_ref()
         {
-            // Covers exits that never destroy a window, such as a Host-requested
-            // shutdown or an application update restart.
-            host.shutdown();
+            state.shutdown();
         }
     });
 }

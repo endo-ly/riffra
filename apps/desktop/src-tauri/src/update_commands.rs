@@ -38,12 +38,11 @@ pub(crate) async fn check_for_app_update(
 #[tauri::command]
 pub(crate) async fn install_app_update(app: AppHandle) -> Result<(), NativeCommandError> {
     let host_connection = Arc::clone(app.state::<AppState>().host_connection()?);
-    let shutdown_host = Arc::clone(&host_connection);
     let app_handle = app.clone();
     let updater = app
         .updater_builder()
         .on_before_exit(move || {
-            shutdown_host.shutdown();
+            app_handle.state::<AppState>().shutdown();
             app_handle.cleanup_before_exit();
         })
         .build()
