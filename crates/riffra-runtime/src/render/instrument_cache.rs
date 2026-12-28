@@ -11,7 +11,7 @@ use riffra_engine::execution::CachedInstrumentAudio;
 use riffra_host::{read_wav_metadata, replace_file, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -128,7 +128,6 @@ struct GarbageEntry {
 pub(super) fn cache_targets(
     session: &CreativeSession,
     data_root: &Path,
-    track_ids: &BTreeSet<riffra_core::TrackId>,
     sample_rate: u32,
     requested_end_tick: u64,
     tail_seconds: f64,
@@ -144,9 +143,6 @@ pub(super) fn cache_targets(
     );
     let mut targets = Vec::new();
     for track in &session.arrangement.tracks {
-        if !track_ids.contains(&track.id) {
-            continue;
-        }
         let Some(spec) = track_target(
             session,
             track,
@@ -928,7 +924,6 @@ mod tests {
         cache_targets(
             session,
             &project.root,
-            &BTreeSet::from([voice_track_id()]),
             sample_rate,
             requested_end_tick,
             tail_seconds,
@@ -1045,9 +1040,8 @@ mod tests {
             vec![catalog_entry(&project.plugin_path, Some(2.0), false)],
         );
         let session = voice_session(&project);
-        let track_ids = BTreeSet::from([voice_track_id()]);
         let select = |session: &CreativeSession| {
-            cache_targets(session, &project.root, &track_ids, 48_000, 0, 0.5)
+            cache_targets(session, &project.root, 48_000, 0, 0.5)
                 .unwrap()
                 .len()
         };
@@ -1068,19 +1062,6 @@ mod tests {
         let mut audio = session.clone();
         audio.arrangement.tracks[0].kind = TrackKind::Audio;
         assert_eq!(select(&audio), 0);
-        assert_eq!(
-            cache_targets(
-                &session,
-                &project.root,
-                &BTreeSet::from(["track:other".try_into().unwrap()]),
-                48_000,
-                0,
-                0.5,
-            )
-            .unwrap()
-            .len(),
-            0
-        );
         save_catalog(
             &project.root,
             vec![catalog_entry(&project.plugin_path, None, false)],
