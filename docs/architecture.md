@@ -46,6 +46,7 @@ Riffra は制作状態を所有する Host を中心に、操作の入り口と�
 flowchart TB
     WEB["WebView (React)"] <-->|"Tauri IPC"| SHELL["Tauri シェル (Rust)"]
     SHELL -->|"Attached: Pipe / Socket"| SERVE["riffra serve / Host (riffra)"]
+    SHELL -->|"公開中だけ起動"| WEBGW
     CLI["riffra CLI"] -->|"Attached"| SERVE
     MCP["riffra mcp (stdio)"] -->|"Attached"| SERVE
     BROWSER["ブラウザ (PC・スマホ)"] <-->|"HTTPS / WSS"| TS["Tailscale Serve"]
@@ -66,18 +67,22 @@ flowchart TB
 
 #### 起動と終了
 
-| プロセス              | 起動する側 | 通常の終了                        | 起動元が異常終了したとき                                                   |
-| --------------------- | ---------- | --------------------------------- | -------------------------------------------------------------------------- |
-| Desktop               | 利用者     | ウィンドウを閉じる                | —                                                                          |
-| Host (Desktop が起動) | Desktop    | Desktop の終了時に停止            | `--managed-by-client-pid` の PID 消滅を検知し、保存して終了                |
-| Host (外部で起動)     | CLI        | `host.shutdown` か終了シグナル    | 影響なし                                                                   |
-| `riffra web`          | CLI        | `Ctrl+C`                          | —                                                                          |
-| ネイティブ子プロセス  | Host       | Host の終了時、単発は処理の完了時 | Windows は Job Object、他の OS は stdin 切断と `--parent-pid` の監視で終了 |
+| プロセス              | 起動する側   | 通常の終了                                           | 起動元が異常終了したとき                                                   |
+| --------------------- | ------------ | ---------------------------------------------------- | -------------------------------------------------------------------------- |
+| Desktop               | 利用者       | ウィンドウを閉じる。ブラウザ公開中はトレイから終える | —                                                                          |
+| Host (Desktop が起動) | Desktop      | Desktop の終了時に停止                               | `--managed-by-client-pid` の PID 消滅を検知し、保存して終了                |
+| Host (外部で起動)     | CLI          | `host.shutdown` か終了シグナル                       | 影響なし                                                                   |
+| `riffra web`          | Desktop・CLI | 公開を止める。CLI では `Ctrl+C`                      | Desktop が起動したものは stdin の切断を検知して終了                        |
+| ネイティブ子プロセス  | Host         | Host の終了時、単発は処理の完了時                    | Windows は Job Object、他の OS は stdin 切断と `--parent-pid` の監視で終了 |
 
 - Desktop はユーザーごとに 1 つ。2 回目の起動は既存のウィンドウを前面に出す。
 - 録音・書き出しを中断する終了は、閉じる前に確認する。
 - 起動・停止・失敗の記録先は `<data_root>/logs/` の `desktop.log` と `host.log`。
-- `riffra web` は既にある Host へつなぐだけで、Host を起動も停止もしない。Desktop が起動した Host は Desktop と一緒に終わるため、Desktop なしでブラウザを使うときは `riffra serve` を先に起動する。
+- `riffra web` は既にある Host へつなぐだけで、Host を起動も停止もしない。画面のない PC では `riffra serve` を先に起動する。
+
+#### ブラウザへの公開
+
+スマートフォンなど手元の端末から同じ曲を聴き、編集できるように、Desktop は接続中の Host を Tailscale 経由で公開できる。ブラウザで音を鳴らすには HTTPS が要り、制作物は本人にだけ見せる必要がある。Tailscale は証明書、利用者の確認、外部へ開かない通信をまとめて担うため、公開の経路はこれだけに絞る。公開中はウィンドウを閉じても Desktop がトレイに残り、公開が Desktop より長く続くことはない。
 
 #### Host の状態と Desktop の動作
 

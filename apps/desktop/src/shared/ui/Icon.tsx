@@ -20,6 +20,8 @@ export function Icon({ name, className }: { name: string; className?: string }) 
     showcase: 'M3 4h18v13H3V4Zm2 2v9h14V6H5Zm5 1.5v6l5-3-5-3ZM8 19h8v2H8v-2Z',
     mobile:
       'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 2v14h10V4H7Zm4 15h2v1h-2v-1Z',
+    browserAccess:
+      'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm-7.1-5.1a10 10 0 0 0 0 14.2l1.4-1.4a8 8 0 0 1 0-11.4L4.9 4.9Zm14.2 0-1.4 1.4a8 8 0 0 1 0 11.4l1.4 1.4a10 10 0 0 0 0-14.2Z',
     cleanDisplay:
       'M4 4h6v2H7.4l3.3 3.3-1.4 1.4L6 7.4V10H4V4Zm10 0h6v6h-2V7.4l-3.3 3.3-1.4-1.4L16.6 6H14V4ZM4 14h2v2.6l3.3-3.3 1.4 1.4L7.4 18H10v2H4v-6Zm14 0h2v6h-6v-2h2.6l-3.3-3.3 1.4-1.4 3.3 3.3V14Z',
     exportVideo: 'M11 15V6.8L8.4 9.4 7 8l5-5 5 5-1.4 1.4L13 6.8V15h-2Zm-6 2h14v2H5v-2Z',

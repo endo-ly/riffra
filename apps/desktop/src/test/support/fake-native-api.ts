@@ -10,6 +10,7 @@ import type {
   InstrumentCollection,
   InstrumentLibraryItem,
   BootstrapState,
+  BrowserAccessState,
   ClientCanonicalState,
   MissingDependency,
   RecordingAsset,
@@ -86,6 +87,7 @@ export interface FakeNativeApiOptions {
   instrumentCollections?: InstrumentCollection[];
   missingDependencies?: MissingDependency[];
   rigState?: RigState;
+  browserAccess?: BrowserAccessState;
   responses?: Partial<Record<keyof NativeApi, ResponseValue>>;
   failures?: Partial<Record<keyof NativeApi, Error>>;
   hostConnection?: Partial<HostConnectionState>;
@@ -181,6 +183,7 @@ export function fakeAudioStatus(overrides: Partial<AudioStatus> = {}): AudioStat
 
 interface EventPayloads {
   onHostConnectionChanged: HostConnectionChangedEvent;
+  onBrowserAccessChanged: BrowserAccessState;
   onRuntimeStartupFinished: RuntimeStartupFinished;
   onAudioStatus: AudioStatus;
   onCanonicalStateChanged: ClientCanonicalState;
@@ -210,6 +213,7 @@ class FakeNativeControls {
   instrumentCollections: InstrumentCollection[];
   bootstrapState: BootstrapState;
   hostConnectionState: HostConnectionState;
+  browserAccessState: BrowserAccessState;
   missing: MissingDependency[];
   rigState: RigState;
   audition: AuditionStatus;
@@ -238,6 +242,11 @@ class FakeNativeControls {
     this.hostConnectionState = {
       ...this.bootstrapState.hostConnection,
       ...options.hostConnection,
+    };
+    this.browserAccessState = options.browserAccess ?? {
+      revision: 0,
+      port: 8447,
+      access: { mode: 'off' },
     };
     this.bootstrapState = {
       ...this.bootstrapState,
@@ -286,6 +295,13 @@ class FakeNativeControls {
   ): Promise<() => void> {
     this.recordCall('onHostConnectionChanged');
     return Promise.resolve(this.subscribe('onHostConnectionChanged', callback));
+  }
+
+  onBrowserAccessChanged(
+    callback: Parameters<NativeApi['onBrowserAccessChanged']>[0],
+  ): Promise<() => void> {
+    this.recordCall('onBrowserAccessChanged');
+    return Promise.resolve(this.subscribe('onBrowserAccessChanged', callback));
   }
 
   onRuntimeStartupFinished(
@@ -483,6 +499,10 @@ class FakeNativeControls {
     this.emit('onHostConnectionChanged', event);
   }
 
+  emitBrowserAccessChanged(state: BrowserAccessState): void {
+    this.emit('onBrowserAccessChanged', state);
+  }
+
   dispatch(name: keyof NativeApi, arguments_: unknown[]): Promise<unknown> {
     const response = this.respond(name, arguments_);
     // The Host announces these changes itself, whichever command caused them.
@@ -617,6 +637,8 @@ class FakeNativeControls {
         return Promise.resolve(this.audio);
       case 'getHostConnectionState':
         return Promise.resolve(this.hostConnectionState);
+      case 'getBrowserAccessState':
+        return Promise.resolve(this.browserAccessState);
       case 'reconnectHost': {
         this.hostConnectionState = {
           ...this.hostConnectionState,

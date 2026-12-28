@@ -10,7 +10,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -33,13 +33,27 @@ struct WebProcess {
 
 impl WebProcess {
     fn start(instance_id: &str, web_root: &Path, data_root: &Path) -> Self {
+        Self::launch(instance_id, web_root, data_root, false)
+    }
+
+    fn start_managed(instance_id: &str, web_root: &Path, data_root: &Path) -> Self {
+        Self::launch(instance_id, web_root, data_root, true)
+    }
+
+    fn launch(
+        instance_id: &str,
+        web_root: &Path,
+        data_root: &Path,
+        managed_by_stdin: bool,
+    ) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a free port should be found");
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         let origin = format!("http://localhost:{port}");
         let log_path = data_root.join("web.stderr.log");
         let stderr = fs::File::create(&log_path).expect("web log should be created");
-        let child = Command::new(env!("CARGO_BIN_EXE_riffra"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_riffra"));
+        command
             .args([
                 "web",
                 "--origin",
@@ -52,10 +66,16 @@ impl WebProcess {
                 instance_id,
             ])
             .env("RIFFRA_WEB_ROOT", web_root)
-            .stdout(Stdio::null())
-            .stderr(stderr)
-            .spawn()
-            .expect("riffra web should start");
+            .stderr(stderr);
+        if managed_by_stdin {
+            command
+                .arg("--managed-by-stdin")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped());
+        } else {
+            command.stdout(Stdio::null());
+        }
+        let child = command.spawn().expect("riffra web should start");
         let mut process = Self {
             child,
             port,
@@ -65,6 +85,27 @@ impl WebProcess {
         };
         process.wait_until_listening();
         process
+    }
+
+    fn wait_for_exit(&mut self, timeout: Duration) -> ExitStatus {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = self
+                .child
+                .try_wait()
+                .expect("web process status should be readable")
+            {
+                return status;
+            }
+            if Instant::now() >= deadline {
+                let log = fs::read_to_string(&self.log_path).unwrap_or_default();
+                panic!(
+                    "riffra web did not exit within {} seconds: {log}",
+                    timeout.as_secs()
+                );
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
     }
 
     fn wait_until_listening(&mut self) {
@@ -425,6 +466,35 @@ fn web_gateway_serves_static_commands_and_events() {
         }
     });
     host.wait_for_shutdown();
+}
+
+#[test]
+fn web_process_managed_by_stdin_exits_when_stdin_closes() {
+    // Arrange
+    let host = RunningHost::start(true);
+    let data_root = host.data_root().to_path_buf();
+    let instance_id = discovered_instance_id(&data_root);
+    let web_root = prepare_web_root(&data_root);
+    let mut web = WebProcess::start_managed(&instance_id, &web_root, &data_root);
+
+    // Act
+    drop(web.child.stdin.take());
+    let status = web.wait_for_exit(Duration::from_secs(10));
+
+    // Assert
+    assert!(
+        status.success(),
+        "riffra web failed ({status}): {}",
+        fs::read_to_string(&web.log_path).unwrap_or_default()
+    );
+    let mut stdout = String::new();
+    web.child
+        .stdout
+        .take()
+        .expect("managed web stdout should be piped")
+        .read_to_string(&mut stdout)
+        .expect("web stdout should be readable");
+    assert_eq!(stdout, "riffra web ready\n");
 }
 
 struct FakeOutputHost {

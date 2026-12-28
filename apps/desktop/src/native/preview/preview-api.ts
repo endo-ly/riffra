@@ -22,6 +22,8 @@ type BrowserPreviewReads = Pick<
   | 'diffHistory'
   | 'getHostConnectionState'
   | 'onHostConnectionChanged'
+  | 'getBrowserAccessState'
+  | 'onBrowserAccessChanged'
   | 'onRuntimeStartupFinished'
   | 'checkForAppUpdate'
   | 'listInstruments'
@@ -70,6 +72,8 @@ const reads: BrowserPreviewReads = {
   },
   getHostConnectionState: async () => hostConnection,
   onHostConnectionChanged: async () => () => undefined,
+  getBrowserAccessState: async () => ({ revision: 0, port: 8447, access: { mode: 'off' } }),
+  onBrowserAccessChanged: async () => () => undefined,
   onRuntimeStartupFinished: async () => () => undefined,
   checkForAppUpdate: async () => null,
   listInstruments: async () => [],

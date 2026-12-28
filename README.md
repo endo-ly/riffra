@@ -139,10 +139,16 @@ MCP クライアントからはインストール済みの `riffra.exe` を指�
 
 スマートフォンや別の PC のブラウザから、[Tailscale](https://tailscale.com/) を通じて同じ曲を開けます。音は手元の端末で鳴ります。
 
-1. Tailscale で HTTPS を有効にし、使う端末を同じ tailnet につなぐ
-2. PC で Host を起動する(Desktop アプリを開いていれば不要)
-3. `riffra web` を起動し、Tailscale Serve で公開する
-4. 端末のブラウザで `--origin` に渡した URL を開く
+1. PC と端末を同じ tailnet につなぎ、Tailscale で HTTPS 証明書を有効にする
+2. Desktop 左上の Project / Host パネルで **Browser access** をオンにする
+3. 表示された QR コードを端末で読み取る
+
+見られるのは、PC と同じ利用者で Tailscale にログインしている端末だけです。オンのままウィンドウを閉じると、Riffra はトレイに残って公開を続けます。
+
+> [!NOTE]
+> Tailscale の HTTPS を有効にすると、PC の完全なホスト名が証明書の公開記録に載ります。知られて困る名前を付けないでください。
+
+画面のない PC では、CLI から公開します。
 
 ```powershell
 riffra --data-root ./riffra-data serve
@@ -150,10 +156,7 @@ riffra web --origin https://<machine>.<tailnet>.ts.net --allow-user <login>
 tailscale serve --bg --https=443 http://127.0.0.1:4820
 ```
 
-- PC がスリープするとブラウザから使えなくなります
-- Desktop が起動した Host は Desktop を閉じると終わります。Desktop を閉じた後もブラウザから聴くときは、`riffra serve` を先に起動し、Desktop はそこへ接続します
-- Tailscale の HTTPS を有効にすると、PC の完全なホスト名が証明書の公開記録に載ります。知られて困る名前を付けないでください
-- `riffra web` が動いているあいだは Desktop の更新が拒否されます。更新の前に `riffra web` を止めてください
+この方法で起動した `riffra web` は、Desktop を更新する前に止めてください。
 
 ## ドキュメント
 

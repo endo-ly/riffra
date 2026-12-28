@@ -286,6 +286,9 @@ function reduceEvent(state: HostMirrorState, event: HostMirrorEvent): HostMirror
         return state;
       return { ...state, foregroundJobId: event.jobId };
     }
+    case 'browserAccessChanged':
+      if (event.state.revision < state.browserAccess.revision) return state;
+      return { ...state, browserAccess: event.state };
     case 'appUpdateChanged':
       return { ...state, appUpdate: { ...state.appUpdate, ...event.patch } };
   }

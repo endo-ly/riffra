@@ -74,6 +74,8 @@ export type { BandLevels } from './BandLevels';
 export type { BatchMutationResult } from './BatchMutationResult';
 export type { BatchOperation } from './BatchOperation';
 export type { BootstrapState } from './BootstrapState';
+export type { BrowserAccessMode } from './BrowserAccessMode';
+export type { BrowserAccessState } from './BrowserAccessState';
 export type { BusAudioMeter } from './BusAudioMeter';
 export type { BusMixParameter } from './BusMixParameter';
 export type { BusWork } from './BusWork';

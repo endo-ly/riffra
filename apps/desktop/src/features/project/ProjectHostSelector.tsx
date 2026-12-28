@@ -16,6 +16,7 @@ import { Icon } from '@/shared/ui/Icon';
 import styles from './ProjectHostSelector.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import { fileName } from '@/shared/path';
+import { BrowserAccess } from './BrowserAccess';
 
 type ProjectOrder = 'recent' | 'name';
 
@@ -34,7 +35,12 @@ const PROJECT_ORDERS: Record<ProjectOrder, (a: ProjectSummary, b: ProjectSummary
   name: (a, b) => projectNameCollator.compare(a.name, b.name),
 };
 
-export function ProjectHostSelector() {
+interface ProjectHostSelectorProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export function ProjectHostSelector({ open, onOpenChange }: ProjectHostSelectorProps) {
   const { host, project } = useSessionActions();
   const snapshot = useSessionSnapshot();
   const atComputer = useAtComputer();
@@ -45,6 +51,7 @@ export function ProjectHostSelector() {
   const projectState = useMirror(selectProjectState);
   const projectSwitching = useMirror((mirror) => mirror.projectSwitching);
   const projectError = useMirror((mirror) => mirror.projectError);
+  const browserAccessOn = useMirror((mirror) => mirror.browserAccess.access.mode === 'on');
   const onRefresh = useCallback(async () => {
     const tasks: Promise<unknown>[] = [host.refresh()];
     const { hostConnection, hostReconnecting } = snapshot().mirror;
@@ -70,10 +77,9 @@ export function ProjectHostSelector() {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const discardNameDraftRef = useRef(false);
-  const open = anchor !== null;
   const close = () => {
     if (panelRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
-    setAnchor(null);
+    onOpenChange(false);
   };
 
   const hostLabel = getHostLabel(state);
@@ -107,11 +113,11 @@ export function ProjectHostSelector() {
       ) {
         document.activeElement.blur();
       }
-      setAnchor(null);
+      onOpenChange(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setAnchor(null);
+        onOpenChange(false);
         triggerRef.current?.focus();
       }
     };
@@ -121,7 +127,7 @@ export function ProjectHostSelector() {
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open]);
+  }, [open, onOpenChange]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -204,6 +210,19 @@ export function ProjectHostSelector() {
       : [state.pid !== null ? `PID ${state.pid}` : null, state.dataRoot]
           .filter((part): part is string => Boolean(part))
           .join(' · ');
+  const hostLine = (
+    <span className={styles.hostLine}>
+      {(state.mode === 'disconnected' || !projectName) && (
+        <i className={styles.hostDot} data-mode={state.mode} />
+      )}
+      <span className={styles.hostName}>{reconnecting ? 'Connecting…' : hostLabel}</span>
+      {atComputer && browserAccessOn && (
+        <span className={styles.publishedIcon} title="Browser access is on">
+          <Icon name="browserAccess" />
+        </span>
+      )}
+    </span>
+  );
   const hostSection = (
     <section className={styles.section}>
       <header className={styles.sectionHeader}>
@@ -222,6 +241,7 @@ export function ProjectHostSelector() {
         <span className={styles.rowName}>{hostLabel}</span>
       </div>
       <p className={styles.hostDetail}>{hostDetail}</p>
+      <BrowserAccess />
     </section>
   );
 
@@ -399,10 +419,7 @@ export function ProjectHostSelector() {
         aria-expanded={open}
         aria-haspopup="dialog"
         title={state.dataRoot ?? hostLabel}
-        onClick={(event) => {
-          const bounds = event.currentTarget.getBoundingClientRect();
-          setAnchor((current) => (current ? null : { left: bounds.left, top: bounds.bottom + 4 }));
-        }}
+        onClick={() => onOpenChange(!open)}
       >
         <span className={styles.triggerText}>
           {projectName ? (
@@ -411,23 +428,15 @@ export function ProjectHostSelector() {
                 <i className={styles.saveDot} title="Auto-saved" />
                 {projectSwitching ? 'Opening…' : projectName}
               </span>
-              <span className={styles.hostLine}>
-                {state.mode === 'disconnected' && (
-                  <i className={styles.hostDot} data-mode={state.mode} />
-                )}
-                {reconnecting ? 'Connecting…' : hostLabel}
-              </span>
+              {hostLine}
             </>
           ) : (
-            <span className={styles.hostLine}>
-              <i className={styles.hostDot} data-mode={state.mode} />
-              {reconnecting ? 'Connecting…' : hostLabel}
-            </span>
+            hostLine
           )}
         </span>
         <Icon name="chevron" />
       </button>
-      {anchor &&
+      {open &&
         // The Global Control Bar isolates its stacking, so the panel renders at the document
         // root to stay above the workspace below it.
         createPortal(
@@ -437,7 +446,7 @@ export function ProjectHostSelector() {
             role="dialog"
             tabIndex={-1}
             aria-label="Project and Host"
-            style={{ left: anchor.left, top: anchor.top }}
+            style={anchor ?? undefined}
           >
             {projectState && projectSection}
             {hostSection}

@@ -3,10 +3,12 @@ import { listen as tauriListen } from '@tauri-apps/api/event';
 import type {
   AssetId,
   BootstrapState,
+  BrowserAccessState,
   HostConnectionBootstrap,
   HostConnectionState,
 } from '@/model/generated';
 import { HostConnectionChangedError, NativeCommandError } from '@/native/invoke';
+import type { BrowserAccessApi } from '@/native/api/browser-access';
 import type { UpdaterApi } from '@/native/api/updater';
 import type { HostChannel } from './host-channel';
 
@@ -41,4 +43,14 @@ export const tauriUpdaterApi: UpdaterApi = {
   installAppUpdate: async () => {
     await invokeTauri('install_app_update');
   },
+};
+
+export const tauriBrowserAccessApi: BrowserAccessApi = {
+  getBrowserAccessState: () => invokeTauri<BrowserAccessState>('get_browser_access_state'),
+  setBrowserAccessPort: (port) =>
+    invokeTauri<BrowserAccessState>('set_browser_access_port', { port }),
+  startBrowserAccess: () => invokeTauri<BrowserAccessState>('start_browser_access'),
+  stopBrowserAccess: () => invokeTauri<BrowserAccessState>('stop_browser_access'),
+  onBrowserAccessChanged: (callback) =>
+    tauriListen<BrowserAccessState>('browser-access-changed', ({ payload }) => callback(payload)),
 };

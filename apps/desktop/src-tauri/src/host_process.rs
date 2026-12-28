@@ -1,5 +1,6 @@
-//! Launching the Desktop-owned Riffra Host process.
+//! Launching the Desktop-owned Riffra Host and checking that its installation is unused before an update.
 
+use crate::child_process::hidden_command;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -9,14 +10,7 @@ use std::process::{Command, Stdio};
 /// Object: when the Desktop is forced to stop, the Host must keep running long
 /// enough to observe its client PID disappear and shut down gracefully.
 pub(crate) fn detached_host_command(program: &Path) -> Command {
-    let mut command = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    let mut command = hidden_command(program);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

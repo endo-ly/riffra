@@ -40,8 +40,11 @@ fn attach_editor_window_anchor(command: &mut ControlCommand, app: &AppHandle) {
     }
 }
 
-/// Runs a synchronous Host operation without blocking the async worker pool.
-async fn run_blocking<T, F>(app: AppHandle, operation: F) -> Result<T, NativeCommandError>
+/// Runs a blocking desktop operation without blocking the async worker pool.
+pub(crate) async fn run_blocking<T, F>(
+    app: AppHandle,
+    operation: F,
+) -> Result<T, NativeCommandError>
 where
     T: Send + 'static,
     F: FnOnce(&AppState) -> Result<T, NativeCommandError> + Send + 'static,

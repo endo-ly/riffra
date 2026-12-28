@@ -474,16 +474,25 @@ impl HostConnectionManager {
     /// Creates the manager and connects to or starts the Desktop's Host in the
     /// background. The outcome reaches the shell as a connection change.
     ///
+    /// `on_connected` runs on the connection thread if this first connection
+    /// succeeds.
+    ///
     /// # Errors
     /// Fails when a connection thread cannot be started.
-    pub fn open(app: AppHandle, settings: DesktopHostSettings) -> Result<Arc<Self>, String> {
+    pub fn open(
+        app: AppHandle,
+        settings: DesktopHostSettings,
+        on_connected: impl FnOnce(HostConnectionState) + Send + 'static,
+    ) -> Result<Arc<Self>, String> {
         let manager = Self::start(Arc::new(TauriConnectionOutlet { app }), settings)?;
         let connecting = Arc::clone(&manager);
         thread::Builder::new()
             .name("riffra-desktop-host-connect".into())
             .spawn(move || {
                 // A failure is logged and shown by the connection itself.
-                let _ = connecting.reconnect();
+                if let Ok(connection) = connecting.reconnect() {
+                    on_connected(connection.state);
+                }
             })
             .map_err(|error| format!("Desktop Host connection thread could not start: {error}"))?;
         Ok(manager)
@@ -956,6 +965,15 @@ impl HostConnectionManager {
             .read()
             .expect("Host operation barrier was poisoned");
         self.active_state()
+    }
+
+    /// Returns the instance id of the attached Host, or `None` while disconnected.
+    pub(crate) fn attached_instance_id(&self) -> Option<String> {
+        let state = self.state();
+        match state.mode {
+            HostConnectionMode::Attached => state.instance_id,
+            HostConnectionMode::Disconnected => None,
+        }
     }
 
     fn active_state(&self) -> HostConnectionState {

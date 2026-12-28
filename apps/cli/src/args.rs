@@ -228,6 +228,9 @@ pub struct WebArgs {
     /// Port to listen on at 127.0.0.1.
     #[arg(long, default_value_t = 4820)]
     pub port: u16,
+    /// Let the launching process manage the lifetime: report readiness on stdout and stop when stdin closes.
+    #[arg(long)]
+    pub managed_by_stdin: bool,
 }
 
 #[derive(Clone, Debug, Args)]

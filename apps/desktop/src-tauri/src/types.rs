@@ -6,6 +6,7 @@
 //! a boundary type and keep the generated files synchronized with the Rust
 //! definitions.
 
+use crate::browser_access::{BrowserAccessMode, BrowserAccessState};
 use crate::host_connection::{
     HostConnectionBootstrap, HostConnectionChangedEvent, HostConnectionState, NativeCommandError,
 };
@@ -158,6 +159,8 @@ fn export_types() {
     PluginPresetInfo::export_all(&cfg).expect("PluginPresetInfo bindings");
     PluginStateSnapshot::export_all(&cfg).expect("PluginStateSnapshot bindings");
     BootstrapState::export_all(&cfg).expect("BootstrapState bindings");
+    BrowserAccessMode::export_all(&cfg).expect("BrowserAccessMode bindings");
+    BrowserAccessState::export_all(&cfg).expect("BrowserAccessState bindings");
     HostConnectionState::export_all(&cfg).expect("HostConnectionState bindings");
     HostConnectionBootstrap::export_all(&cfg).expect("HostConnectionBootstrap bindings");
     HostConnectionChangedEvent::export_all(&cfg).expect("HostConnectionChangedEvent bindings");

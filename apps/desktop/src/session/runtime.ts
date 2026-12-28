@@ -29,6 +29,7 @@ export function bindSessionRuntime(session: Session): () => void {
   let disposed = false;
   let hostUnlisten: (() => void) | null = null;
   let startupUnlisten: (() => void) | null = null;
+  let browserAccessUnlisten: (() => void) | null = null;
   let projectionRequest = 0;
   let projectionEvent = 0;
   let transportRequest = 0;
@@ -241,6 +242,18 @@ export function bindSessionRuntime(session: Session): () => void {
       else startupUnlisten = stop;
     })
     .catch(logNativeError('onRuntimeStartupFinished'));
+  if (api.atComputer) {
+    void api
+      .onBrowserAccessChanged((state) => actions.browserAccess.apply(state))
+      .then((stop) => {
+        if (disposed) stop();
+        else browserAccessUnlisten = stop;
+      })
+      .catch(logNativeError('onBrowserAccessChanged'))
+      .finally(() => {
+        if (!disposed) void actions.browserAccess.load();
+      });
+  }
   return () => {
     disposed = true;
     subscriptions.forEach((stop) => stop());
@@ -249,5 +262,6 @@ export function bindSessionRuntime(session: Session): () => void {
     stops.forEach((stop) => stop());
     hostUnlisten?.();
     startupUnlisten?.();
+    browserAccessUnlisten?.();
   };
 }

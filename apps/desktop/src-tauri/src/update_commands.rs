@@ -5,7 +5,7 @@
 //! `on_before_exit` hook; the installer restarts the application afterwards.
 //! Other platforms install in place and restart through the regular exit path.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::UpdaterExt;
@@ -38,12 +38,19 @@ pub(crate) async fn check_for_app_update(
 #[tauri::command]
 pub(crate) async fn install_app_update(app: AppHandle) -> Result<(), NativeCommandError> {
     let host_connection = Arc::clone(app.state::<AppState>().host_connection()?);
-    let shutdown_host = Arc::clone(&host_connection);
+    let browser_access = Arc::clone(app.state::<AppState>().browser_access()?);
+    // The hook is built before the check that finds the version.
+    let found_version = Arc::new(OnceLock::<String>::new());
+    let hook_version = Arc::clone(&found_version);
+    let hook_browser_access = Arc::clone(&browser_access);
     let app_handle = app.clone();
     let updater = app
         .updater_builder()
         .on_before_exit(move || {
-            shutdown_host.shutdown();
+            if let Some(version) = hook_version.get() {
+                hook_browser_access.record_resume(version);
+            }
+            app_handle.state::<AppState>().shutdown();
             app_handle.cleanup_before_exit();
         })
         .build()
@@ -57,6 +64,7 @@ pub(crate) async fn install_app_update(app: AppHandle) -> Result<(), NativeComma
             "no application update is available",
         ));
     };
+    found_version.get_or_init(|| update.version.clone());
     if let Some(work) = host_connection.interrupted_work() {
         return Err(NativeCommandError::command_failed(format!(
             "{work} in progress. Install the update when it has finished"
@@ -67,6 +75,7 @@ pub(crate) async fn install_app_update(app: AppHandle) -> Result<(), NativeComma
         .download_and_install(|_, _| {}, || {})
         .await
         .map_err(|error| NativeCommandError::command_failed(error.to_string()))?;
+    browser_access.record_resume(&update.version);
     app.request_restart();
     Ok(())
 }

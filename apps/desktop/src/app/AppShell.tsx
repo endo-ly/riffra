@@ -35,6 +35,7 @@ export function AppShell({ onOpenMobileView }: { onOpenMobileView?: () => void }
   const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [mixdownSessionId, setMixdownSessionId] = useState<string | null>(null);
+  const [projectHostOpen, setProjectHostOpen] = useState(false);
   useAppShortcuts(setCommandOpen);
   const hostConnected = useMirror(selectHostReady);
   const { checkOnStartup } = useSessionActions().appUpdate;
@@ -52,7 +53,14 @@ export function AppShell({ onOpenMobileView }: { onOpenMobileView?: () => void }
   }, [hostConnected]);
 
   return (
-    <ActiveSessionBoundary fallback={<HostBootScreen />}>
+    <ActiveSessionBoundary
+      fallback={
+        <HostBootScreen
+          projectHostOpen={projectHostOpen}
+          onProjectHostOpenChange={setProjectHostOpen}
+        />
+      }
+    >
       <SessionShell
         audioSettingsOpen={audioSettingsOpen}
         onAudioSettingsOpenChange={setAudioSettingsOpen}
@@ -61,12 +69,20 @@ export function AppShell({ onOpenMobileView }: { onOpenMobileView?: () => void }
         mixdownSessionId={mixdownSessionId}
         onMixdownSessionIdChange={setMixdownSessionId}
         onOpenMobileView={onOpenMobileView}
+        projectHostOpen={projectHostOpen}
+        onProjectHostOpenChange={setProjectHostOpen}
       />
     </ActiveSessionBoundary>
   );
 }
 
-function HostBootScreen() {
+function HostBootScreen({
+  projectHostOpen,
+  onProjectHostOpenChange,
+}: {
+  projectHostOpen: boolean;
+  onProjectHostOpenChange: (open: boolean) => void;
+}) {
   const connected = useMirror(selectHostReady);
   const connecting = useMirror(selectHostConnecting);
   const reason = useMirror((mirror) => mirror.hostConnection.reason);
@@ -74,7 +90,9 @@ function HostBootScreen() {
   const { project, host } = useSessionActions();
   return (
     <BootScreen
-      selector={<ProjectHostSelector />}
+      selector={
+        <ProjectHostSelector open={projectHostOpen} onOpenChange={onProjectHostOpenChange} />
+      }
       connected={connected}
       connecting={connecting}
       reason={reason}
@@ -94,6 +112,8 @@ interface SessionShellProps {
   mixdownSessionId: string | null;
   onMixdownSessionIdChange: (sessionId: string | null) => void;
   onOpenMobileView?: () => void;
+  projectHostOpen: boolean;
+  onProjectHostOpenChange: (open: boolean) => void;
 }
 
 function SessionShell({
@@ -104,6 +124,8 @@ function SessionShell({
   mixdownSessionId,
   onMixdownSessionIdChange,
   onOpenMobileView,
+  projectHostOpen,
+  onProjectHostOpenChange,
 }: SessionShellProps) {
   const session = useActiveSession((active) => active.session);
   const work = useActiveSession((active) => active.canonical.work);
@@ -170,6 +192,15 @@ function SessionShell({
             description: 'Configure driver and Windows devices',
             run: () => onAudioSettingsOpenChange(true),
           },
+          {
+            section: 'SETTINGS',
+            label: 'Browser access',
+            description: 'Open the Project and Host panel to manage browser access',
+            run: () => {
+              workspace.setShowcaseClean(false);
+              onProjectHostOpenChange(true);
+            },
+          },
         ]
       : []),
   ];
@@ -181,6 +212,8 @@ function SessionShell({
           onOpenAudioSettings={() => onAudioSettingsOpenChange(true)}
           onOpenMobileView={onOpenMobileView}
           audioSettingsOpen={audioSettingsOpen}
+          projectHostOpen={projectHostOpen}
+          onProjectHostOpenChange={onProjectHostOpenChange}
         />
       )}
 

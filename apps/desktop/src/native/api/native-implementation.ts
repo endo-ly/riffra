@@ -5,6 +5,7 @@ import { createAudioApi } from './audio';
 import { createAuditionApi } from './audition';
 import { createAutomationApi } from './automation';
 import { createBootstrapApi } from './bootstrap';
+import type { BrowserAccessApi } from './browser-access';
 import { createClipApi } from './clips';
 import { createDeviceApi } from './devices';
 import { createEventApi } from './events';
@@ -25,7 +26,11 @@ import { createTrackApi } from './tracks';
 import { createTransportApi } from './transport';
 import type { UpdaterApi } from './updater';
 
-export function createNativeApi(bridge: HostBridge, updater: UpdaterApi): NativeApi {
+export function createNativeApi(
+  bridge: HostBridge,
+  updater: UpdaterApi,
+  browserAccess: BrowserAccessApi,
+): NativeApi {
   return {
     atComputer: bridge.atComputer,
     output: bridge.output,
@@ -50,6 +55,7 @@ export function createNativeApi(bridge: HostBridge, updater: UpdaterApi): Native
     ...createRecordingApi(bridge),
     ...createRenderApi(bridge),
     ...createTransportApi(bridge),
+    ...browserAccess,
     ...updater,
     ...createEventApi(bridge),
     ...createHostConnectionApi(bridge),

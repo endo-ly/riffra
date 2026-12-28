@@ -244,7 +244,7 @@ Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)、`riff
 
 ## 9. 境界G: ブラウザと `riffra web`
 
-`riffra web` は稼働中の Host を 1 つの URL でブラウザに公開する。制作状態もブラウザ専用の編集命令も持たず、操作は人(`person`)の Control Command として転送する。
+`riffra web` は稼働中の Host を 1 つの URL でブラウザに公開する。制作状態もブラウザ専用の編集命令も持たず、操作は人(`person`)の Control Command として転送する。Desktop が起動するときは `--managed-by-stdin` を付け、`riffra web` は待ち受けの開始を stdout に 1 行で知らせ、stdin が閉じると終了する。
 
 | 経路                                | 内容                                                              |
 | ----------------------------------- | ----------------------------------------------------------------- |

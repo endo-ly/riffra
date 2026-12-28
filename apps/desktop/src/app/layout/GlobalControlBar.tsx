@@ -30,6 +30,8 @@ interface GlobalControlBarProps {
   onOpenAudioSettings: () => void;
   onOpenMobileView?: () => void;
   audioSettingsOpen: boolean;
+  projectHostOpen: boolean;
+  onProjectHostOpenChange: (open: boolean) => void;
 }
 
 const VIEW_MODES: readonly {
@@ -94,7 +96,10 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
       data-global-control-bar
     >
       <div className={styles.projectControls}>
-        <ProjectHostSelector />
+        <ProjectHostSelector
+          open={props.projectHostOpen}
+          onOpenChange={props.onProjectHostOpenChange}
+        />
         {props.viewMode === 'showcase' ? (
           <ShowcaseControls className={styles.showcaseControls} />
         ) : (

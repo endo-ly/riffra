@@ -3,6 +3,7 @@ import type {
   AuditionStatus,
   BackgroundJobStatus,
   BootstrapState,
+  BrowserAccessState,
   ClientCanonicalState,
   HostConnectionState,
   ProjectActivationResult,
@@ -70,6 +71,7 @@ export interface HostMirrorState {
   readonly jobsById: Readonly<Partial<Record<string, BackgroundJobStatus>>>;
   /** The job the progress indicator follows. */
   readonly foregroundJobId: string | null;
+  readonly browserAccess: BrowserAccessState;
   readonly appUpdate: AppUpdateStatus;
   readonly readModel: SessionReadModel | null;
 }
@@ -107,4 +109,5 @@ export type HostMirrorEvent =
   | { readonly type: 'rigStateChanged'; readonly state: RigState }
   | { readonly type: 'jobStatusChanged'; readonly status: BackgroundJobStatus }
   | { readonly type: 'foregroundJobChanged'; readonly jobId: string | null }
+  | { readonly type: 'browserAccessChanged'; readonly state: BrowserAccessState }
   | { readonly type: 'appUpdateChanged'; readonly patch: Partial<AppUpdateStatus> };
