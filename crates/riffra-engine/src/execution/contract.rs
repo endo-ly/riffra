@@ -60,6 +60,7 @@ pub struct GraphMixBus {
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphMixdown {
+    /// Tick the song ends at. The fade-out ends `tail_seconds` after it.
     pub musical_end_tick: u64,
     pub tail_seconds: f64,
     pub fade_out_seconds: f64,

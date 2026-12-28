@@ -1985,7 +1985,8 @@
         "musicalEndTick": {
           "type": "integer",
           "format": "uint64",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Tick the song ends at. The fade-out ends `tail_seconds` after it."
         },
         "tailSeconds": {
           "type": "number",

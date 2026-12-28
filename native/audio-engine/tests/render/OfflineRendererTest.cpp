@@ -250,6 +250,36 @@ TEST(OfflineRendererTest, KeepsSamplesAboveFullScale) {
     EXPECT_NEAR(samples.getSample(0, 0), 2.0f, 1e-4f);
 }
 
+TEST(OfflineRendererTest, FadeOutEndsAtTheTailAfterTheSongEndWhateverTheClipsHold) {
+    // Arrange: the song ends at 50 ms and its tail at 100 ms, while the clip plays for 200 ms.
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    test::TemporaryDirectory directory;
+    const auto source = directory.get().getChildFile("source.wav");
+    const auto destination = directory.get().getChildFile("output.wav");
+    ASSERT_TRUE(writeFloatWave(source, std::vector<float>(9'600, 0.5f)));
+    auto graph = makeAudioClipSnapshot(source, 9'600).graph;
+    graph.musicalEndTick = 96;
+    graph.tailSeconds = 0.05;
+    graph.fadeOutSeconds = 0.05;
+
+    // Act
+    const auto rendered = renderRange(graph, formats, destination, 0, 288, RenderMode::offline);
+
+    // Assert
+    ASSERT_TRUE(rendered.rendered) << rendered.error;
+    const auto reader =
+        std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(destination));
+    ASSERT_NE(reader, nullptr);
+    juce::AudioBuffer<float> samples(2, 7'200);
+    ASSERT_TRUE(reader->read(&samples, 0, 7'200, 0, true, true));
+    const auto level = samples.getSample(0, 2'399);
+    EXPECT_GT(level, 0.1f);
+    EXPECT_NEAR(samples.getSample(0, 3'600), level * 0.5f, 1e-3f);
+    EXPECT_GT(samples.getSample(0, 4'790), 0.0f);
+    EXPECT_FLOAT_EQ(samples.getMagnitude(0, 4'799, 2'401), 0.0f);
+}
+
 TEST(OfflineRendererTest, FailsWithoutLeavingAFileWhenASampleIsNotFinite) {
     // Arrange
     juce::AudioFormatManager formats;
