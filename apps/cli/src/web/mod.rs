@@ -19,6 +19,7 @@ pub(crate) use guard::WebOrigin;
 use riffra_api::client::HostSessionClient;
 use riffra_control::RequestOrigin;
 use std::future::Future;
+use std::io::{self, Write};
 use std::net::Ipv4Addr;
 use std::path::Path;
 use std::sync::Arc;
@@ -38,7 +39,7 @@ pub(super) struct AppState {
     pub(super) connections: TaskTracker,
 }
 
-/// Runs the web gateway until it receives Ctrl+C.
+/// Runs the web gateway until it receives Ctrl+C or, with `--managed-by-stdin`, stdin closes.
 ///
 /// # Errors
 /// Fails when no Host is available, the web resources are missing, or the
@@ -63,11 +64,23 @@ pub(crate) fn run(args: &WebArgs, host: Option<&str>) -> Result<(), String> {
         session,
         guard,
         web_root,
-        wait_for_ctrl_c(),
+        wait_for_shutdown(args.managed_by_stdin),
+        args.managed_by_stdin,
     ));
     // A Host request still in flight must not hold the process past its deadline.
     runtime.shutdown_background();
     result
+}
+
+async fn wait_for_shutdown(managed_by_stdin: bool) {
+    if managed_by_stdin {
+        tokio::select! {
+            () = wait_for_ctrl_c() => {}
+            () = wait_for_stdin_close() => {}
+        }
+    } else {
+        wait_for_ctrl_c().await;
+    }
 }
 
 async fn wait_for_ctrl_c() {
@@ -77,12 +90,29 @@ async fn wait_for_ctrl_c() {
     }
 }
 
+async fn wait_for_stdin_close() {
+    let drained =
+        tokio::task::spawn_blocking(|| io::copy(&mut io::stdin().lock(), &mut io::sink())).await;
+    match drained {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "web stdin could not be read"),
+        Err(error) => tracing::warn!(%error, "web stdin could not be awaited"),
+    }
+}
+
+fn report_ready() -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "riffra web ready")?;
+    stdout.flush()
+}
+
 async fn serve<F>(
     port: u16,
     client: Arc<HostSessionClient>,
     guard: Arc<WebGuard>,
     web_root: std::path::PathBuf,
     shutdown: F,
+    announce_ready: bool,
 ) -> Result<(), String>
 where
     F: Future<Output = ()> + Send + 'static,
@@ -94,6 +124,9 @@ where
         .local_addr()
         .map_err(|error| format!("web listener address could not be read: {error}"))?;
     tracing::info!(%address, "Riffra web is listening");
+    if announce_ready {
+        report_ready().map_err(|error| format!("web readiness could not be reported: {error}"))?;
+    }
     let cancellation = CancellationToken::new();
     let connections = TaskTracker::new();
     let state = AppState {
@@ -186,7 +219,7 @@ mod tests {
     use riffra_control::{
         EndpointDescriptor, LocalHostClient, LocalHostDiscovery, LocalHostRegistration,
     };
-    use std::io::{Read, Write};
+    use std::io::Read;
     use std::time::Instant;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -219,9 +252,16 @@ mod tests {
             RequestOrigin::Person,
         ));
         let (shutdown_sender, shutdown_receiver) = tokio::sync::oneshot::channel();
-        let server = tokio::spawn(serve(port, session, guard, web_root, async move {
-            let _ = shutdown_receiver.await;
-        }));
+        let server = tokio::spawn(serve(
+            port,
+            session,
+            guard,
+            web_root,
+            async move {
+                let _ = shutdown_receiver.await;
+            },
+            false,
+        ));
         let stream = tokio::task::spawn_blocking(move || {
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut stream = loop {
