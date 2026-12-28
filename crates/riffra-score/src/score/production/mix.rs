@@ -4,7 +4,10 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 use serde_json::Value;
 
-use super::{Bar, EffectSpec, ParameterValue, Position, optional_string, parse_effects, position};
+use super::automation::{
+    self, AutomationDeclaration, AutomationLane, AutomationTarget, LanePoint, PointSource,
+};
+use super::{EffectSpec, KitSpec, ParameterValue, optional_string, parse_effects};
 use crate::score::{
     Error, MusicalEvent, Result, ScorePlan, array, fields, integer, number, object,
     optional_number, required, string, time,
@@ -66,56 +69,6 @@ pub(crate) struct Sidechain {
     pub send: SendSpec,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum AutomationTarget {
-    Track {
-        owner: Owner,
-        parameter: String,
-    },
-    Bus {
-        id: String,
-        parameter: String,
-    },
-    Master,
-    Send {
-        instrument: String,
-        bus: String,
-    },
-    Sidechain {
-        from: String,
-        to: EffectRef,
-    },
-    Effect {
-        effect: EffectRef,
-        parameter: String,
-    },
-    Source {
-        instrument: String,
-        parameter: String,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Interpolation {
-    Linear,
-    Step,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct Point {
-    pub(crate) at: Position,
-    pub(crate) value: ParameterValue,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct Automation {
-    pub(crate) target: AutomationTarget,
-    pub(crate) section: String,
-    pub(crate) occurrence: Option<usize>,
-    pub(crate) interpolation: Interpolation,
-    pub(crate) points: Vec<Point>,
-}
-
 /// A Track volume dip at every note of a trigger instrument, recovering linearly.
 #[derive(Debug, Clone)]
 pub(in crate::score) struct Ducking {
@@ -132,7 +85,6 @@ pub struct Mix {
     pub(crate) tracks: BTreeMap<String, TrackMix>,
     pub(crate) buses: BTreeMap<String, Bus>,
     pub(crate) sidechain: Vec<Sidechain>,
-    pub(crate) automation: Vec<Automation>,
     pub(in crate::score) ducking: Vec<Ducking>,
     pub(crate) master_gain_db: f64,
     pub(crate) master_effects: Vec<EffectSpec>,
@@ -233,7 +185,11 @@ fn owner(value: &Value, path: &str, id_key: &str) -> Result<EffectRef> {
     })
 }
 
-pub(in crate::score) fn parse(value: &Value) -> Result<Mix> {
+/// Parses `mix` and, separately, the automation it declares.
+pub(in crate::score) fn parse(
+    value: &Value,
+    kits: &BTreeMap<String, KitSpec>,
+) -> Result<(Mix, Vec<AutomationDeclaration>)> {
     fields(
         value,
         &[
@@ -357,7 +313,7 @@ pub(in crate::score) fn parse(value: &Value) -> Result<Mix> {
     };
     let automation = value
         .get("automation")
-        .map(parse_automation)
+        .map(|value| automation::parse(value, kits))
         .transpose()?
         .unwrap_or_default();
     let ducking = value
@@ -365,146 +321,15 @@ pub(in crate::score) fn parse(value: &Value) -> Result<Mix> {
         .map(parse_ducking)
         .transpose()?
         .unwrap_or_default();
-    Ok(Mix {
+    let mix = Mix {
         tracks,
         buses,
         sidechain,
-        automation,
         ducking,
         master_gain_db,
         master_effects,
-    })
-}
-
-fn target(value: &Value, path: &str) -> Result<AutomationTarget> {
-    fields(
-        value,
-        &[
-            "instrument",
-            "kit",
-            "bus",
-            "master",
-            "send",
-            "sidechain",
-            "effect",
-            "source",
-            "parameter",
-        ],
-        path,
-    )?;
-    let selectors = [
-        "instrument",
-        "kit",
-        "bus",
-        "master",
-        "send",
-        "sidechain",
-        "effect",
-        "source",
-    ];
-    let selected: Vec<_> = selectors
-        .into_iter()
-        .filter(|key| value.get(key).is_some())
-        .collect();
-    if selected.len() != 1 {
-        return Err(Error::new(path, "expected exactly one automation target"));
-    }
-    let key = selected[0];
-    let parameter = || text(value, "parameter", path);
-    let result = match key {
-        "instrument" | "kit" => {
-            let id = text(value, key, path)?;
-            let parameter = parameter()?;
-            if !["volume", "pan"].contains(&parameter.as_str()) {
-                return Err(Error::new(
-                    format!("{path}.parameter"),
-                    "expected volume or pan",
-                ));
-            }
-            AutomationTarget::Track {
-                owner: if key == "kit" {
-                    Owner::Kit(id)
-                } else {
-                    Owner::Instrument(id)
-                },
-                parameter,
-            }
-        }
-        "bus" => {
-            let id = text(value, "bus", path)?;
-            let parameter = parameter()?;
-            if !["gain", "pan"].contains(&parameter.as_str()) {
-                return Err(Error::new(
-                    format!("{path}.parameter"),
-                    "expected gain or pan",
-                ));
-            }
-            AutomationTarget::Bus { id, parameter }
-        }
-        "master" => {
-            if value["master"] != true {
-                return Err(Error::new(format!("{path}.master"), "master must be true"));
-            }
-            if parameter()? != "gain" {
-                return Err(Error::new(format!("{path}.parameter"), "expected gain"));
-            }
-            AutomationTarget::Master
-        }
-        "send" => {
-            if value.get("parameter").is_some() {
-                return Err(Error::new(
-                    format!("{path}.parameter"),
-                    "send target has no parameter field",
-                ));
-            }
-            let send_path = format!("{path}.send");
-            let send = &value["send"];
-            fields(send, &["instrument", "kit", "bus"], &send_path)?;
-            let owner = match (send.get("instrument"), send.get("kit")) {
-                (Some(_), None) => text(send, "instrument", &send_path)?,
-                (None, Some(_)) => text(send, "kit", &send_path)?,
-                _ => {
-                    return Err(Error::new(
-                        send_path,
-                        "write exactly one of instrument or kit",
-                    ));
-                }
-            };
-            AutomationTarget::Send {
-                instrument: owner,
-                bus: text(send, "bus", &send_path)?,
-            }
-        }
-        "sidechain" => {
-            if value.get("parameter").is_some() {
-                return Err(Error::new(
-                    format!("{path}.parameter"),
-                    "sidechain target has no parameter field",
-                ));
-            }
-            let sidechain_path = format!("{path}.sidechain");
-            let sidechain = &value["sidechain"];
-            fields(sidechain, &["from", "to"], &sidechain_path)?;
-            AutomationTarget::Sidechain {
-                from: text(sidechain, "from", &sidechain_path)?,
-                to: owner(
-                    required(sidechain, "to", &sidechain_path)?,
-                    &format!("{sidechain_path}.to"),
-                    "effect",
-                )?,
-            }
-        }
-        "effect" => AutomationTarget::Effect {
-            effect: owner(&value["effect"], &format!("{path}.effect"), "id")?,
-            parameter: parameter()?,
-        },
-        "source" => AutomationTarget::Source {
-            instrument: text(value, "source", path)?,
-            parameter: parameter()?,
-        },
-        _ => unreachable!(),
     };
-    Ok(result)
+    Ok((mix, automation))
 }
 
 fn occurrence(value: &Value, path: &str) -> Result<Option<usize>> {
@@ -570,93 +395,6 @@ fn parse_ducking(value: &Value) -> Result<Vec<Ducking>> {
         .collect()
 }
 
-fn parse_automation(value: &Value) -> Result<Vec<Automation>> {
-    let mut automations = Vec::new();
-    for (index, value) in array(value, "mix.automation")?.iter().enumerate() {
-        let path = format!("mix.automation[{index}]");
-        fields(
-            value,
-            &["target", "section", "occurrence", "interpolation", "points"],
-            &path,
-        )?;
-        let target = target(required(value, "target", &path)?, &format!("{path}.target"))?;
-        let section = text(value, "section", &path)?;
-        let occurrence = occurrence(value, &path)?;
-        let interpolation = match value
-            .get("interpolation")
-            .map(|v| string(v, &format!("{path}.interpolation")))
-            .transpose()?
-        {
-            None | Some("linear") => Interpolation::Linear,
-            Some("step") => Interpolation::Step,
-            Some(_) => {
-                return Err(Error::new(
-                    format!("{path}.interpolation"),
-                    "expected linear or step",
-                ));
-            }
-        };
-        let items = array(required(value, "points", &path)?, &format!("{path}.points"))?;
-        if items.is_empty() {
-            return Err(Error::new(
-                format!("{path}.points"),
-                "automation requires at least one point",
-            ));
-        }
-        let mut points = Vec::new();
-        for (index, point) in items.iter().enumerate() {
-            let point_path = format!("{path}.points[{index}]");
-            fields(point, &["at", "value"], &point_path)?;
-            let at = position(
-                required(point, "at", &point_path)?,
-                &format!("{point_path}.at"),
-            )?;
-            let raw = required(point, "value", &point_path)?;
-            let device = matches!(
-                target,
-                AutomationTarget::Effect { .. } | AutomationTarget::Source { .. }
-            );
-            let value = if let Some(display) = raw.as_str() {
-                if !device {
-                    return Err(Error::new(
-                        format!("{point_path}.value"),
-                        "display values require a plugin parameter target",
-                    ));
-                }
-                ParameterValue::Text(display.to_owned())
-            } else if let Some(flag) = raw.as_bool() {
-                if !device {
-                    return Err(Error::new(
-                        format!("{point_path}.value"),
-                        "boolean values require a native effect parameter target",
-                    ));
-                }
-                ParameterValue::Bool(flag)
-            } else {
-                // A device target decides below whether the number is a
-                // normalized plugin value or a physical native value.
-                let numeric = number(raw, &format!("{point_path}.value"))?;
-                if matches!(&target, AutomationTarget::Track { parameter, .. } | AutomationTarget::Bus { parameter, .. } if parameter == "pan")
-                {
-                    pan(numeric, &format!("{point_path}.value"))?;
-                } else if !device {
-                    gain(numeric, &format!("{point_path}.value"))?;
-                }
-                ParameterValue::Number(numeric)
-            };
-            points.push(Point { at, value });
-        }
-        automations.push(Automation {
-            target,
-            section,
-            occurrence,
-            interpolation,
-            points,
-        });
-    }
-    Ok(automations)
-}
-
 /// Expands `mix.ducking` into Track volume automation of each ducked track.
 ///
 /// Every trigger note drops the track from its own gain by `depth_db` and
@@ -666,21 +404,16 @@ fn parse_automation(value: &Value) -> Result<Vec<Automation>> {
 /// # Errors
 /// Returns an error for undefined tracks or sections, conflicting
 /// declarations, or a target that already has volume automation.
-pub(in crate::score) fn expand_ducking(plan: &mut ScorePlan) -> Result<()> {
+pub(in crate::score) fn ducking_lanes(plan: &ScorePlan) -> Result<Vec<AutomationLane>> {
     let Some(mix) = &plan.mix else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let mut lanes = Vec::new();
     for entries in ducking_by_target(mix) {
-        validate_ducking(plan, mix, &entries)?;
-        lanes.extend(ducking_lanes(plan, mix, &entries)?);
+        validate_ducking(plan, &entries)?;
+        lanes.extend(ducking_lane(plan, mix, &entries)?);
     }
-    plan.mix
-        .as_mut()
-        .expect("ducking comes from the mix")
-        .automation
-        .extend(lanes);
-    Ok(())
+    Ok(lanes)
 }
 
 /// Groups the ducking declarations, with their index, by the track they duck.
@@ -742,7 +475,7 @@ fn is_track(plan: &ScorePlan, id: &str) -> bool {
     is_kit(plan, id) || is_instrument_track(plan, id)
 }
 
-fn validate_ducking(plan: &ScorePlan, mix: &Mix, entries: &[(usize, &Ducking)]) -> Result<()> {
+fn validate_ducking(plan: &ScorePlan, entries: &[(usize, &Ducking)]) -> Result<()> {
     let trigger = &entries[0].1.from;
     let mut scopes = BTreeSet::new();
     for (index, item) in entries {
@@ -800,7 +533,7 @@ fn validate_ducking(plan: &ScorePlan, mix: &Mix, entries: &[(usize, &Ducking)]) 
         if !scopes.insert((item.section.as_deref(), item.occurrence)) {
             return Err(Error::new(path, "duplicate ducking scope for the track"));
         }
-        if mix.automation.iter().any(|lane| {
+        if plan.automation.iter().any(|lane| {
             matches!(&lane.target, AutomationTarget::Track {
                 owner: Owner::Instrument(id) | Owner::Kit(id),
                 parameter,
@@ -816,7 +549,7 @@ fn validate_ducking(plan: &ScorePlan, mix: &Mix, entries: &[(usize, &Ducking)]) 
 }
 
 /// The 1-based occurrence number of every section in form order.
-fn occurrence_numbers(plan: &ScorePlan) -> Vec<usize> {
+pub(super) fn occurrence_numbers(plan: &ScorePlan) -> Vec<usize> {
     let mut counts = BTreeMap::<&str, usize>::new();
     plan.sections
         .iter()
@@ -881,11 +614,11 @@ fn ducking_dips(plan: &ScorePlan, entries: &[(usize, &Ducking)]) -> Result<Vec<D
         .collect()
 }
 
-fn ducking_lanes(
+fn ducking_lane(
     plan: &ScorePlan,
     mix: &Mix,
     entries: &[(usize, &Ducking)],
-) -> Result<Vec<Automation>> {
+) -> Result<Option<AutomationLane>> {
     let first = entries[0].1;
     let base = if is_kit(plan, &first.to) {
         mix.tracks.get(&first.to).and_then(|track| track.gain_db)
@@ -936,41 +669,61 @@ fn ducking_lanes(
         points.push((end, base));
     }
 
-    let ppq = BigInt::from(plan.ticks_per_beat);
-    Ok(plan
-        .sections
-        .iter()
-        .zip(occurrence_numbers(plan))
-        .filter_map(|(occurrence, number)| {
-            let points: Vec<_> = points
-                .iter()
-                .filter(|(tick, _)| (occurrence.start_tick..occurrence.end_tick).contains(tick))
-                .map(|(tick, value)| {
-                    let bar = occurrence
-                        .bar_start_ticks
-                        .partition_point(|start| start <= tick);
-                    let start = occurrence.bar_start_ticks[bar - 1];
-                    Point {
-                        at: Position {
-                            bar: Bar::Number(bar),
-                            offset: BigRational::new(BigInt::from(tick - start), ppq.clone()),
-                        },
-                        value: ParameterValue::Number(*value),
-                    }
-                })
-                .collect();
-            (!points.is_empty()).then(|| Automation {
-                target: AutomationTarget::Track {
-                    owner: owner.clone(),
-                    parameter: "volume".to_owned(),
-                },
-                section: occurrence.section.clone(),
-                occurrence: Some(number),
-                interpolation: Interpolation::Linear,
-                points,
+    let source = PointSource::field(format!("mix.ducking[{}]", entries[0].0));
+    Ok((!points.is_empty()).then(|| AutomationLane {
+        target: AutomationTarget::Track {
+            owner,
+            parameter: "volume".to_owned(),
+        },
+        path: source.path.clone(),
+        points: points
+            .into_iter()
+            .map(|(tick, value)| LanePoint {
+                tick,
+                value: ParameterValue::Number(value),
+                ramp: true,
+                source: source.clone(),
             })
-        })
-        .collect())
+            .collect(),
+    }))
+}
+
+/// Checks that the owner of a track, bus, or effect chain is defined.
+pub(super) fn check_owner(plan: &ScorePlan, mix: &Mix, owner: &Owner, path: &str) -> Result<()> {
+    let exists = match owner {
+        Owner::Instrument(id) => is_instrument_track(plan, id),
+        Owner::Kit(id) => is_kit(plan, id),
+        Owner::Bus(id) => mix.buses.contains_key(id),
+        Owner::Master => true,
+    };
+    if !exists {
+        return Err(Error::new(path, "undefined owner"));
+    }
+    Ok(())
+}
+
+/// Checks that an effect is defined in the chain of its owner.
+pub(super) fn check_effect(
+    plan: &ScorePlan,
+    mix: &Mix,
+    effect: &EffectRef,
+    path: &str,
+) -> Result<()> {
+    check_owner(plan, mix, &effect.owner, path)?;
+    let chain = match &effect.owner {
+        Owner::Instrument(id) => plan
+            .production_effects
+            .get(id)
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+        Owner::Kit(id) => &plan.kits[id].effects,
+        Owner::Bus(id) => &mix.buses[id].effects,
+        Owner::Master => &mix.master_effects,
+    };
+    if !chain.iter().any(|item| item.id == effect.id) {
+        return Err(Error::new(path, "undefined effect id for owner"));
+    }
+    Ok(())
 }
 
 pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
@@ -983,35 +736,6 @@ pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
             "master gain must be between -90 and 0 dB",
         ));
     }
-    let validate_owner = |owner: &Owner, path: &str| -> Result<()> {
-        let exists = match owner {
-            Owner::Instrument(id) => is_instrument_track(plan, id),
-            Owner::Kit(id) => is_kit(plan, id),
-            Owner::Bus(id) => mix.buses.contains_key(id),
-            Owner::Master => true,
-        };
-        if !exists {
-            return Err(Error::new(path, "undefined effect owner"));
-        }
-        Ok(())
-    };
-    let validate_effect = |effect: &EffectRef, path: &str| -> Result<()> {
-        validate_owner(&effect.owner, path)?;
-        let chain = match &effect.owner {
-            Owner::Instrument(id) => plan
-                .production_effects
-                .get(id)
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-            Owner::Kit(id) => &plan.kits[id].effects,
-            Owner::Bus(id) => &mix.buses[id].effects,
-            Owner::Master => &mix.master_effects,
-        };
-        if !chain.iter().any(|item| item.id == effect.id) {
-            return Err(Error::new(path, "undefined effect id for owner"));
-        }
-        Ok(())
-    };
     for (id, track) in &mix.tracks {
         let path = format!("mix.tracks.{id}");
         if !is_track(plan, id) {
@@ -1057,7 +781,7 @@ pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
                 "undefined sidechain source track",
             ));
         }
-        validate_effect(&item.to, &format!("{path}.to"))?;
+        check_effect(plan, mix, &item.to, &format!("{path}.to"))?;
         if matches!(&item.to.owner, Owner::Instrument(id) | Owner::Kit(id) if id == &item.from) {
             return Err(Error::new(
                 format!("{path}.to"),
@@ -1066,133 +790,6 @@ pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
         }
         if !sidechains.insert((item.from.clone(), item.to.clone())) {
             return Err(Error::new(path, "duplicate sidechain route"));
-        }
-    }
-    let mut interpolation = BTreeMap::new();
-    let mut values = BTreeMap::new();
-    for (index, automation) in mix.automation.iter().enumerate() {
-        let path = format!("mix.automation[{index}]");
-        match &automation.target {
-            AutomationTarget::Track { owner, .. } => {
-                validate_owner(owner, &format!("{path}.target"))?;
-            }
-            AutomationTarget::Bus { id, .. } => {
-                if !mix.buses.contains_key(id) {
-                    return Err(Error::new(format!("{path}.target.bus"), "undefined bus"));
-                }
-            }
-            AutomationTarget::Master => {}
-            AutomationTarget::Send { instrument, bus } => {
-                if mix
-                    .tracks
-                    .get(instrument)
-                    .is_none_or(|track| !track.sends.contains_key(bus))
-                {
-                    return Err(Error::new(format!("{path}.target.send"), "undefined send"));
-                }
-            }
-            AutomationTarget::Sidechain { from, to } => {
-                if !sidechains.contains(&(from.clone(), to.clone())) {
-                    return Err(Error::new(
-                        format!("{path}.target.sidechain"),
-                        "undefined sidechain route",
-                    ));
-                }
-            }
-            AutomationTarget::Effect { effect, .. } => {
-                validate_effect(effect, &format!("{path}.target.effect"))?
-            }
-            AutomationTarget::Source { instrument, .. } => {
-                if !plan.production_sources.contains_key(instrument) {
-                    return Err(Error::new(
-                        format!("{path}.target.source"),
-                        "source target requires a production VST3 instrument",
-                    ));
-                }
-            }
-        }
-        if let Some(previous) =
-            interpolation.insert(automation.target.clone(), automation.interpolation)
-            && previous != automation.interpolation
-        {
-            return Err(Error::new(
-                format!("{path}.interpolation"),
-                "automation for the same target must use one interpolation",
-            ));
-        }
-        let occurrences: Vec<_> = plan
-            .sections
-            .iter()
-            .filter(|section| section.section == automation.section)
-            .collect();
-        if occurrences.is_empty() {
-            return Err(Error::new(
-                format!("{path}.section"),
-                "section does not occur in form",
-            ));
-        }
-        if automation.occurrence.is_some_and(|n| n > occurrences.len()) {
-            return Err(Error::new(
-                format!("{path}.occurrence"),
-                "section occurrence is outside form",
-            ));
-        }
-        for (occurrence_index, occurrence) in occurrences.iter().enumerate() {
-            if automation
-                .occurrence
-                .is_some_and(|n| n != occurrence_index + 1)
-            {
-                continue;
-            }
-            for (point_index, point) in automation.points.iter().enumerate() {
-                if let ParameterValue::Number(value) = point.value {
-                    let valid = match &automation.target {
-                        AutomationTarget::Master => (-90.0..=0.0).contains(&value),
-                        AutomationTarget::Send { .. } | AutomationTarget::Sidechain { .. } => {
-                            (-90.0..=24.0).contains(&value)
-                        }
-                        AutomationTarget::Bus { parameter, .. } if parameter == "gain" => {
-                            (-90.0..=24.0).contains(&value)
-                        }
-                        _ => true,
-                    };
-                    if !valid {
-                        return Err(Error::new(
-                            format!("{path}.points[{point_index}].value"),
-                            "value is outside the parameter range",
-                        ));
-                    }
-                }
-                let point_path = format!("{path}.points[{point_index}]");
-                let bar = match point.at.bar {
-                    super::Bar::Number(n) => n,
-                    super::Bar::Last => occurrence.bars,
-                };
-                if bar > occurrence.bars {
-                    return Err(Error::new(
-                        format!("{point_path}.at"),
-                        "bar is outside the section",
-                    ));
-                }
-                let offset = crate::score::time::tick(&point.at.offset, plan.ticks_per_beat)?;
-                let start = occurrence.bar_start_ticks[bar - 1];
-                if offset >= occurrence.bar_end_ticks[bar - 1] - start {
-                    return Err(Error::new(
-                        format!("{point_path}.at"),
-                        "position is outside the selected bar",
-                    ));
-                }
-                let key = (automation.target.clone(), start + offset);
-                if let ParameterValue::Number(value) = point.value
-                    && let Some(previous) = values.insert(key, value)
-                    && previous != value
-                {
-                    return Err(Error::new(
-                        format!("{point_path}.value"),
-                        "conflicting automation values at the same tick",
-                    ));
-                }
-            }
         }
     }
     Ok(())

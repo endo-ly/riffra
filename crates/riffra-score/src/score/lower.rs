@@ -323,6 +323,7 @@ pub(super) fn lower(
         audio_instruments: BTreeSet::new(),
         audio_clips: BTreeMap::new(),
         mix: None,
+        automation: Vec::new(),
         lanes,
         performance_controls,
         sections: occurrences,

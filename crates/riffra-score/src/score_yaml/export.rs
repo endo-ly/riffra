@@ -1024,11 +1024,14 @@ mod tests {
         "mix":{
             "buses":{"rhythm":{"kind":"group"},"room":{"kind":"return","gain_db":-6}},
             "tracks":{"lead":{"output":"rhythm","sends":{"room":-12}},"drums":{"output":"rhythm","sends":{"room":-20}}},
-            "automation":[
-                {"target":{"instrument":"lead","parameter":"volume"},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":0},{"at":{"bar":2,"step":9},"value":-6}]},
-                {"target":{"send":{"instrument":"lead","bus":"room"}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-12}]},
-                {"target":{"send":{"kit":"drums","bus":"room"}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-20}]}
-            ]
+            "automation":{"tracks":{
+                "lead":{
+                    "volume":{"verse":"1=0 ->1.9=-3 2.5=-6 ->2.9=-1.5","chorus":"->1.9=0 2+1/3=-4"},
+                    "pan":{"verse":0.5},
+                    "send:room":{"verse":-12}
+                },
+                "drums":{"send:room":{"verse":-20}}
+            }}
         }
     }"#;
 
@@ -1268,8 +1271,17 @@ mod tests {
         let root = root("roundtrip");
         plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
+        let score = SCORE
+            .replace(
+                r#""bpm":132}"#,
+                r#""bpm":132},{"section":"verse","bars":2,"tonic":"C","scale":"ionian"}"#,
+            )
+            .replace(
+                r#""pan":{"verse":0.5}"#,
+                r#""pan":{"verse":0.5,"verse#2":["1=-0.5 1.2=0.25 1.3=-0.5 1.4=0.25 1.5=-0.5 1.6=0.25 1.7=-0.5 1.8=0.25 1.9=-0.5 1.10=0.25","1.11=-0.5 1.12=0.25 1.13=-0.5"]}"#,
+            );
         let session = crate::score_yaml::import::tests::session_from_score(
-            SCORE,
+            &score,
             &root.join("source"),
             &root,
             catalog,
@@ -1287,29 +1299,19 @@ mod tests {
         let document = crate::score::compile_with_document(&text)
             .expect("the document parses")
             .0;
-        let kit_send = document["mix"]["automation"]
-            .as_array()
-            .expect("automation")
-            .iter()
-            .find(|lane| lane["target"]["send"]["kit"] == "drums")
-            .expect("the kit send is exported");
         assert_eq!(
-            kit_send["target"],
-            json!({"send":{"kit":"drums","bus":"room"}})
-        );
-        assert_eq!(
-            kit_send["points"],
-            json!([{"at":{"bar":1,"step":1},"value":-20.0}])
-        );
-        let instrument_send = document["mix"]["automation"]
-            .as_array()
-            .expect("automation")
-            .iter()
-            .find(|lane| lane["target"]["send"]["instrument"] == "lead")
-            .expect("the instrument send is exported");
-        assert_eq!(
-            instrument_send["target"],
-            json!({"send":{"instrument":"lead","bus":"room"}})
+            document["mix"]["automation"],
+            json!({"tracks":{
+                "drums":{"send:room":{"verse":-20.0}},
+                "lead":{
+                    "pan":{"verse#1":0.5,"verse#2":["1=-0.5 1.2=0.25 1.3=-0.5 1.4=0.25 1.5=-0.5 1.6=0.25 1.7=-0.5 1.8=0.25 1.9=-0.5 1.10=0.25","1.11=-0.5 1.12=0.25 1.13=-0.5"]},
+                    "send:room":{"verse":-12.0},
+                    "volume":{
+                        "verse":"1=0 ->1.9=-3 2.5=-6 ->2.9=-1.5",
+                        "chorus":"->1.9=0 2+1/3=-4"
+                    }
+                }
+            }})
         );
 
         let imported = crate::score_yaml::import::tests::session_from_score(
@@ -1322,6 +1324,10 @@ mod tests {
             performance(&session),
             performance(&imported),
             "the round trip keeps the performance"
+        );
+        assert_eq!(
+            session.arrangement.automation_lanes, imported.arrangement.automation_lanes,
+            "the round trip keeps switches and lines"
         );
         let second = plan(
             &imported,
@@ -1426,16 +1432,11 @@ instruments:
           params: {rate_hz: 0.8, depth_ms: 5}
 mix:
   automation:
-    - target: {effect: {instrument: lead, id: vocal-comp}, parameter: threshold_db}
-      section: verse
-      points:
-        - {at: {bar: 1, step: 1}, value: -18}
-        - {at: {bar: 2, step: 9}, value: -8}
-    - target: {effect: {instrument: lead, id: ep-phaser}, parameter: stereo_phase_deg}
-      section: verse
-      points:
-        - {at: {bar: 1, step: 1}, value: 0}
-        - {at: {bar: 2, step: 9}, value: 180}
+    tracks:
+      lead:
+        vocal-comp.threshold_db: {verse: '1=-18 ->2.9=-8'}
+        ep-phaser.stereo_phase_deg: {verse: '1=0 ->2.9=180'}
+        vocal-delay.lp_hz: {verse: '1=900 ->2=1800'}
 "#;
 
     #[test]
@@ -1444,12 +1445,21 @@ mix:
         let root = root("native-effects");
         plugin_catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let session = crate::score_yaml::import::tests::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             NATIVE_EFFECT_SCORE,
             &root.join("source"),
             &root,
             catalog,
         );
+        let fade = session
+            .arrangement
+            .automation_lanes
+            .iter_mut()
+            .find(|lane| lane.points.len() == 2 && matches!(&lane.target,
+                riffra_core::AutomationTarget::DeviceParameter { parameter_id, .. } if parameter_id == "lp_hz"))
+            .expect("the delay lane is imported");
+        // One octave per bar continues to the end of the song.
+        fade.points[1].tick = TimelineTick(2 * fade.points[1].tick.0);
         let imported_effects = &session.arrangement.tracks[0].effects;
         assert_eq!(imported_effects.len(), 17);
         let eq = imported_effects[0].as_internal().unwrap();
@@ -1512,6 +1522,7 @@ mix:
 
         // Act
         let first = exported(&session, &root, catalog);
+        assert!(first.omissions.is_empty(), "{:?}", first.omissions);
         let text = std::fs::read_to_string(first.path.join("score.yaml")).unwrap();
         let document = crate::score::compile_with_document(&text)
             .expect("the document parses")
@@ -1578,33 +1589,15 @@ mix:
         assert_eq!(declarations[15]["native"]["mode"], "ambient");
 
         // Assert: automation returns to the parameter's physical unit
-        let lanes = document["mix"]["automation"]
-            .as_array()
-            .expect("the lanes are exported");
-        let lane = |parameter: &str| {
-            lanes
-                .iter()
-                .find(|lane| lane["target"]["parameter"] == parameter)
-                .unwrap_or_else(|| panic!("the {parameter} lane is exported"))
-        };
-        let physical = |lane: &Value| {
-            lane["points"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|point| point["value"].as_f64().unwrap())
-                .collect::<Vec<_>>()
-        };
+        let id = |index: usize| declarations[index]["id"].as_str().unwrap();
         assert_eq!(
-            lane("threshold_db")["target"]["effect"]["id"],
-            declarations[1]["id"]
+            document["mix"]["automation"],
+            json!({"tracks":{"lead":{
+                (format!("{}.threshold_db", id(1))): {"verse":"1=-18 ->2.9=-8"},
+                (format!("{}.stereo_phase_deg", id(6))): {"verse":"1=0 ->2.9=180"},
+                (format!("{}.lp_hz", id(5))): {"verse":"1=900 ->2+1919/480=1799.675117"}
+            }}})
         );
-        assert_eq!(physical(lane("threshold_db")), [-18.0, -8.0]);
-        assert_eq!(
-            lane("stereo_phase_deg")["target"]["effect"]["id"],
-            declarations[6]["id"]
-        );
-        assert_eq!(physical(lane("stereo_phase_deg")), [0.0, 180.0]);
 
         // Assert: importing the exported Score restores the same targets and
         // normalized automation values
@@ -3373,9 +3366,7 @@ mix:
                 "room":{"kind":"return"}
             },
             "tracks":{"lead":{"output":"lead","sends":{"room":-12}}},
-            "automation":[
-                {"target":{"bus":"lead","parameter":"gain"},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-6}]}
-            ]
+            "automation":{"buses":{"lead":{"gain":{"verse":-6}}}}
         }
     }"#;
 

@@ -479,10 +479,10 @@ mod tests {
         "kits":{"drums":{"source":{"vst3":{"plugin":"Drums"}},"effects":[{"id":"air","vst3":{"plugin":"EQ"}}]}},
         "mix":{
             "sidechain":[{"from":"drums","to":{"instrument":"lead","effect":"comp"}}],
-            "automation":[
-                {"target":{"effect":{"instrument":"lead","id":"comp"},"parameter":"sc_freq_hz"},"section":"b","points":[{"at":{"bar":1,"step":1},"value":100},{"at":{"bar":1,"step":9},"value":400}]},
-                {"target":{"instrument":"lead","parameter":"pan"},"section":"b","interpolation":"step","points":[{"at":{"bar":1,"step":1},"value":-1},{"at":{"bar":1,"step":9},"value":1}]}
-            ],
+            "automation":{"tracks":{"lead":{
+                "comp.sc_freq_hz":{"b":"1=100 ->1.9=400"},
+                "pan":{"b":"1=-1 1.9=1"}
+            }}},
             "ducking":[
                 {"from":"kick","to":"lead","depth_db":-6,"release_quarters":"3/2"},
                 {"from":"kick","to":"lead","section":"a","depth_db":-5,"release_quarters":"3/2"},

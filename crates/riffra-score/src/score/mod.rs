@@ -463,6 +463,7 @@ pub struct ScorePlan {
     pub audio_instruments: std::collections::BTreeSet<String>,
     pub audio_clips: BTreeMap<String, Vec<production::AudioClipSpec>>,
     pub mix: Option<production::mix::Mix>,
+    pub(crate) automation: Vec<production::automation::AutomationLane>,
     pub lanes: Vec<ScoreLane>,
     pub performance_controls: Vec<PerformanceControl>,
     pub sections: Vec<Occurrence>,
@@ -478,6 +479,15 @@ impl ScorePlan {
     /// Resolve source metadata for a diagnostic at a score field path.
     pub fn source_detail(&self, path: &str, message: &str) -> Value {
         *Error::new(path, message).locate(&self.source).detail
+    }
+
+    /// Resolve source metadata for a diagnostic at the text of an automation point.
+    pub(crate) fn point_detail(
+        &self,
+        source: &production::automation::PointSource,
+        message: &str,
+    ) -> Value {
+        *source.error(message).locate(&self.source).detail
     }
 
     pub(crate) fn position_tick(
@@ -512,11 +522,6 @@ pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
     let result = parse::parse(text, &mut source).and_then(|document| {
         reject_extensions(&document)?;
         let mut view = document.clone();
-        let mix = view
-            .as_object_mut()
-            .and_then(|root| root.remove("mix"))
-            .map(|value| production::mix::parse(&value))
-            .transpose()?;
         let mut sources = BTreeMap::new();
         let mut effects = BTreeMap::new();
         let kits = view
@@ -525,6 +530,13 @@ pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
             .map(|value| production::parse_kits(&value))
             .transpose()?
             .unwrap_or_default();
+        let (mix, automation) = view
+            .as_object_mut()
+            .and_then(|root| root.remove("mix"))
+            .map(|value| production::mix::parse(&value, &kits))
+            .transpose()?
+            .unzip();
+        let automation = automation.unwrap_or_default();
         let mut kit_members = BTreeMap::new();
         let mut audio_instruments = std::collections::BTreeSet::new();
         let mut audio_clips = BTreeMap::new();
@@ -656,12 +668,12 @@ pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
             .flatten()
             .map(|clip| clip.at.offset.clone())
             .collect();
+        additional_times.extend(
+            automation
+                .iter()
+                .flat_map(|declaration| declaration.offsets().cloned()),
+        );
         if let Some(mix) = &mix {
-            additional_times.extend(
-                mix.automation
-                    .iter()
-                    .flat_map(|lane| lane.points.iter().map(|point| point.at.offset.clone())),
-            );
             additional_times.extend(mix.ducking.iter().map(|item| item.release_quarters.clone()));
         }
         let control_sources = lower::ControlSources {
@@ -730,8 +742,10 @@ pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
             ));
         }
         validate_kit_performance(&plan)?;
-        production::mix::expand_ducking(&mut plan)?;
         production::mix::validate(&plan)?;
+        plan.automation = production::automation::lanes(&plan, automation)?;
+        plan.automation
+            .extend(production::mix::ducking_lanes(&plan)?);
         Ok((document, plan))
     });
     result
@@ -1110,11 +1124,14 @@ mod tests {
         conflict["sections"]["phrase"]["events"] = serde_json::json!([{"kind":"mod_wheel","instrument":"part","value":0,"at":{"bar":1,"step":1}},{"kind":"mod_wheel","instrument":"part","value":1,"at":{"bar":1,"step":1}}]);
         let mut malformed = good.clone();
         malformed["sections"]["phrase"]["events"] = serde_json::json!([{"kind":"hit","instrument":"part","down":true,"at":{"bar":1,"step":1}}]);
+        let mut numbered = good.clone();
+        numbered["sections"]["phrase#2"] = serde_json::json!({});
         let cases = [
             (unknown.to_string(), "meta.key"),
             (cycle.to_string(), "sections.unused"),
             (conflict.to_string(), "sections.phrase.events[1]"),
             (malformed.to_string(), "sections.phrase.events[0].down"),
+            (numbered.to_string(), "sections.phrase#2"),
             ("meta: {title: A, title: B}".into(), "meta.title"),
             ("meta: &a {title: A}\nform: *a".into(), "meta"),
         ];
@@ -3087,15 +3104,33 @@ instruments:
             "buses":{"rhythm":{"kind":"group"},"room":{"kind":"return"}},
             "tracks":{"part":{"output":"rhythm", "sends":{"room":-18}},"drums":{"gain_db":-2}},
             "sidechain":[{"from":"drums", "to":{"instrument":"part", "effect":"duck"}}],
-            "automation":[{"target":{"source":"part", "parameter":"Cutoff"},"section":"phrase", "points":[{"at":{"bar":1,"offset_quarters":"1/7"},"value":0.5}]}]
+            "automation":{"tracks":{"part":{"source:Cutoff":{"phrase":"1+1/7=0.5"}}}}
         });
         let plan = compile(&yaml(&doc)).unwrap();
-        let mix = plan.mix.unwrap();
+        let mix = plan.mix.as_ref().unwrap();
         assert_eq!(mix.tracks.len(), 2);
         assert_eq!(mix.buses.len(), 2);
         assert_eq!(mix.sidechain.len(), 1);
-        assert_eq!(mix.automation.len(), 1);
-        assert_eq!(plan.ticks_per_beat % 7, 0);
+        assert_eq!(
+            plan.automation[0].points[0].tick * 7,
+            u64::from(plan.ticks_per_beat)
+        );
+
+        // Names that are also numeric fields stay ordinary IDs.
+        let mut gated = doc.clone();
+        let phrase = gated["sections"]["phrase"].take();
+        gated["sections"] = json!({"gate": phrase});
+        gated["form"][0]["section"] = json!("gate");
+        gated["mix"]["buses"] = json!({"rhythm":{"kind":"group"},"gate":{"kind":"return"}});
+        gated["mix"]["tracks"]["part"]["sends"] = json!({"gate":-12});
+        gated["mix"]["automation"] = json!({"tracks":{"part":{"volume":{"gate":-3}}}});
+        gated["instruments"]["part"]["source"]["vst3"]["params"] = json!({"gate":0.5});
+        let gated = compile(&yaml(&gated)).unwrap();
+        assert!(gated.mix.unwrap().tracks["part"].sends.contains_key("gate"));
+        assert!(matches!(
+            gated.automation[0].points[0].value,
+            production::ParameterValue::Number(-3.0)
+        ));
 
         doc["mix"]["tracks"]["part"]["output"] = json!("room");
         assert_eq!(
@@ -3107,12 +3142,6 @@ instruments:
         assert_eq!(
             compile(&yaml(&doc)).unwrap_err().path,
             "mix.sidechain[0].to"
-        );
-        doc["mix"]["sidechain"][0]["to"]["effect"] = json!("duck");
-        doc["mix"]["automation"][0]["occurrence"] = json!(2);
-        assert_eq!(
-            compile(&yaml(&doc)).unwrap_err().path,
-            "mix.automation[0].occurrence"
         );
     }
 
@@ -3129,14 +3158,14 @@ instruments:
         ]});
         let points = |doc: &serde_json::Value| {
             let plan = compile(&yaml(doc)).unwrap();
-            let lane = &plan.mix.as_ref().unwrap().automation[0];
-            lane.points
+            plan.automation[0]
+                .points
                 .iter()
                 .map(|point| {
                     let production::ParameterValue::Number(value) = point.value else {
                         panic!("ducking writes dB values");
                     };
-                    (plan.position_tick(&plan.sections[0], &point.at), value)
+                    (point.tick, value)
                 })
                 .collect::<Vec<_>>()
         };
@@ -3172,7 +3201,7 @@ instruments:
         assert_eq!(overlapping[2], (480, -9.0));
         assert_eq!(overlapping[3], (960, -3.0));
 
-        doc["mix"]["automation"] = json!([{"target":{"instrument":"part", "parameter":"volume"},"section":"phrase", "points":[{"at":{"bar":1,"step":1},"value":-1}]}]);
+        doc["mix"]["automation"] = json!({"tracks":{"part":{"volume":{"phrase":-1}}}});
         assert_eq!(compile(&yaml(&doc)).unwrap_err().path, "mix.ducking[0].to");
     }
 
@@ -3482,7 +3511,7 @@ instruments:
             .as_object_mut()
             .unwrap()
             .remove("parts");
-        doc["sections"]["phrase"]["chords"] = json!(["1:maj:8 4:maj:8 || <5:maj"]);
+        doc["sections"]["phrase"]["chords"] = json!("1:maj:8 4:maj:8 || <5:maj");
         let plan = compile(&doc.to_string()).unwrap();
         let ppq = u64::from(plan.ticks_per_beat);
         assert_eq!(

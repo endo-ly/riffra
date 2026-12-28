@@ -693,6 +693,9 @@ fn validate_event_values(v: &Value, kind: &str, path: &str) -> Result<()> {
 fn validate_sections(sections: &Value) -> Result<()> {
     for (name, section) in object(sections, "sections")? {
         let path = format!("sections.{name}");
+        if name.contains('#') {
+            return Err(Error::new(path, "section name must not contain #"));
+        }
         if section.is_null() {
             continue;
         }

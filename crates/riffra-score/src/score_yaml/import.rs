@@ -9,6 +9,10 @@
 use super::inputs::{Fingerprint, ScoreInputs, fingerprint};
 use super::plugin_source::{ResolveField, UnresolvedPlugins};
 use super::{parameters, plugin_source};
+use crate::score::production::ParameterValue;
+use crate::score::production::automation::{
+    AutomationLane as PlanLane, AutomationTarget as PlanTarget, Interpolation, LanePoint,
+};
 use crate::score::{self, MusicalEvent, ScoreLane, ScorePlan, syntax};
 use riffra_api::output::{
     ScoreAudioClipInspection, ScoreAutomationInspection, ScoreBusInspection, ScoreChordInspection,
@@ -253,12 +257,37 @@ impl PendingUse {
 }
 
 /// One automation lane whose plugin parameter is resolved after the probe.
-struct PendingAutomation {
+struct PendingAutomation<'a> {
     use_key: String,
-    parameter: String,
-    interpolation: score::production::mix::Interpolation,
-    points: Vec<score::production::ParameterValue>,
+    parameter: &'a str,
+    lane: &'a PlanLane,
     requests: Vec<Option<usize>>,
+}
+
+fn lane_error(plan: &ScorePlan, lane: &PlanLane, message: String) -> ImportError {
+    ImportError {
+        details: plan.source_detail(&lane.path, &message),
+        message,
+    }
+}
+
+fn point_error(plan: &ScorePlan, point: &LanePoint, message: String) -> ImportError {
+    ImportError {
+        details: plan.point_detail(&point.source, &message),
+        message,
+    }
+}
+
+/// Requires the values of a discrete parameter to switch instead of moving in lines.
+fn check_discrete(plan: &ScorePlan, lane: &PlanLane, parameter: &str) -> Result<(), ImportError> {
+    match lane.points.iter().find(|point| point.ramp) {
+        Some(point) => Err(point_error(
+            plan,
+            point,
+            format!("parameter {parameter:?} is discrete and cannot take ->"),
+        )),
+        None => Ok(()),
+    }
 }
 
 fn effect_field(plan: &ScorePlan, effect: &score::production::mix::EffectRef) -> Option<String> {
@@ -298,21 +327,6 @@ fn effect_field(plan: &ScorePlan, effect: &score::production::mix::EffectRef) ->
     })
 }
 
-fn automation_use_key(
-    plan: &ScorePlan,
-    target: &score::production::mix::AutomationTarget,
-) -> Option<String> {
-    match target {
-        score::production::mix::AutomationTarget::Effect { effect, .. } => {
-            effect_field(plan, effect)
-        }
-        score::production::mix::AutomationTarget::Source { instrument, .. } => {
-            Some(format!("instruments.{instrument}.source"))
-        }
-        _ => None,
-    }
-}
-
 fn previous_source_plugin<'a>(
     session: &'a CreativeSession,
     score_key: &str,
@@ -336,11 +350,11 @@ fn previous_effect_plugin<'a>(
         .and_then(EffectDevice::as_vst3)
 }
 
-fn parameter_value_json(value: &score::production::ParameterValue) -> Value {
+fn parameter_value_json(value: &ParameterValue) -> Value {
     match value {
-        score::production::ParameterValue::Number(value) => json!({"normalized": value}),
-        score::production::ParameterValue::Text(value) => json!({"display": value}),
-        score::production::ParameterValue::Bool(value) => json!({"boolean": value}),
+        ParameterValue::Number(value) => json!({"normalized": value}),
+        ParameterValue::Text(value) => json!({"display": value}),
+        ParameterValue::Bool(value) => json!({"boolean": value}),
     }
 }
 
@@ -353,7 +367,7 @@ fn production_input_fingerprint(
     spec: &score::production::Vst3Spec,
     plugin: &Vst3Plugin,
     entry: &riffra_api::output::PluginEntry,
-    automations: &[&PendingAutomation],
+    automations: &[&PendingAutomation<'_>],
 ) -> String {
     let params = spec
         .params
@@ -365,8 +379,8 @@ fn production_input_fingerprint(
         .map(|automation| {
             json!({
                 "parameter": automation.parameter,
-                "interpolation": format!("{:?}", automation.interpolation),
-                "points": automation.points.iter().map(parameter_value_json).collect::<Vec<_>>(),
+                "interpolation": format!("{:?}", automation.lane.interpolation()),
+                "points": automation.lane.points.iter().map(|point| parameter_value_json(&point.value)).collect::<Vec<_>>(),
             })
         })
         .collect::<Vec<_>>();
@@ -392,105 +406,82 @@ fn production_input_fingerprint(
 /// catalog, and the Score's physical values are normalized here.
 fn native_automation(
     plan: &ScorePlan,
-    lane: &score::production::mix::Automation,
-    index: usize,
+    lane: &PlanLane,
+    parameter_id: &str,
     effect_type: InternalEffectType,
 ) -> Result<ScoreAutomationResolution, ImportError> {
-    let path = format!("mix.automation[{index}]");
-    let fail = |path: String, message: String| ImportError {
-        details: plan.source_detail(&path, &message),
-        message,
-    };
-    let parameter_id = automation_parameter(lane, index, plan)?;
     let spec = InternalEffectCatalog::spec(effect_type);
-    let parameter = spec.parameter(&parameter_id).ok_or_else(|| {
-        fail(
-            format!("{path}.target.parameter"),
-            spec.unknown_parameter(&parameter_id),
-        )
-    })?;
+    let parameter = spec
+        .parameter(parameter_id)
+        .ok_or_else(|| lane_error(plan, lane, spec.unknown_parameter(parameter_id)))?;
     if !parameter.automatable {
-        return Err(fail(
-            format!("{path}.target.parameter"),
+        return Err(lane_error(
+            plan,
+            lane,
             format!("native effect parameter '{parameter_id}' is not automatable"),
         ));
     }
-    if parameter.unit.is_discrete()
-        && lane.interpolation != score::production::mix::Interpolation::Step
-    {
-        return Err(fail(
-            format!("{path}.interpolation"),
-            format!("native effect parameter '{parameter_id}' requires step interpolation"),
-        ));
+    if parameter.unit.is_discrete() {
+        check_discrete(plan, lane, parameter_id)?;
     }
     let mut values = Vec::with_capacity(lane.points.len());
-    for (point_index, point) in lane.points.iter().enumerate() {
-        let point_path = format!("{path}.points[{point_index}].value");
+    for point in &lane.points {
+        let fail = |message: String| point_error(plan, point, message);
         let value = match parameter.unit {
             ParameterUnit::Bool => match &point.value {
-                score::production::ParameterValue::Bool(flag) => InternalParamValue::Bool(*flag),
+                ParameterValue::Bool(flag) => InternalParamValue::Bool(*flag),
                 _ => {
-                    return Err(fail(
-                        point_path,
-                        format!("native effect parameter '{parameter_id}' requires a boolean"),
-                    ));
+                    return Err(fail(format!(
+                        "native effect parameter '{parameter_id}' requires a boolean"
+                    )));
                 }
             },
             ParameterUnit::Discrete => {
                 let label = match &point.value {
-                    score::production::ParameterValue::Text(label) => label.clone(),
-                    score::production::ParameterValue::Number(number) if number.fract() == 0.0 => {
+                    ParameterValue::Text(label) => label.clone(),
+                    ParameterValue::Number(number) if number.fract() == 0.0 => {
                         score::production::discrete_label(*number)
                     }
                     _ => {
-                        return Err(fail(
-                            point_path,
-                            format!(
-                                "native effect parameter '{parameter_id}' requires one of the registered labels"
-                            ),
-                        ));
+                        return Err(fail(format!(
+                            "native effect parameter '{parameter_id}' requires one of the registered labels"
+                        )));
                     }
                 };
                 if parameter.choice_index(&label).is_none() {
-                    return Err(fail(
-                        point_path,
-                        format!("native effect parameter '{parameter_id}' has no choice '{label}'"),
-                    ));
+                    return Err(fail(format!(
+                        "native effect parameter '{parameter_id}' has no choice '{label}'"
+                    )));
                 }
                 InternalParamValue::Choice(label)
             }
             _ => match &point.value {
-                score::production::ParameterValue::Number(number) => {
+                ParameterValue::Number(number) => {
                     if !number.is_finite()
                         || !(parameter.minimum..=parameter.maximum).contains(number)
                     {
-                        return Err(fail(
-                            point_path,
-                            format!(
-                                "native effect parameter '{parameter_id}' requires a number in {}..={}",
-                                parameter.minimum, parameter.maximum
-                            ),
-                        ));
+                        return Err(fail(format!(
+                            "native effect parameter '{parameter_id}' requires a number in {}..={}",
+                            parameter.minimum, parameter.maximum
+                        )));
                     }
                     InternalParamValue::Number(*number)
                 }
                 _ => {
-                    return Err(fail(
-                        point_path,
-                        format!("native effect parameter '{parameter_id}' requires a number"),
-                    ));
+                    return Err(fail(format!(
+                        "native effect parameter '{parameter_id}' requires a number"
+                    )));
                 }
             },
         };
         values.push(parameter.to_normalized(&value).ok_or_else(|| {
-            fail(
-                point_path,
-                format!("native effect parameter '{parameter_id}' has an unsupported value"),
-            )
+            fail(format!(
+                "native effect parameter '{parameter_id}' has an unsupported value"
+            ))
         })?);
     }
     Ok(ScoreAutomationResolution {
-        parameter_id,
+        parameter_id: parameter_id.to_owned(),
         values,
     })
 }
@@ -719,94 +710,83 @@ fn resolve_production(
     let mut unresolved_automation = BTreeSet::new();
     let mut automations = BTreeMap::<usize, PendingAutomation>::new();
     let mut native_automations = BTreeMap::<usize, (String, ScoreAutomationResolution)>::new();
-    if let Some(mix) = &plan.mix {
-        for (index, lane) in mix.automation.iter().enumerate() {
-            if !matches!(
-                lane.target,
-                score::production::mix::AutomationTarget::Effect { .. }
-                    | score::production::mix::AutomationTarget::Source { .. }
-            ) {
-                continue;
-            }
-            let Some(use_key) = automation_use_key(plan, &lane.target) else {
-                let message = "plugin automation target was not resolved".to_owned();
-                return Err(ImportError {
-                    details: plan.source_detail(&format!("mix.automation[{index}]"), &message),
-                    message,
-                });
-            };
-            if let Some(native) = native_effects.get(&use_key) {
-                let resolution = native_automation(plan, lane, index, native.effect_type)?;
-                native_automations.insert(index, (use_key, resolution));
-                continue;
-            }
-            let parameter = automation_parameter(lane, index, plan)?;
-            if let Some(plugin) = unresolved_uses
-                .get(&use_key)
-                .and_then(ResolvedProduction::plugin)
-            {
-                unresolved_diagnostics.push(warning(
-                    plan,
-                    format!("mix.automation[{index}]"),
-                    format!(
-                        "automation of {parameter:?} is left out because plugin {:?} is unresolved",
-                        plugin.name
-                    ),
-                ));
-                unresolved_automation.insert(index);
-                continue;
-            }
-            let Some(pending) = uses.get_mut(&use_key) else {
-                let message = format!("automation target {use_key} was not resolved");
-                return Err(ImportError {
-                    details: plan.source_detail("mix.automation", &message),
-                    message,
-                });
-            };
-            pending.needs_probe = true;
-            pending.has_automation = true;
-            let mut requests = Vec::with_capacity(lane.points.len());
-            for point in &lane.points {
-                requests.push(match &point.value {
-                    score::production::ParameterValue::Number(_) => None,
-                    score::production::ParameterValue::Text(display) => {
-                        let (name, index) =
-                            parameters::selector(&parameter).map_err(|message| ImportError {
-                                details: plan.source_detail("mix.automation", &message),
-                                message,
-                            })?;
-                        pending.displays.push(DisplayRequest {
-                            name: name.into(),
-                            index,
-                            display: display.clone(),
-                        });
-                        Some(pending.displays.len() - 1)
-                    }
-                    score::production::ParameterValue::Bool(_) => {
-                        let message = "VST3 parameters cannot take boolean values".to_owned();
-                        return Err(ImportError {
-                            details: plan
-                                .source_detail(&format!("mix.automation[{index}]"), &message),
-                            message,
-                        });
-                    }
-                });
-            }
-            automations.insert(
-                index,
-                PendingAutomation {
-                    use_key,
-                    parameter,
-                    interpolation: lane.interpolation,
-                    points: lane
-                        .points
-                        .iter()
-                        .map(|point| point.value.clone())
-                        .collect(),
-                    requests,
-                },
-            );
+    for (index, lane) in plan.automation.iter().enumerate() {
+        let (field, parameter) = match &lane.target {
+            PlanTarget::Effect { effect, parameter } => (effect_field(plan, effect), parameter),
+            PlanTarget::Source {
+                instrument,
+                parameter,
+            } => (Some(format!("instruments.{instrument}.source")), parameter),
+            PlanTarget::Track { .. }
+            | PlanTarget::Bus { .. }
+            | PlanTarget::Master
+            | PlanTarget::Send { .. }
+            | PlanTarget::Sidechain { .. } => continue,
+        };
+        let use_key = field.ok_or_else(|| {
+            lane_error(plan, lane, "automation target was not resolved".to_owned())
+        })?;
+        if let Some(native) = native_effects.get(&use_key) {
+            let resolution = native_automation(plan, lane, parameter, native.effect_type)?;
+            native_automations.insert(index, (use_key, resolution));
+            continue;
         }
+        if let Some(plugin) = unresolved_uses
+            .get(&use_key)
+            .and_then(ResolvedProduction::plugin)
+        {
+            unresolved_diagnostics.push(warning(
+                plan,
+                lane.path.clone(),
+                format!(
+                    "automation of {parameter:?} is left out because plugin {:?} is unresolved",
+                    plugin.name
+                ),
+            ));
+            unresolved_automation.insert(index);
+            continue;
+        }
+        let pending = uses.get_mut(&use_key).ok_or_else(|| {
+            lane_error(
+                plan,
+                lane,
+                format!("automation target {use_key} was not resolved"),
+            )
+        })?;
+        pending.needs_probe = true;
+        pending.has_automation = true;
+        let mut requests = Vec::with_capacity(lane.points.len());
+        for point in &lane.points {
+            requests.push(match &point.value {
+                ParameterValue::Number(_) => None,
+                ParameterValue::Text(display) => {
+                    let (name, index) = parameters::selector(parameter)
+                        .map_err(|message| lane_error(plan, lane, message))?;
+                    pending.displays.push(DisplayRequest {
+                        name: name.into(),
+                        index,
+                        display: display.clone(),
+                    });
+                    Some(pending.displays.len() - 1)
+                }
+                ParameterValue::Bool(_) => {
+                    return Err(point_error(
+                        plan,
+                        point,
+                        "VST3 parameters cannot take boolean values".to_owned(),
+                    ));
+                }
+            });
+        }
+        automations.insert(
+            index,
+            PendingAutomation {
+                use_key,
+                parameter,
+                lane,
+                requests,
+            },
+        );
     }
     if let Some(mix) = &plan.mix {
         let mut capabilities =
@@ -936,7 +916,7 @@ fn resolve_production(
                     .iter()
                     .zip(&saved.automation)
                     .all(|(index, resolution)| {
-                        resolution.values.len() == automations[index].points.len()
+                        resolution.values.len() == automations[index].lane.points.len()
                     })
             {
                 reused.insert(
@@ -1028,89 +1008,43 @@ fn resolve_production(
                 if automation.use_key != *key {
                     continue;
                 }
-                let parameter = parameters::find_parameter(exposed, &automation.parameter)
-                    .map_err(|message| ImportError {
-                        details: plan.source_detail(&format!("mix.automation[{index}]"), &message),
-                        message,
-                    })?;
+                let lane = automation.lane;
+                let parameter = parameters::find_parameter(exposed, automation.parameter)
+                    .map_err(|message| lane_error(plan, lane, message))?;
                 let parameter_id = parameter.parameter_id.clone().ok_or_else(|| {
-                    let message = format!(
-                        "plugin parameter {:?} has no stable identifier for automation",
-                        parameter.name
-                    );
-                    ImportError {
-                        details: plan.source_detail(&format!("mix.automation[{index}]"), &message),
-                        message,
-                    }
+                    lane_error(
+                        plan,
+                        lane,
+                        format!(
+                            "plugin parameter {:?} has no stable identifier for automation",
+                            parameter.name
+                        ),
+                    )
                 })?;
                 if !parameter.automatable {
-                    let message =
-                        format!("plugin parameter {:?} is not automatable", parameter.name);
-                    return Err(ImportError {
-                        details: plan.source_detail(&format!("mix.automation[{index}]"), &message),
-                        message,
-                    });
+                    return Err(lane_error(
+                        plan,
+                        lane,
+                        format!("plugin parameter {:?} is not automatable", parameter.name),
+                    ));
                 }
-                if parameter.discrete
-                    && automation.interpolation != score::production::mix::Interpolation::Step
-                {
-                    let message = format!(
-                        "plugin parameter {:?} is discrete and requires step interpolation",
-                        parameter.name
-                    );
-                    return Err(ImportError {
-                        details: plan.source_detail(&format!("mix.automation[{index}]"), &message),
-                        message,
-                    });
+                if parameter.discrete {
+                    check_discrete(plan, lane, &parameter.name)?;
                 }
-                let mut points = Vec::with_capacity(automation.points.len());
-                for (point_index, point) in automation.points.iter().enumerate() {
-                    points.push(match point {
-                        score::production::ParameterValue::Number(value) => {
-                            if !(0.0..=1.0).contains(value) {
-                                let message = "expected normalized value 0..1".to_owned();
-                                return Err(ImportError {
-                                    details: plan.source_detail(
-                                        &format!("mix.automation[{index}].points[{point_index}]"),
-                                        &message,
-                                    ),
-                                    message,
-                                });
-                            }
-                            *value
-                        }
-                        score::production::ParameterValue::Text(display) => {
-                            let request = automation.requests[point_index]
-                                .expect("display values have a request");
-                            f64::from(
-                                parameters::automation_value(
-                                    parameter,
-                                    conversions,
-                                    request,
-                                    display.as_str(),
-                                )
-                                .map_err(|message| {
-                                    ImportError {
-                                        details: plan.source_detail(
-                                            &format!(
-                                                "mix.automation[{index}].points[{point_index}]"
-                                            ),
-                                            &message,
-                                        ),
-                                        message,
-                                    }
-                                })?,
-                            )
-                        }
-                        score::production::ParameterValue::Bool(_) => {
-                            let message = "VST3 parameters cannot take boolean values".to_owned();
-                            return Err(ImportError {
-                                details: plan.source_detail(
-                                    &format!("mix.automation[{index}].points[{point_index}]"),
-                                    &message,
-                                ),
-                                message,
-                            });
+                let mut points = Vec::with_capacity(lane.points.len());
+                for (point, request) in lane.points.iter().zip(&automation.requests) {
+                    points.push(match (&point.value, request) {
+                        (ParameterValue::Number(value), _) if (0.0..=1.0).contains(value) => *value,
+                        (ParameterValue::Text(display), Some(request)) => f64::from(
+                            parameters::automation_value(parameter, conversions, *request, display)
+                                .map_err(|message| point_error(plan, point, message))?,
+                        ),
+                        _ => {
+                            return Err(point_error(
+                                plan,
+                                point,
+                                "expected normalized value 0..1".to_owned(),
+                            ));
                         }
                     });
                 }
@@ -1203,27 +1137,6 @@ fn resolve_production(
         unresolved_automation,
         unresolved_diagnostics,
     })
-}
-
-fn automation_parameter(
-    lane: &score::production::mix::Automation,
-    index: usize,
-    plan: &ScorePlan,
-) -> Result<String, ImportError> {
-    let path = format!("mix.automation[{index}]");
-    match &lane.target {
-        score::production::mix::AutomationTarget::Effect { parameter, .. }
-        | score::production::mix::AutomationTarget::Source { parameter, .. } => {
-            Ok(parameter.clone())
-        }
-        _ => {
-            let message = "automation target has no plugin parameter".to_owned();
-            Err(ImportError {
-                details: plan.source_detail(&path, &message),
-                message,
-            })
-        }
-    }
 }
 
 /// A canonical Session candidate and the snapshots it staged.
@@ -3214,12 +3127,6 @@ fn build_audio_clips(
     Ok(clips)
 }
 
-struct LaneAccumulator {
-    target: AutomationTarget,
-    interpolation: AutomationInterpolation,
-    points: BTreeMap<u64, f64>,
-}
-
 fn automation_key(target: &AutomationTarget) -> String {
     match target {
         AutomationTarget::TrackMix {
@@ -3266,20 +3173,15 @@ struct AutomationStructure<'a> {
 fn automation_targets(
     structure: &AutomationStructure<'_>,
     lane_index: usize,
-    target: &score::production::mix::AutomationTarget,
+    lane: &PlanLane,
 ) -> Result<Vec<AutomationTarget>, ImportError> {
-    use score::production::mix::AutomationTarget as ScoreTarget;
     let plan = structure.plan;
     let resolved = structure.resolved;
     let instrument_tracks = structure.instrument_tracks;
     let kit_tracks = structure.kit_tracks;
     let tracks = structure.tracks;
     let mixer = structure.mixer;
-    let path = format!("mix.automation[{lane_index}].target");
-    let fail = |message: String| ImportError {
-        details: plan.source_detail(&path, &message),
-        message,
-    };
+    let fail = |message: String| lane_error(plan, lane, message);
     let track_ids = |owner: &score::production::mix::Owner| -> Option<Vec<TrackId>> {
         match owner {
             score::production::mix::Owner::Instrument(id) => instrument_tracks.get(id).cloned(),
@@ -3307,8 +3209,8 @@ fn automation_targets(
             .get(&index)
             .map(|resolved| resolved.parameter_id.clone())
     };
-    let targets = match target {
-        ScoreTarget::Track { owner, parameter } => {
+    let targets = match &lane.target {
+        PlanTarget::Track { owner, parameter } => {
             let ids = track_ids(owner)
                 .ok_or_else(|| fail("automation track owner is not defined".to_owned()))?;
             let parameter = match parameter.as_str() {
@@ -3323,7 +3225,7 @@ fn automation_targets(
                 })
                 .collect()
         }
-        ScoreTarget::Bus { id, parameter } => {
+        PlanTarget::Bus { id, parameter } => {
             let bus_id =
                 bus_id(id).ok_or_else(|| fail("automation bus is not defined".to_owned()))?;
             let parameter = match parameter.as_str() {
@@ -3333,12 +3235,12 @@ fn automation_targets(
             };
             vec![AutomationTarget::BusMix { bus_id, parameter }]
         }
-        ScoreTarget::Master => vec![AutomationTarget::MasterGain],
-        ScoreTarget::Send { instrument, bus } => {
+        PlanTarget::Master => vec![AutomationTarget::MasterGain],
+        PlanTarget::Send { track, bus } => {
             let track_ids = instrument_tracks
-                .get(instrument)
+                .get(track)
                 .cloned()
-                .or_else(|| kit_tracks.get(instrument).map(|track| vec![track.clone()]))
+                .or_else(|| kit_tracks.get(track).map(|track| vec![track.clone()]))
                 .ok_or_else(|| fail("automation send source is not defined".to_owned()))?;
             let bus_id =
                 bus_id(bus).ok_or_else(|| fail("automation send bus is not defined".to_owned()))?;
@@ -3357,7 +3259,7 @@ fn automation_targets(
                 })
                 .collect()
         }
-        ScoreTarget::Sidechain { from, to } => {
+        PlanTarget::Sidechain { from, to } => {
             let ids = if let Some(track) = kit_tracks.get(from) {
                 vec![track.clone()]
             } else {
@@ -3378,7 +3280,7 @@ fn automation_targets(
                 })
                 .collect()
         }
-        ScoreTarget::Effect { effect, .. } => {
+        PlanTarget::Effect { effect, .. } => {
             let parameter_id = parameter_id(lane_index)
                 .ok_or_else(|| fail("plugin parameter was not resolved".to_owned()))?;
             vec![AutomationTarget::DeviceParameter {
@@ -3386,7 +3288,7 @@ fn automation_targets(
                 parameter_id,
             }]
         }
-        ScoreTarget::Source { instrument, .. } => {
+        PlanTarget::Source { instrument, .. } => {
             let parameter_id = parameter_id(lane_index)
                 .ok_or_else(|| fail("plugin parameter was not resolved".to_owned()))?;
             let ids = instrument_tracks
@@ -3422,133 +3324,91 @@ fn effect_device_id_for(
     }
 }
 
-/// Builds explicit Score automation.
+/// Converts the automation of the plan into canonical lanes, in the order of
+/// their keys.
 fn build_automation(
     structure: &AutomationStructure<'_>,
     previous: Option<&CreativeSession>,
 ) -> Result<Vec<AutomationLane>, ImportError> {
     let plan = structure.plan;
-    let resolved = structure.resolved;
-    let mut lanes = BTreeMap::<String, LaneAccumulator>::new();
-    if let Some(mix) = &plan.mix {
-        for (index, automation) in mix.automation.iter().enumerate() {
-            if structure.unresolved.contains(&index) {
-                continue;
+    let mut lanes = BTreeMap::<String, AutomationLane>::new();
+    for (index, lane) in plan.automation.iter().enumerate() {
+        if structure.unresolved.contains(&index) {
+            continue;
+        }
+        let points = lane_values(structure, index, lane)?;
+        for target in automation_targets(structure, index, lane)? {
+            let key = automation_key(&target);
+            if lanes.contains_key(&key) {
+                return Err(lane_error(
+                    plan,
+                    lane,
+                    "another automation target names the same parameter".to_owned(),
+                ));
             }
-            let targets = automation_targets(structure, index, &automation.target)?;
-            let values = resolved
-                .get(&index)
-                .map(|resolved| resolved.values.as_slice());
-            let interpolation = match automation.interpolation {
-                score::production::mix::Interpolation::Linear => AutomationInterpolation::Linear,
-                score::production::mix::Interpolation::Step => AutomationInterpolation::Step,
+            let previous_lane = previous.and_then(|session| {
+                session
+                    .arrangement
+                    .automation_lanes
+                    .iter()
+                    .find(|lane| lane.target == target)
+            });
+            let id = match previous_lane {
+                Some(lane) => lane.id.clone(),
+                None => AutomationLaneId::new(format!("score:automation:{key}"))?,
             };
-            for (occurrence_index, occurrence) in plan
-                .sections
+            let points = points
                 .iter()
-                .filter(|occurrence| occurrence.section == automation.section)
-                .enumerate()
-            {
-                if automation
-                    .occurrence
-                    .is_some_and(|number| number != occurrence_index + 1)
-                {
-                    continue;
-                }
-                for (point_index, point) in automation.points.iter().enumerate() {
-                    let tick = plan.position_tick(occurrence, &point.at);
-                    let value = match values {
-                        Some(values) => *values.get(point_index).ok_or_else(|| ImportError {
-                            details: plan.source_detail(
-                                &format!("mix.automation[{index}].points[{point_index}]"),
-                                "automation value was not resolved",
-                            ),
-                            message: "automation value was not resolved".to_owned(),
-                        })?,
-                        None => match &point.value {
-                            score::production::ParameterValue::Number(value) => *value,
-                            score::production::ParameterValue::Text(_)
-                            | score::production::ParameterValue::Bool(_) => {
-                                let message =
-                                    "the parameter value requires a resolved target".to_owned();
-                                return Err(ImportError {
-                                    details: plan.source_detail(
-                                        &format!("mix.automation[{index}].points[{point_index}]"),
-                                        &message,
-                                    ),
-                                    message,
-                                });
-                            }
-                        },
-                    };
-                    for target in &targets {
-                        let key = automation_key(target);
-                        let entry = lanes.entry(key).or_insert_with(|| LaneAccumulator {
-                            target: target.clone(),
-                            interpolation,
-                            points: BTreeMap::new(),
-                        });
-                        if entry.interpolation != interpolation {
-                            return Err(ImportError {
-                                details: plan.source_detail(
-                                    &format!("mix.automation[{index}].interpolation"),
-                                    "automation for the same target must use one interpolation",
-                                ),
-                                message:
-                                    "automation for the same target must use one interpolation"
-                                        .to_owned(),
-                            });
-                        }
-                        if let Some(previous) = entry.points.insert(tick, value)
-                            && previous.to_bits() != value.to_bits()
-                        {
-                            let message =
-                                "conflicting automation values at the same tick".to_owned();
-                            return Err(ImportError {
-                                details: plan.source_detail(
-                                    &format!("mix.automation[{index}].points[{point_index}]"),
-                                    &message,
-                                ),
-                                message,
-                            });
-                        }
-                    }
-                }
-            }
+                .map(|&(tick, value)| AutomationPoint {
+                    id: previous_lane
+                        .and_then(|lane| lane.points.iter().find(|point| point.tick.0 == tick))
+                        .map_or_else(|| format!("{id}:{tick}"), |point| point.id.clone()),
+                    tick: TimelineTick(tick),
+                    value,
+                })
+                .collect();
+            lanes.insert(
+                key,
+                AutomationLane {
+                    id,
+                    target,
+                    interpolation: match lane.interpolation() {
+                        Interpolation::Linear => AutomationInterpolation::Linear,
+                        Interpolation::Step => AutomationInterpolation::Step,
+                    },
+                    points,
+                },
+            );
         }
     }
-    let mut result = Vec::with_capacity(lanes.len());
-    for (key, accumulator) in lanes {
-        let previous_lane = previous.and_then(|session| {
-            session
-                .arrangement
-                .automation_lanes
-                .iter()
-                .find(|lane| lane.target == accumulator.target)
-        });
-        let lane_id = match previous_lane {
-            Some(lane) => lane.id.clone(),
-            None => AutomationLaneId::new(format!("score:automation:{key}"))?,
-        };
-        let points = accumulator
-            .points
-            .into_iter()
-            .map(|(tick, value)| AutomationPoint {
-                id: previous_lane
-                    .and_then(|lane| lane.points.iter().find(|point| point.tick.0 == tick))
-                    .map_or_else(|| format!("{lane_id}:{tick}"), |point| point.id.clone()),
-                tick: TimelineTick(tick),
-                value,
+    Ok(lanes.into_values().collect())
+}
+
+/// Returns the ticks of a lane with the values its target stores.
+fn lane_values(
+    structure: &AutomationStructure<'_>,
+    index: usize,
+    lane: &PlanLane,
+) -> Result<Vec<(u64, f64)>, ImportError> {
+    let resolved = structure.resolved.get(&index);
+    lane.points
+        .iter()
+        .enumerate()
+        .map(|(point_index, point)| {
+            let value = match (resolved, &point.value) {
+                (Some(resolved), _) => resolved.values.get(point_index).copied(),
+                (None, ParameterValue::Number(value)) => Some(*value),
+                (None, ParameterValue::Text(_) | ParameterValue::Bool(_)) => None,
+            };
+            value.map(|value| (point.tick, value)).ok_or_else(|| {
+                point_error(
+                    structure.plan,
+                    point,
+                    "automation value was not resolved".to_owned(),
+                )
             })
-            .collect();
-        result.push(AutomationLane {
-            id: lane_id,
-            target: accumulator.target,
-            interpolation: accumulator.interpolation,
-            points,
-        });
-    }
-    Ok(result)
+        })
+        .collect()
 }
 
 fn targets_track(target: &AutomationTarget, track_ids: &BTreeSet<TrackId>) -> bool {
@@ -5196,7 +5056,6 @@ pub(crate) mod tests {
                 "non_automatable",
                 "eq",
                 "hpf_enabled",
-                "step",
                 "true",
                 "not automatable",
             ),
@@ -5204,22 +5063,18 @@ pub(crate) mod tests {
                 "discrete_linear",
                 "eq",
                 "band1_enabled",
-                "linear",
-                "true",
-                "step",
+                r#""1=true ->1.5=false""#,
+                "cannot take ->",
             ),
             (
                 "out_of_range",
                 "compressor",
                 "threshold_db",
-                "linear",
                 "12.0",
                 "-60..=0",
             ),
         ];
-        for (label, effect_type, parameter, interpolation, value, expected) in
-            invalid_automation_cases
-        {
+        for (label, effect_type, parameter, value, expected) in invalid_automation_cases {
             let yaml = format!(
                 r#"{{
                 "meta":{{"title":"Auto","bpm":120,"meter":"4/4","tuning":"12edo"}},
@@ -5232,12 +5087,7 @@ pub(crate) mod tests {
                         "effects":[{{"id":"fx","native":{{"type":"{effect_type}"}}}}]
                     }}
                 }},
-                "mix":{{"automation":[{{
-                    "target":{{"effect":{{"instrument":"bass","id":"fx"}},"parameter":"{parameter}"}},
-                    "section":"verse",
-                    "interpolation":"{interpolation}",
-                    "points":[{{"at":{{"bar":1,"step":1}},"value":{value}}}]
-                }}]}}
+                "mix":{{"automation":{{"tracks":{{"bass":{{"fx.{parameter}":{{"verse":{value}}}}}}}}}}}
             }}"#
             );
             let path = root.join(format!("auto-{label}.yaml"));
@@ -5268,12 +5118,7 @@ pub(crate) mod tests {
             "sections":{"verse":{"parts":{"main":{"instrument":"bass","phrase":"theme"}}}},
             "phrases":{"theme":["1:16"]},
             "instruments":{"bass":{"source":{"vst3":{"plugin":"Bass"}}}},
-            "mix":{"automation":[{
-                "target":{"source":"bass","parameter":"Cutoff"},
-                "section":"verse",
-                "interpolation":"linear",
-                "points":[{"at":{"bar":1,"step":1},"value":1.5}]
-            }]}
+            "mix":{"automation":{"tracks":{"bass":{"source:Cutoff":{"verse":1.5}}}}}
         }"#;
         let vst3_path = root.join("auto-vst3-range.yaml");
         std::fs::write(&vst3_path, vst3_out_of_range).unwrap();
@@ -5319,7 +5164,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             vst3_err.details.get("path").and_then(Value::as_str),
-            Some("mix.automation[0].points[0]")
+            Some("mix.automation.tracks.bass.source:Cutoff.verse")
         );
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -5628,17 +5473,11 @@ pub(crate) mod tests {
         });
         // The Master names the same plugin as the Kit, so each use is reported.
         score["mix"]["master"]["effects"][0]["vst3"]["plugin"] = json!("EQ");
-        let lanes = score["mix"]["automation"].as_array_mut().unwrap();
-        let mix_lanes = lanes.len();
-        for target in [
-            json!({"source":"bass", "parameter":"Cutoff"}),
-            json!({"effect":{"instrument":"bass", "id":"duck"}, "parameter":"Mix"}),
-        ] {
-            lanes.push(json!({
-                "target":target, "section":"verse",
-                "points":[{"at":{"bar":1,"step":1}, "value":0.2}]
-            }));
-        }
+        let targets = score["mix"]["automation"]["tracks"]["bass"]
+            .as_object_mut()
+            .unwrap();
+        targets.insert("source:Cutoff".into(), json!({"verse":0.2}));
+        targets.insert("duck.Mix".into(), json!({"verse":0.2}));
         let path = root.join("score.yaml");
         std::fs::write(&path, score.to_string()).unwrap();
         let catalog = crate::test_support::empty_built_in_catalog();
@@ -5675,8 +5514,8 @@ pub(crate) mod tests {
                 "kits.drums.effects[0].vst3.plugin",
                 "mix.buses.room.effects[0].vst3.plugin",
                 "mix.master.effects[0].vst3.plugin",
-                "mix.automation[5]",
-                "mix.automation[6]",
+                "mix.automation.tracks.bass.source:Cutoff",
+                "mix.automation.tracks.bass.duck.Mix",
             ]
         );
         assert!(inspection.diagnostics.iter().all(|issue| {
@@ -5714,7 +5553,7 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(inspection.sidechains.len(), 1);
-        assert_eq!(inspection.automation.len(), mix_lanes);
+        assert_eq!(inspection.automation.len(), 5);
 
         let expected = "instruments.bass.source.vst3.plugin";
         assert!(!validation.valid);
@@ -6286,10 +6125,10 @@ pub(crate) mod tests {
                 "drums":{"gain_db":-2,"output":"rhythm","sends":{"room":-14}}
             },
             "buses":{"rhythm":{"kind":"group"},"room":{"kind":"return"}},
-            "automation":[
-                {"target":{"send":{"kit":"drums","bus":"room"}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-20}]},
-                {"target":{"send":{"instrument":"kit:lead","bus":"room"}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-18}]}
-            ]
+            "automation":{"tracks":{
+                "drums":{"send:room":{"verse":-20}},
+                "kit:lead":{"send:room":{"verse":-18}}
+            }}
         }
     }"#;
 
@@ -6402,50 +6241,6 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>()
         );
         let _ = std::fs::remove_dir_all(root);
-    }
-
-    /// The Kit Send Score with one automation target replaced.
-    fn kit_send_target(target: &str) -> String {
-        const KIT_TARGET: &str = r#"{"send":{"kit":"drums","bus":"room"}}"#;
-        assert!(
-            KIT_SEND.contains(KIT_TARGET),
-            "the fixture carries a kit send target"
-        );
-        KIT_SEND.replace(KIT_TARGET, &format!(r#"{{"send":{target}}}"#))
-    }
-
-    #[test]
-    fn kit_and_instrument_send_targets_describe_the_same_lane() {
-        // Arrange
-        let kit = score::compile(&kit_send_target(r#"{"kit":"drums","bus":"room"}"#))
-            .expect("kit send compiles");
-        let instrument = score::compile(&kit_send_target(r#"{"instrument":"drums","bus":"room"}"#))
-            .expect("instrument send compiles");
-
-        // Act
-        let kit_target = &kit.mix.as_ref().unwrap().automation[0].target;
-        let instrument_target = &instrument.mix.as_ref().unwrap().automation[0].target;
-
-        // Assert
-        assert_eq!(kit_target, instrument_target);
-    }
-
-    #[test]
-    fn send_targets_reject_an_ambiguous_or_missing_owner() {
-        for (target, message) in [
-            (
-                r#"{"instrument":"drums","kit":"drums","bus":"room"}"#,
-                "write exactly one of instrument or kit",
-            ),
-            (
-                r#"{"bus":"room"}"#,
-                "write exactly one of instrument or kit",
-            ),
-        ] {
-            let error = score::compile(&kit_send_target(target)).unwrap_err();
-            assert_eq!(error.path, "mix.automation[0].target.send");
-            assert_eq!(error.message, message);
-        }
     }
 
     #[test]
@@ -6634,7 +6429,7 @@ pub(crate) mod tests {
         },
         "sections":{"verse":{"parts":{"main":{"instrument":"bass","phrase":"theme"}}},"bridge":{"parts":{"main":{"instrument":"bass","phrase":"theme"}}}},
         "phrases":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]},
-        "mix":{"automation":[{"target":{"source":"bass","parameter":"Cutoff"},"section":"verse","points":[{"at":{"bar":1,"step":9},"value":0.2},{"at":{"bar":1,"step":1},"value":0.8}]},{"target":{"source":"bass","parameter":"Cutoff"},"section":"bridge","points":[{"at":{"bar":1,"step":5},"value":0.4}]}]}
+        "mix":{"automation":{"tracks":{"bass":{"source:Cutoff":{"verse":"1=0.8 1.9=0.2","bridge":"1.5=0.4"}}}}}
     }"#;
 
     #[test]
@@ -6875,16 +6670,11 @@ pub(crate) mod tests {
         let plan = score::compile(INPUT_REUSE).unwrap();
         let spec = &plan.production_sources["bass"].vst3;
         let mut plugin = Vst3Plugin::new(plugin_path.to_string_lossy().into_owned());
-        let lane = &plan.mix.as_ref().unwrap().automation[0];
+        let lane = &plan.automation[0];
         let pending = PendingAutomation {
             use_key: "instruments.bass.source".into(),
-            parameter: "Cutoff".into(),
-            interpolation: lane.interpolation,
-            points: lane
-                .points
-                .iter()
-                .map(|point| point.value.clone())
-                .collect(),
+            parameter: "Cutoff",
+            lane,
             requests: vec![None; lane.points.len()],
         };
         let entry = riffra_catalog::plugins::catalog::selected_named_plugin(
@@ -6894,34 +6684,15 @@ pub(crate) mod tests {
             PluginRole::Instrument,
         )
         .unwrap();
-        let second_lane = &plan.mix.as_ref().unwrap().automation[1];
-        let second = PendingAutomation {
-            use_key: pending.use_key.clone(),
-            parameter: pending.parameter.clone(),
-            interpolation: second_lane.interpolation,
-            points: second_lane
-                .points
-                .iter()
-                .map(|point| point.value.clone())
-                .collect(),
-            requests: vec![None; second_lane.points.len()],
-        };
-        let input_fingerprint =
-            production_input_fingerprint(spec, &plugin, &entry, &[&pending, &second]);
+        let input_fingerprint = production_input_fingerprint(spec, &plugin, &entry, &[&pending]);
         plugin.parameter_values = vec![0.5];
         let fingerprint = ScoreProductionInput {
             fingerprint: input_fingerprint,
             state_fingerprint: plugin_state_fingerprint(&plugin),
-            automation: vec![
-                ScoreAutomationResolution {
-                    parameter_id: "cutoff-id".into(),
-                    values: vec![0.2, 0.8],
-                },
-                ScoreAutomationResolution {
-                    parameter_id: "cutoff-id".into(),
-                    values: vec![0.4],
-                },
-            ],
+            automation: vec![ScoreAutomationResolution {
+                parameter_id: "cutoff-id".into(),
+                values: vec![0.8, 0.2, 0.8, 0.2, 0.4],
+            }],
         };
         let mut previous = CreativeSession::new(1);
         let mut track = Track::instrument("score:track:1".try_into().unwrap(), "bass".into());
@@ -6987,8 +6758,7 @@ pub(crate) mod tests {
             plugin_path.to_string_lossy()
         );
         assert_eq!(document.automation[&0].parameter_id, "cutoff-id");
-        assert_eq!(document.automation[&0].values, [0.2, 0.8]);
-        assert_eq!(document.automation[&1].values, [0.4]);
+        assert_eq!(document.automation[&0].values, [0.8, 0.2, 0.8, 0.2, 0.4]);
 
         let store = store(&root);
         let mut staged = new_staged(&root);
@@ -7321,13 +7091,15 @@ pub(crate) mod tests {
         score.replace(
             r#""master":{"gain_db":-1,"effects":[{"id":"limiter","vst3":{"plugin":"Limiter"}}]}"#,
             r#""master":{"gain_db":-1,"effects":[{"id":"limiter","vst3":{"plugin":"Limiter"}}]},
-            "automation":[
-                {"target":{"instrument":"bass","parameter":"volume"},"section":"verse","interpolation":"linear","points":[{"at":{"bar":1,"step":1},"value":-3},{"at":{"bar":1,"step":5},"value":-8}]},
-                {"target":{"bus":"rhythm","parameter":"gain"},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-2}]},
-                {"target":{"master":true,"parameter":"gain"},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-6}]},
-                {"target":{"send":{"instrument":"bass","bus":"room"}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-20}]},
-                {"target":{"sidechain":{"from":"drums","to":{"instrument":"bass","effect":"duck"}}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-4}]}
-            ]"#,
+            "automation":{
+                "tracks":{"bass":{
+                    "volume":{"verse":"1=-3 ->1.5=-8"},
+                    "send:room":{"verse":-20},
+                    "sidechain:duck:drums":{"verse":-4}
+                }},
+                "buses":{"rhythm":{"gain":{"verse":-2}}},
+                "master":{"gain":{"verse":-6}}
+            }"#,
         )
     }
 
@@ -7408,10 +7180,7 @@ pub(crate) mod tests {
             .iter()
             .map(|point| point.id.clone())
             .collect::<Vec<_>>();
-        let mut second = production_document(&yaml.replace(
-            "[{\"at\":{\"bar\":1,\"step\":1},\"value\":-3}",
-            "[{\"at\":{\"bar\":1,\"step\":1},\"value\":-5}",
-        ));
+        let mut second = production_document(&yaml.replace("1=-3", "1=-5"));
         let rebuilt = build(
             &mut second,
             Some(&session),
@@ -7453,10 +7222,11 @@ pub(crate) mod tests {
         let yaml = PRODUCTION.replace(
             r#""master":{"gain_db":-1,"effects":[{"id":"limiter","vst3":{"plugin":"Limiter"}}]}"#,
             r#""master":{"gain_db":-1,"effects":[{"id":"limiter","vst3":{"plugin":"Limiter"}}]},
-            "automation":[
-                {"target":{"source":"bass","parameter":"Cutoff"},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":0.1}]},
-                {"target":{"effect":{"instrument":"bass","id":"duck"},"parameter":"Mix"},"section":"verse","interpolation":"linear","points":[{"at":{"bar":1,"step":1},"value":0.2},{"at":{"bar":1,"step":5},"value":0.8}]}
-            ]"#,
+            "automation":{"tracks":{"bass":{
+                "source:Cutoff":{"verse":0.1},
+                "duck.Mix":{"verse":"1=0.2 ->1.5=0.8"},
+                "duck.Mix#0":{"verse":0.5}
+            }}}"#,
         );
         let document = production_document(&yaml);
         let mut instrument_tracks = BTreeMap::<String, Vec<TrackId>>::new();
@@ -7504,16 +7274,24 @@ pub(crate) mod tests {
                 values: vec![0.2, 0.8],
             },
         );
-        let structure = AutomationStructure {
+        resolved.insert(
+            2,
+            ScoreAutomationResolution {
+                parameter_id: "duck-mix".into(),
+                values: vec![0.5],
+            },
+        );
+        let structure = |unresolved| AutomationStructure {
             plan: &document.plan,
             resolved: &resolved,
-            unresolved: &BTreeSet::new(),
+            unresolved,
             instrument_tracks: &instrument_tracks,
             kit_tracks: &kit_tracks,
             tracks: &session.arrangement.tracks,
             mixer: &session.arrangement.mixer,
         };
-        let lanes = build_automation(&structure, None).unwrap();
+        let (without_duplicate, all) = (BTreeSet::from([2]), BTreeSet::new());
+        let lanes = build_automation(&structure(&without_duplicate), None).unwrap();
         assert!(lanes.iter().any(|lane| {
             lane.target
                 == AutomationTarget::DeviceParameter {
@@ -7537,6 +7315,11 @@ pub(crate) mod tests {
                     .collect::<Vec<_>>()
                     == [0.2, 0.8]
         }));
+        let duplicate = build_automation(&structure(&all), None).unwrap_err();
+        assert_eq!(
+            duplicate.details["path"],
+            "mix.automation.tracks.bass.duck.Mix#0"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
