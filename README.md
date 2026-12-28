@@ -42,16 +42,20 @@ form:
   - { section: verse, bars: 2, tonic: F, scale: ionian }
 sections:
   verse:
-    chords: ['1:maj7 4:maj7', '5:7 1:maj7']
+    chords: '1:maj7 4:maj7 || 5:7 1:maj7'
     parts:
       lead:
         instrument: lead
         phrase: ["(3 5 7)^!@96 . 1' . 3 . 2 . 1 - . . . . . . || 2' - . . 5 - . . 7 - . . 1' - - -"]
       keys:
         instrument: piano
-        pedal: ['p--- ---- p--- ----', 'p--- ---- ---- ----']
+        pedal: 'p--- ---- | p--- ---- || p--- ---- | ---- ----'
         phrase: ['(c1 c3 c5 c7):8 (c1 c3 c5 c7):8 || (c1 c3 c5 c7):8~ (c1 c3 c5 c7):8']
-      bass: { instrument: bass, relative_to: chord_bass, phrase: ['1:4 . 1:2 . | 1:4 . 5:3'] }
+      bass:
+        instrument: bass
+        relative_to: chord_bass
+        loop: true
+        phrase: ['1:4 . 1:2 . | 1:4 . 5:3']
     drums: { kick: 'X... .... | X... ....', hat: 'xoxx xoxx | xoxx xoxX' }
     events:
       - { kind: mod_wheel, instrument: lead, value: 0.6, at: { bar: 1, step: 1 } }
@@ -67,7 +71,7 @@ instruments:
       - id: duck
         native: { type: compressor, mode: clean, params: { threshold_db: -18, ratio: 4 } }
   kick: { preset: DRUM/001-hard-punch-kick, trigger_note_midi: 36 }
-  hat: { preset: DRUM/002-closed-hat, trigger_note_midi: 42 }
+  hat: { preset: DRUM/006-808-closed-hat, trigger_note_midi: 42 }
 mix:
   tracks: { lead: { sends: { room: -14 } } }
   buses:
