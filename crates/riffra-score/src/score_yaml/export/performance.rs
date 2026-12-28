@@ -14,6 +14,7 @@ use riffra_core::{
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// Chromatic spellings used for notes outside the section scale.
@@ -59,7 +60,7 @@ struct Part {
 struct Content {
     velocity: Option<u8>,
     parts: Vec<Part>,
-    /// Pedal bar patterns by part name.
+    /// Pedal bars, shortened to their repeating unit, by part name.
     pedals: Vec<(String, Vec<String>)>,
     /// Part automation declarations by part name.
     automations: BTreeMap<String, Map<String, Value>>,
@@ -67,8 +68,8 @@ struct Content {
     crossings: Vec<(String, Vec<String>)>,
     events: Vec<Value>,
     chords: Option<Vec<String>>,
-    /// Kit ID, then member ID, then one bar pattern per entry.
-    drums: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// Every bar of the section by kit member ID.
+    drums: BTreeMap<String, Vec<String>>,
     /// Base velocity of the drum grids, when it differs from the default.
     drum_velocity: Option<u8>,
     /// Kit hits when a section cannot use drum grids.
@@ -220,10 +221,11 @@ pub(super) fn apply(
             section.insert("parts".into(), parts);
         }
         if !content.drums.is_empty() {
-            let mut definition = drum_phrase(&content);
+            let mut definition = Map::new();
             if let Some(velocity) = content.drum_velocity {
                 definition.insert("velocity".into(), json!(velocity));
             }
+            definition.append(&mut drum_definition(&content.drums));
             drums.insert(format!("{name}_drums"), Value::Object(definition));
             section.insert("drums".into(), Value::String(format!("{name}_drums")));
         }
@@ -231,10 +233,7 @@ pub(super) fn apply(
             section.insert("events".into(), Value::Array(content.events));
         }
         if let Some(chords) = content.chords {
-            section.insert(
-                "chords".into(),
-                Value::Array(chords.into_iter().map(Value::String).collect()),
-            );
+            section.insert("chords".into(), bar_pattern(&chords));
         }
         if !content.audio.is_empty() {
             section.insert(
@@ -338,11 +337,7 @@ fn parts(content: &Content, hoisted: &BTreeMap<Vec<String>, String>) -> Option<V
             ),
         };
         if let Some((_, bars)) = content.pedals.iter().find(|(name, _)| name == &part.part) {
-            declaration["pedal"] = if bars.len() == 1 {
-                Value::String(bars[0].clone())
-            } else {
-                Value::Array(bars.iter().map(|bar| Value::String(bar.clone())).collect())
-            };
+            declaration["pedal"] = bar_pattern(bars);
         }
         if let Some(automation) = content.automations.get(&part.part) {
             declaration["automation"] = Value::Object(automation.clone());
@@ -352,15 +347,106 @@ fn parts(content: &Content, hoisted: &BTreeMap<Vec<String>, String>) -> Option<V
     (!result.is_empty()).then_some(Value::Object(result))
 }
 
-/// The flat drum definition of one section: member ID to bar pattern.
-fn drum_phrase(content: &Content) -> Map<String, Value> {
-    let mut definition = Map::new();
-    for members in content.drums.values() {
-        for (member, bars) in members {
-            definition.insert(member.clone(), Value::String(bars.join(" || ")));
+/// Writes bars as one pattern string, or as a list of four-bar strings.
+fn bar_pattern(bars: &[String]) -> Value {
+    if bars.len() <= 4 {
+        return json!(bars.join(" || "));
+    }
+    bars.chunks(4)
+        .map(|bars| json!(bars.join(" || ")))
+        .collect()
+}
+
+/// Writes the drum bars of one section as a definition: instruments alone when
+/// one or two bars repeat, and items of two bars otherwise.
+fn drum_definition(lanes: &BTreeMap<String, Vec<String>>) -> Map<String, Value> {
+    let count = lanes.values().next().map_or(0, Vec::len);
+    let period = period(count, |left, right| {
+        lanes.values().all(|bars| bars[left] == bars[right])
+    });
+    if period <= 2 {
+        return drum_lanes(lanes, 0..period);
+    }
+    let mut items = Vec::<(Map<String, Value>, usize)>::new();
+    for start in (0..period).step_by(2) {
+        let (bars, times) = if start + 1 == period {
+            (start..start + 1, 1)
+        } else if lanes.values().all(|bars| bars[start] == bars[start + 1]) {
+            (start..start + 1, 2)
+        } else {
+            (start..start + 2, 1)
+        };
+        let item = drum_lanes(lanes, bars);
+        match items.last_mut() {
+            Some((previous, repeated)) if *previous == item => *repeated += times,
+            _ => items.push((item, times)),
         }
     }
-    definition
+    let items = items
+        .into_iter()
+        .map(|(mut item, times)| {
+            if times > 1 {
+                item.insert("times".into(), json!(times));
+            }
+            Value::Object(item)
+        })
+        .collect();
+    Map::from_iter([("items".into(), Value::Array(items))])
+}
+
+/// Writes the instruments that sound in a range of bars, or one silent
+/// instrument that keeps its length.
+fn drum_lanes(lanes: &BTreeMap<String, Vec<String>>, bars: Range<usize>) -> Map<String, Value> {
+    let sounds = |lane: &[String]| {
+        lane.iter()
+            .any(|bar| bar.contains(|mark| !matches!(mark, '.' | ' ' | '|')))
+    };
+    let pattern = |lane: &[String]| match lane {
+        [first, second] if first == second => json!(first),
+        _ => json!(lane.join(" || ")),
+    };
+    let sounding = lanes
+        .iter()
+        .filter(|(_, lane)| sounds(&lane[bars.clone()]))
+        .map(|(id, lane)| (id.clone(), pattern(&lane[bars.clone()])))
+        .collect::<Map<_, _>>();
+    if sounding.is_empty() {
+        return lanes
+            .iter()
+            .take(1)
+            .map(|(id, lane)| (id.clone(), json!(lane[bars.clone()].join(" || "))))
+            .collect();
+    }
+    sounding
+}
+
+/// Returns the length of the smallest unit that repeats over `count` bars.
+fn period(count: usize, same: impl Fn(usize, usize) -> bool) -> usize {
+    (1..count)
+        .find(|period| {
+            count.is_multiple_of(*period) && (*period..count).all(|bar| same(bar, bar % period))
+        })
+        .unwrap_or(count)
+}
+
+/// Writes the cells of one bar with a space at every beat of its meter and `|`
+/// at the middle of a complete bar that has one.
+fn bar_text(section: &SongSection, ppq: u32, bar: usize, cells: &[char]) -> String {
+    let (numerator, denominator) = section.meter;
+    let beat = usize::from(16 / denominator).max(1);
+    let complete = section.bar_lengths[bar] == section.full_bar_ticks(ppq);
+    let middle = (complete && numerator >= 4 && numerator.is_multiple_of(2))
+        .then_some(usize::from(numerator / 2));
+    let mut text = String::new();
+    for (index, cells) in cells.chunks(beat).enumerate() {
+        if middle == Some(index) {
+            text.push_str(" | ");
+        } else if index > 0 {
+            text.push(' ');
+        }
+        text.extend(cells);
+    }
+    text
 }
 
 /// The material every section of the song is rendered from.
@@ -818,7 +904,7 @@ fn build(
                     drum_grid(section, export.ppq, hits, base).map(|grid| (grid, base))
                 }) {
                     Some((drums, base)) => {
-                        content.drums.insert(kit.clone(), drums);
+                        content.drums.extend(drums);
                         if base != velocity.unwrap_or(100) {
                             content.drum_velocity = Some(base);
                         }
@@ -1060,36 +1146,24 @@ fn drum_grid(
         }
         bars[index][column] = token;
     }
-    let mut result = BTreeMap::new();
-    for (part, bars) in grid {
-        result.insert(part, compress(bars));
-    }
-    Some(result)
+    Some(
+        grid.into_iter()
+            .map(|(part, bars)| (part, bar_texts(section, ppq, &bars)))
+            .collect(),
+    )
+}
+
+fn bar_texts(section: &SongSection, ppq: u32, bars: &[Vec<char>]) -> Vec<String> {
+    bars.iter()
+        .enumerate()
+        .map(|(index, cells)| bar_text(section, ppq, index, cells))
+        .collect()
 }
 
 /// Returns the drum cell length in ticks, or `None` when the clock has no
 /// exact sixteenth-note grid.
 fn section_cell(ppq: u32) -> Option<u32> {
     ppq.is_multiple_of(4).then_some(ppq / 4)
-}
-
-/// Shortens a bar list to its smallest repeating unit.
-fn compress(bars: Vec<Vec<char>>) -> Vec<String> {
-    let rendered = bars
-        .iter()
-        .map(|bar| bar.iter().collect::<String>())
-        .collect::<Vec<_>>();
-    for period in 1..=rendered.len() {
-        if rendered.len().is_multiple_of(period)
-            && rendered
-                .iter()
-                .enumerate()
-                .all(|(index, bar)| *bar == rendered[index % period])
-        {
-            return rendered[..period].to_vec();
-        }
-    }
-    rendered
 }
 
 /// Renders one track's sustain events of a section as pedal bar patterns
@@ -1207,8 +1281,9 @@ fn pedal_bars(
         .map(|(tick, _, down)| (*tick, *down))
         .collect();
     (simulated == original).then(|| {
-        let bars: Vec<Vec<char>> = bars;
-        compress(bars)
+        let mut bars = bar_texts(section, ppq, &bars);
+        bars.truncate(period(bars.len(), |left, right| bars[left] == bars[right]));
+        bars
     })
 }
 
@@ -2442,7 +2517,10 @@ mod tests {
             },
         ];
         let grid = drum_grid(&section(), 480, &hits, 96).expect("the hits fall on the grid");
-        assert_eq!(grid["kick"], ["x...............", "................"]);
+        assert_eq!(
+            grid["kick"],
+            ["x... .... | .... ....", ".... .... | .... ...."]
+        );
 
         let mut off = hits;
         off[0].start = 60;
@@ -2478,8 +2556,8 @@ mod tests {
             },
         ];
         let grid = drum_grid(&waltz, 480, &hits, 96).expect("3/8 has six sixteenth cells");
-        assert_eq!(grid["kick"], ["x...x.", "......"]);
-        assert_eq!(grid["snare"], ["......", "X....."]);
+        assert_eq!(grid["kick"], ["x. .. x.", ".. .. .."]);
+        assert_eq!(grid["snare"], [".. .. ..", "X. .. .."]);
 
         let mut repeated = hits.clone();
         repeated.push(Hit {
@@ -2511,7 +2589,7 @@ mod tests {
         ];
         let grid =
             drum_grid(&short, 480, &short_hits, 96).expect("a short bar keeps the cell length");
-        assert_eq!(grid["snare"], ["......", "..X"]);
+        assert_eq!(grid["snare"], [".. .. ..", ".. X"]);
 
         let mut off = hits;
         off[0].velocity = 100;

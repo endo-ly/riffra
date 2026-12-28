@@ -85,7 +85,7 @@ impl SongSection {
         (last < self.full_bar_ticks(ppq)).then(|| quarters(last, ppq))
     }
 
-    fn full_bar_ticks(&self, ppq: u32) -> u64 {
+    pub(super) fn full_bar_ticks(&self, ppq: u32) -> u64 {
         let (numerator, denominator) = self.meter;
         u64::from(numerator) * 4 * u64::from(ppq) / u64::from(denominator)
     }
@@ -1985,6 +1985,92 @@ mix:
         assert_eq!(performance(&session), performance(&imported));
     }
 
+    const DRUM_SCORE: &str = r#"
+meta: {title: Drums, bpm: 120, meter: 4/4, gate: 1}
+form:
+  - {section: long, bars: 9, tonic: C}
+  - {section: waltz, bars: 4, tonic: C, meter: 3/4}
+  - {section: jig, bars: 4, tonic: C, meter: 6/8}
+  - {section: tail, bars: 2, tonic: C, meter: 4/4, last_bar_quarters: 2}
+drums:
+  main:
+    items:
+      - {hat: 'x.x. x.x. | x.x. x.x.', kick: 'X... .... | x... ....', times: 4}
+      - hat: 'x.x. x.x. | x.x. x.x.'
+        snare: '.... x... | .... x... || .... x... | .g.. xoxX'
+      - {hat: '.... .... | .... ....', times: 2}
+      - {hat: 'x.x. x.x. | x.x. x.x.', kick: 'X... .... | x... ....'}
+sections:
+  long:
+    drums: main
+    chords: ['1:maj || 4:maj || 5:maj || 6:m || 1:maj || 4:maj || 5:maj || 6:m || 1:maj']
+  waltz: {drums: {kick: 'x... .... ....', hat: '.... x.x. x.x.'}}
+  jig: {drums: {kick: 'x. .. .. | .. .. .. || x. .. .. | x. .. ..', hat: 'x. x. x. | x. x. x.'}}
+  tail: {drums: {kick: 'x... .... | x... .... || x... x...'}}
+instruments:
+  kick: {kit: drums, trigger_note_midi: 36}
+  snare: {kit: drums, trigger_note_midi: 38}
+  hat: {kit: drums, trigger_note_midi: 42}
+kits: {drums: {source: {vst3: {plugin: Drums}}}}
+"#;
+
+    #[test]
+    fn drums_are_written_in_short_readable_bars_and_survive_the_round_trip() {
+        let root = root("drums");
+        plugin_catalog(&root);
+        let catalog = crate::test_support::empty_built_in_catalog();
+        let session = crate::score_yaml::import::tests::session_from_score(
+            DRUM_SCORE,
+            &root.join("source"),
+            &root,
+            catalog,
+        );
+
+        let exported = exported(&session, &root, catalog);
+
+        let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
+        let drums = r#"drums:
+  long_drums:
+    items:
+      - hat:  "x.x. x.x. | x.x. x.x."
+        kick: "X... .... | x... ...."
+        times: 4
+      - hat:   "x.x. x.x. | x.x. x.x."
+        snare: ".... x... | .... x... || .... x... | .g.. xoxX"
+      - hat: ".... .... | .... ...."
+        times: 2
+      - hat:  "x.x. x.x. | x.x. x.x."
+        kick: "X... .... | x... ...."
+  waltz_drums:
+    hat:  ".... x.x. x.x."
+    kick: "x... .... ...."
+  jig_drums:
+    hat:  "x. x. x. | x. x. x."
+    kick: "x. .. .. | .. .. .. || x. .. .. | x. .. .."
+  tail_drums:
+    kick: "x... .... | x... .... || x... x..."
+"#;
+        assert!(yaml.contains(drums), "{yaml}");
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
+        assert_eq!(
+            document["sections"]["long"]["chords"],
+            json!([
+                "1:maj:16 || 4:maj:16 || 5:maj:16 || 6:m:16",
+                "1:maj:16 || 4:maj:16 || 5:maj:16 || 6:m:16",
+                "1:maj:16"
+            ])
+        );
+        let imported = crate::score_yaml::import::tests::session_from_score(
+            &yaml,
+            &root.join("song"),
+            &root,
+            catalog,
+        );
+        assert_eq!(performance(&session), performance(&imported));
+    }
+
     const CC_SCORE: &str = r#"{
         "meta":{"title":"CC","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
         "form":[{"section":"verse","bars":1,"tonic":"C"}],
@@ -2483,7 +2569,7 @@ mix:
             exported.omissions
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        assert!(yaml.contains("\"cc:7\""), "{yaml}");
+        assert!(yaml.contains("cc:7:"), "{yaml}");
         let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
@@ -3090,15 +3176,9 @@ mix:
         let document = crate::score::compile_with_document(&yaml)
             .expect("the document parses")
             .0;
-        let chords = document["sections"]["verse"]["chords"]
-            .as_array()
-            .expect("the verse has chords bars");
         assert_eq!(
-            chords
-                .iter()
-                .map(|chord| chord.as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["1:maj:4 NC:12", "6:m7:8 NC:8"]
+            document["sections"]["verse"]["chords"],
+            "1:maj:4 NC:12 || 6:m7:8 NC:8"
         );
 
         let imported = crate::score_yaml::import::tests::session_from_score(
@@ -3737,7 +3817,7 @@ mix:
         assert!(document["meta"].get("tuning").is_none(), "{document}");
         assert_eq!(
             document["sections"]["verse"]["chords"],
-            json!(["1:maj:8 5:maj:8", "4:maj:16"])
+            json!("1:maj:8 5:maj:8 || 4:maj:16")
         );
         let part = &document["sections"]["verse"]["parts"]["lead"];
         assert_eq!(
@@ -3747,7 +3827,7 @@ mix:
         assert_eq!(part["automation"]["pitch_bend"], "-:2 -0.25:14 || -:16");
         assert_eq!(part["automation"]["mod_wheel"], json!(0.5));
         // The two identical pedal bars compress to one repeating bar.
-        assert_eq!(part["pedal"], json!("p---------------"));
+        assert_eq!(part["pedal"], json!("p--- ---- | ---- ----"));
         let events = document["sections"]["verse"]["events"]
             .as_array()
             .expect("section events");
@@ -3761,7 +3841,10 @@ mix:
             events.iter().all(|event| event["instrument"] != "lead"),
             "{events:?}"
         );
-        assert_eq!(document["drums"]["verse_drums"]["kick"], "x...............");
+        assert_eq!(
+            document["drums"]["verse_drums"]["kick"],
+            "x... .... | .... ...."
+        );
         assert!(document["drums"]["verse_drums"].get("parts").is_none());
         let time_changes = document["time_changes"].as_array().expect("time_changes");
         assert_eq!(time_changes.len(), 1, "{document}");
