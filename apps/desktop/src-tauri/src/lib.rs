@@ -3,16 +3,15 @@
 //! `lib.rs` deliberately hosts only:
 //!
 //! - `mod` declarations,
-//! - the `AppState` struct containing the Host connection manager,
-//! - the Tauri `setup` hook that creates and registers the shared Host,
-//! - the `invoke_handler` registration that wires Tauri commands to their
-//!   feature-level implementations,
-//! - startup state construction and the invoke registration table.
+//! - the `AppState` struct containing the Desktop services and the order in
+//!   which they stop,
+//! - the Tauri `setup` hook that starts those services,
+//! - the registration of commands and of window, tray, and exit events.
 //!
 //! The Runtime crate owns the live DAW services. This crate contains only
 //! Tauri command adapters, Desktop bootstrap DTOs, resource-path resolution,
-//! Host process startup, and the Host event bridge that forwards active Host
-//! events to the WebView.
+//! Host process startup, browser access, the window lifecycle, and the Host
+//! event bridge that forwards active Host events to the WebView.
 
 mod asset;
 mod browser_access;
