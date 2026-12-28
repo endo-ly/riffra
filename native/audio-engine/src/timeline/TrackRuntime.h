@@ -321,7 +321,8 @@ public:
             return true;
         if (instrumentTrack) {
             if (!midiBuffer.isEmpty() || instrumentEventCount > 0 || liveMidiActive() ||
-                !externalAudioSources.empty())
+                !externalAudioSources.empty() ||
+                (hasPreEffectsClips && IdleSuspension::carriesSignal(mixBuffer, sampleCount)))
                 return true;
             const auto* rack = instrument() != nullptr ? instrument()->vst3Rack() : nullptr;
             return rack != nullptr && rack->hasPendingActivity();
