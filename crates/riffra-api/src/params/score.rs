@@ -28,9 +28,9 @@ pub enum ScoreSpecTopic {
     Pitch,
     /// Common time axis, pattern grammar, phrases (single notes and chords), drums, pedal, articulations, swing, and timing_offset_steps.
     Pattern,
-    /// Chord notation, modifiers, chords bars (equal split, explicit lengths, anticipation <, | assertions).
+    /// Chord notation, modifiers, bars of chords (equal split, explicit lengths, anticipation <).
     Chords,
-    /// Phrase inheritance (from/replace/use/pickup_steps), sections.from parts/drums merging, and drums.overrides.
+    /// Phrase inheritance (from/replace/use/pickup_steps), section inheritance (from), and drum reuse (use/from/overrides).
     Materials,
     /// Parts, pedal, drums, audio_clips, time_changes, and partial bars.
     Sections,
@@ -40,7 +40,7 @@ pub enum ScoreSpecTopic {
     Effects,
     /// All event kinds (hit/phrase/sustain/pitch_bend/mod_wheel/aftertouch/automation), control boundaries, and VST3 articulation/CC control.
     Events,
-    /// Mix routing (tracks, buses, sends, sidechain, master) and mix.automation.
+    /// Mix routing (tracks, buses, sends, sidechain, master), mix.automation, and mix.ducking.
     Mix,
     /// Syntax rules, identifier rules, diagnostics, unimplemented extensions, and field contracts.
     Diagnostics,

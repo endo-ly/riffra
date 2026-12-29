@@ -4,11 +4,12 @@ use super::{
     Export, ExportError, ExportFile, PanLaw, SongSection, TrackRole, add_file, copy_package,
     instrument_of, omit, pan_law, rational, track_score_id, unique_id,
 };
+use crate::score::production::{param_value_json, rounded};
 use riffra_api::output::{PluginRole, PluginStateSnapshot};
 use riffra_core::{
-    AutomationInterpolation, AutomationLaneId, AutomationTarget, BusMixParameter, DeviceId,
-    EffectDevice, EffectDeviceSource, InternalParameterSpec, MixBusKind, SendPosition,
-    TrackInstrumentSource, TrackMixParameter,
+    AutomationInterpolation, AutomationTarget, BusMixParameter, DeviceId, EffectDevice,
+    EffectDeviceSource, InternalParameterSpec, MixBusKind, SendPosition, TrackInstrumentSource,
+    TrackMixParameter,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -766,7 +767,7 @@ fn mix(
     }
     let automation = automation(export, ids);
     if !automation.is_empty() {
-        mix.insert("automation".into(), Value::Array(automation));
+        mix.insert("automation".into(), Value::Object(automation));
     }
     if !mix.is_empty() {
         document.insert("mix".into(), Value::Object(mix));
@@ -799,7 +800,7 @@ fn sidechain(export: &mut Export<'_>, ids: &MixIds) -> Vec<Value> {
         }
         let mut route = json!({
             "from": from,
-            "to": effect_target(owner, effect, "effect"),
+            "to": effect_target(owner, effect),
         });
         if send.level_db != 0.0 {
             route["level_db"] = json!(send.level_db);
@@ -825,7 +826,7 @@ fn sidechain(export: &mut Export<'_>, ids: &MixIds) -> Vec<Value> {
 }
 
 /// The Score owner of an effect device.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum ReferenceOwner {
     Instrument(String),
     Kit(String),
@@ -834,8 +835,8 @@ enum ReferenceOwner {
 }
 
 /// Renders the Score reference to one effect device.
-fn effect_target(owner: &ReferenceOwner, effect: &str, id_key: &str) -> Value {
-    let mut to = json!({ id_key: effect });
+fn effect_target(owner: &ReferenceOwner, effect: &str) -> Value {
+    let mut to = json!({"effect": effect});
     match owner {
         ReferenceOwner::Instrument(id) => to["instrument"] = json!(id),
         ReferenceOwner::Kit(id) => to["kit"] = json!(id),
@@ -845,123 +846,242 @@ fn effect_target(owner: &ReferenceOwner, effect: &str, id_key: &str) -> Value {
     to
 }
 
-/// Builds the score automation declarations from canonical lanes.
-fn automation(export: &mut Export<'_>, ids: &MixIds) -> Vec<Value> {
-    let mut result = Vec::new();
-    let mut counts = BTreeMap::<String, usize>::new();
-    let occurrences = export
-        .sections
-        .iter()
-        .map(|section| {
-            let count = counts.entry(section.name.clone()).or_default();
-            *count += 1;
-            *count
-        })
-        .collect::<Vec<_>>();
-    for index in 0..export.session.arrangement.automation_lanes.len() {
-        let (lane_id, target_spec, interpolation) = {
-            let lane = &export.session.arrangement.automation_lanes[index];
-            (lane.id.clone(), lane.target.clone(), lane.interpolation)
-        };
-        let Some(target) = automation_target(export, ids, &lane_id, &target_spec) else {
-            continue;
-        };
-        let interpolation = match interpolation {
-            AutomationInterpolation::Linear => "linear",
-            AutomationInterpolation::Step => "step",
-            AutomationInterpolation::LinearAmplitude { .. } => {
-                omit(
-                    &mut export.omissions,
-                    format!("automation \"{lane_id}\""),
-                    "the Score evaluates this volume automation linearly",
-                );
-                "linear"
+/// Longest text of one curve before it continues in the next list item.
+const CURVE_LIMIT: usize = 96;
+
+/// Builds the automation declarations from canonical lanes.
+fn automation(export: &mut Export<'_>, ids: &MixIds) -> Map<String, Value> {
+    let mut tracks = BTreeMap::<String, BTreeMap<String, Value>>::new();
+    let mut buses = BTreeMap::<String, BTreeMap<String, Value>>::new();
+    let mut master = BTreeMap::<String, Value>::new();
+    let session = export.session;
+    for lane in &session.arrangement.automation_lanes {
+        let subject = format!("automation \"{}\"", lane.id);
+        let (owner, key) = match automation_target(export, ids, &lane.target) {
+            Ok(target) => target,
+            Err(reason) => {
+                omit(&mut export.omissions, subject, reason);
+                continue;
             }
         };
-        let (offset, pan) = automation_offset(export, &target_spec);
+        let targets = match owner {
+            ReferenceOwner::Instrument(id) | ReferenceOwner::Kit(id) => {
+                tracks.entry(id).or_default()
+            }
+            ReferenceOwner::Bus(id) => buses.entry(id).or_default(),
+            ReferenceOwner::Master => &mut master,
+        };
+        if targets.contains_key(&key) {
+            omit(
+                &mut export.omissions,
+                subject,
+                "another lane already controls the same Score target",
+            );
+            continue;
+        }
+        if matches!(
+            lane.interpolation,
+            AutomationInterpolation::LinearAmplitude { .. }
+        ) {
+            omit(
+                &mut export.omissions,
+                &subject,
+                "the Score evaluates this volume automation linearly",
+            );
+        }
+        let (offset, pan) = automation_offset(export, &lane.target);
         if pan {
             omit(
                 &mut export.omissions,
-                format!("automation \"{lane_id}\""),
+                subject,
                 "pan automation on a non-linear pan law cannot be converted",
             );
             continue;
         }
-        let mut groups = BTreeMap::<(usize, usize), Vec<(u64, Value)>>::new();
-        let mut point_omissions = Vec::new();
-        for point in &export.session.arrangement.automation_lanes[index].points {
-            let Some((section, occurrence)) = locate(&export.sections, &occurrences, point.tick.0)
-            else {
-                omit(
-                    &mut point_omissions,
-                    format!("automation \"{lane_id}\""),
-                    "a point lies outside every section",
-                );
-                continue;
-            };
-            let section_ref = &export.sections[section];
-            let value = match &target_spec {
-                AutomationTarget::DeviceParameter {
-                    device_id,
-                    parameter_id,
-                } => match internal_parameter(export, device_id, parameter_id) {
-                    Some(parameter) => crate::score::production::param_value_json(
-                        &parameter.from_normalized(point.value),
-                    ),
-                    None => json!(point.value + offset),
-                },
-                _ => json!(point.value + offset),
-            };
-            groups.entry((section, occurrence)).or_default().push((
-                point.tick.0,
-                json!({
-                    "at": section_ref.position(point.tick.0, export.ppq),
-                    "value": value,
-                }),
-            ));
+        let parameter = match &lane.target {
+            AutomationTarget::DeviceParameter {
+                device_id,
+                parameter_id,
+            } => internal_parameter(export, device_id, parameter_id),
+            _ => None,
+        };
+        let switches = lane.interpolation == AutomationInterpolation::Step
+            || parameter.is_some_and(|parameter| parameter.unit.is_discrete());
+        let end = export.sections.last().map_or(0, |section| section.end_tick);
+        let (points, left_out) = points_before(lane, &session.arrangement.timebase, end, switches);
+        if left_out {
+            omit(
+                &mut export.omissions,
+                subject,
+                "the point at the end of the song is left out",
+            );
         }
-        export.omissions.extend(point_omissions);
-        for ((section, occurrence), mut points) in groups {
-            points.sort_by_key(|(tick, _)| *tick);
-            let points = points
-                .into_iter()
-                .map(|(_, point)| point)
-                .collect::<Vec<_>>();
-            let section = &export.sections[section];
-            let mut declaration = json!({
-                "target": target,
-                "section": section.name,
-                "points": points,
-            });
-            if occurrence > 1 {
-                declaration["occurrence"] = json!(occurrence);
-            }
-            if interpolation != "linear" {
-                declaration["interpolation"] = json!(interpolation);
-            }
-            result.push(declaration);
+        let points = points
+            .into_iter()
+            .map(|(tick, value)| {
+                let value = parameter.map_or_else(
+                    || json!(rounded(value + offset)),
+                    |parameter| param_value_json(&parameter.from_normalized(value)),
+                );
+                (tick, value)
+            })
+            .collect::<Vec<_>>();
+        let points = curve_points(&points, switches);
+        if !points.is_empty() {
+            targets.insert(key, section_curves(&export.sections, export.ppq, &points));
         }
     }
-    result.sort_by_key(|declaration| {
-        (
-            declaration["section"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            declaration["target"].to_string(),
-        )
-    });
+    let mut automation = Map::new();
+    for (group, owners) in [("tracks", tracks), ("buses", buses)] {
+        let owners = owners
+            .into_iter()
+            .filter(|(_, targets)| !targets.is_empty())
+            .map(|(id, targets)| (id, targets.into_iter().collect()))
+            .collect::<Map<_, _>>();
+        if !owners.is_empty() {
+            automation.insert(group.into(), Value::Object(owners));
+        }
+    }
+    if !master.is_empty() {
+        automation.insert("master".into(), master.into_iter().collect());
+    }
+    automation
+}
+
+/// Returns the points that give a lane its values before `end`, and whether a
+/// point is left out. The song ends no earlier than the last point of a lane, so
+/// only a point at `end` itself has no place in the Score.
+fn points_before(
+    lane: &riffra_core::AutomationLane,
+    timebase: &riffra_core::ProjectTimebase,
+    end: u64,
+    switches: bool,
+) -> (Vec<(u64, f64)>, bool) {
+    let mut points = lane
+        .points
+        .iter()
+        .map(|point| (point.tick.0, point.value))
+        .collect::<Vec<_>>();
+    let Some((_, target)) = points.pop_if(|(tick, _)| *tick >= end) else {
+        return (points, false);
+    };
+    match points.last() {
+        // The first point also sets the value before it.
+        None => points.push((0, target)),
+        Some(&(tick, value))
+            if !switches && lane.interpolation == AutomationInterpolation::Linear =>
+        {
+            if tick + 1 < end {
+                let seconds = |tick| timebase.ticks_to_seconds(tick);
+                let ratio = (seconds(end - 1) - seconds(tick)) / (seconds(end) - seconds(tick));
+                points.push((end - 1, value + (target - value) * ratio));
+            }
+        }
+        Some(_) => return (points, true),
+    }
+    (points, false)
+}
+
+/// One written point; `ramp` moves to it in a straight line.
+struct CurvePoint {
+    tick: u64,
+    value: Value,
+    ramp: bool,
+}
+
+/// Selects the points that reproduce a lane and how each is reached.
+fn curve_points(points: &[(u64, Value)], switches: bool) -> Vec<CurvePoint> {
+    let mut result = Vec::new();
+    for (index, (tick, value)) in points.iter().enumerate() {
+        let previous = index.checked_sub(1).map(|index| &points[index]);
+        let continues = previous.is_some_and(|(_, previous)| previous == value);
+        // A held value on the tick before a switch is implied by the switch.
+        let implied = |(next_tick, next_value): &(u64, Value)| {
+            next_value == value || (!switches && *next_tick == tick + 1)
+        };
+        if continues && points.get(index + 1).is_some_and(implied) {
+            continue;
+        }
+        result.push(CurvePoint {
+            tick: *tick,
+            value: value.clone(),
+            ramp: !switches
+                && !continues
+                && previous.is_some_and(|(previous, _)| previous + 1 < *tick),
+        });
+    }
     result
 }
 
-/// Returns the section containing a tick and its form occurrence.
-fn locate(sections: &[SongSection], occurrences: &[usize], tick: u64) -> Option<(usize, usize)> {
-    let index = sections
-        .partition_point(|section| section.start_tick <= tick)
-        .checked_sub(1)?;
-    let section = &sections[index];
-    (tick < section.end_tick || (index + 1 == sections.len() && tick == section.end_tick))
-        .then_some((index, occurrences[index]))
+/// Writes the points of one lane under the sections they fall in.
+fn section_curves(sections: &[SongSection], ppq: u32, points: &[CurvePoint]) -> Value {
+    let mut occurrences = Vec::<(&str, Vec<Option<Value>>)>::new();
+    for section in sections {
+        let start = points.partition_point(|point| point.tick < section.start_tick);
+        let end = points.partition_point(|point| point.tick < section.end_tick);
+        let curve = (start < end).then(|| curve(section, ppq, &points[start..end]));
+        match occurrences
+            .iter_mut()
+            .find(|(name, _)| *name == section.name)
+        {
+            Some((_, curves)) => curves.push(curve),
+            None => occurrences.push((&section.name, vec![curve])),
+        }
+    }
+    let mut result = Map::new();
+    for (name, curves) in occurrences {
+        if curves.iter().all(|curve| *curve == curves[0]) {
+            if let Some(curve) = &curves[0] {
+                result.insert(name.to_owned(), curve.clone());
+            }
+            continue;
+        }
+        for (index, curve) in curves.into_iter().enumerate() {
+            if let Some(curve) = curve {
+                result.insert(format!("{name}#{}", index + 1), curve);
+            }
+        }
+    }
+    Value::Object(result)
+}
+
+/// Writes the points of one section occurrence as a value or a curve.
+fn curve(section: &SongSection, ppq: u32, points: &[CurvePoint]) -> Value {
+    if let [point] = points
+        && point.tick == section.start_tick
+        && !point.ramp
+        && !point.value.is_string()
+    {
+        return point.value.clone();
+    }
+    let mut lines = vec![String::new()];
+    for point in points {
+        let at = section.position(point.tick, ppq);
+        let bar = &at["bar"];
+        let position = match (&at["step"], at["offset_quarters"].as_str()) {
+            (_, Some(quarters)) => format!("{bar}+{quarters}"),
+            (step, None) if *step == json!(1) => bar.to_string(),
+            (step, None) => format!("{bar}.{step}"),
+        };
+        let value = point
+            .value
+            .as_f64()
+            .map_or_else(|| point.value.to_string(), |number| number.to_string());
+        let token = format!("{}{position}={value}", if point.ramp { "->" } else { "" });
+        let line = lines.last_mut().expect("one line exists");
+        if line.is_empty() {
+            *line = token;
+        } else if line.len() + 1 + token.len() <= CURVE_LIMIT {
+            line.push(' ');
+            line.push_str(&token);
+        } else {
+            lines.push(token);
+        }
+    }
+    if lines.len() == 1 {
+        return lines.remove(0).into();
+    }
+    lines.into()
 }
 
 /// Returns the pan law gain offset applied to a lane and whether it controls pan.
@@ -1012,121 +1132,62 @@ fn automation_offset(export: &Export<'_>, target: &AutomationTarget) -> (f64, bo
     }
 }
 
-/// Maps one canonical lane target to a Score automation target.
+/// Maps one canonical lane target to its Score owner and key, or explains why
+/// the Score cannot express it.
 fn automation_target(
     export: &mut Export<'_>,
     ids: &MixIds,
-    lane_id: &AutomationLaneId,
     target: &AutomationTarget,
-) -> Option<Value> {
-    let target = match target {
+) -> Result<(ReferenceOwner, String), String> {
+    let mixer = &export.session.arrangement.mixer;
+    match target {
         AutomationTarget::TrackMix {
             track_id,
             parameter,
         } => {
-            let Some(id) = track_score_id(export, track_id) else {
-                omit(
-                    &mut export.omissions,
-                    format!("automation \"{lane_id}\""),
-                    "the track is not exported",
-                );
-                return None;
-            };
-            let owner = if let Some(kit) = super::kit_of(export, track_id) {
-                json!({"kit": kit})
-            } else {
-                json!({"instrument": id})
-            };
-            let mut target = owner;
-            target["parameter"] = json!(match parameter {
+            let id = track_score_id(export, track_id).ok_or("the track is not exported")?;
+            let key = match parameter {
                 TrackMixParameter::Volume => "volume",
                 TrackMixParameter::Pan => "pan",
-            });
-            target
+            };
+            Ok((ReferenceOwner::Instrument(id), key.into()))
         }
         AutomationTarget::BusMix { bus_id, parameter } => {
-            let Some(id) = ids.buses.get(bus_id) else {
-                omit(
-                    &mut export.omissions,
-                    format!("automation \"{lane_id}\""),
-                    "the bus is not exported",
-                );
-                return None;
+            let id = ids.buses.get(bus_id).ok_or("the bus is not exported")?;
+            let key = match parameter {
+                BusMixParameter::Gain => "gain",
+                BusMixParameter::Pan => "pan",
             };
-            json!({
-                "bus": id,
-                "parameter": match parameter {
-                    BusMixParameter::Gain => "gain",
-                    BusMixParameter::Pan => "pan",
-                },
-            })
+            Ok((ReferenceOwner::Bus(id.clone()), key.into()))
         }
-        AutomationTarget::MasterGain => json!({"master": true, "parameter": "gain"}),
+        AutomationTarget::MasterGain => Ok((ReferenceOwner::Master, "gain".into())),
         AutomationTarget::SendLevel { send_id } => {
-            let Some(send) = export
-                .session
-                .arrangement
-                .mixer
+            let send = mixer
                 .sends
                 .iter()
                 .find(|send| send.id == *send_id)
-            else {
-                omit(
-                    &mut export.omissions,
-                    format!("automation \"{lane_id}\""),
-                    "the send is not exported",
-                );
-                return None;
+                .ok_or("the send is not exported")?;
+            let track = track_score_id(export, &send.track_id);
+            let (Some(track), Some(bus)) = (track, ids.buses.get(&send.return_bus_id)) else {
+                return Err("the send source or bus is not exported".into());
             };
-            let (Some(instrument), Some(bus)) = (
-                track_score_id(export, &send.track_id),
-                ids.buses.get(&send.return_bus_id),
-            ) else {
-                omit(
-                    &mut export.omissions,
-                    format!("automation \"{lane_id}\""),
-                    "the send source or bus is not exported",
-                );
-                return None;
-            };
-            json!({"send": match super::kit_of(export, &send.track_id) {
-                Some(kit) => json!({"kit": kit, "bus": bus}),
-                None => json!({"instrument": instrument, "bus": bus}),
-            }})
+            Ok((ReferenceOwner::Instrument(track), format!("send:{bus}")))
         }
         AutomationTarget::SidechainSendLevel { sidechain_send_id } => {
-            let Some(send) = export
-                .session
-                .arrangement
-                .mixer
+            let send = mixer
                 .sidechain_sends
                 .iter()
                 .find(|send| send.id == *sidechain_send_id)
+                .ok_or("the sidechain route is not exported")?;
+            let from = track_score_id(export, &send.source_track_id);
+            let (Some(from), Some((owner, effect))) =
+                (from, ids.effects.get(&send.target_device_id))
             else {
-                omit(
-                    &mut export.omissions,
-                    format!("automation \"{lane_id}\""),
-                    "the sidechain route is not exported",
+                return Err(
+                    "the sidechain route targets a device the Score does not export".into(),
                 );
-                return None;
             };
-            let (Some(from), Some((owner, effect))) = (
-                track_score_id(export, &send.source_track_id),
-                ids.effects.get(&send.target_device_id),
-            ) else {
-                omit(
-                    &mut export.omissions,
-                    format!("automation \"{lane_id}\""),
-                    "the sidechain route targets a device the Score does not export",
-                );
-                return None;
-            };
-            json!({
-                "sidechain": {
-                    "from": from,
-                    "to": effect_target(owner, effect, "effect"),
-                }
-            })
+            Ok((owner.clone(), format!("sidechain:{effect}:{from}")))
         }
         AutomationTarget::DeviceParameter {
             device_id,
@@ -1135,78 +1196,35 @@ fn automation_target(
             let name = if internal_parameter(export, device_id, parameter_id).is_some() {
                 parameter_id.clone()
             } else {
-                match parameter_name(export, device_id, parameter_id) {
-                    Ok(Some(name)) => name,
-                    Ok(None) => {
-                        omit(
-                            &mut export.omissions,
-                            format!("automation \"{lane_id}\""),
-                            "the plugin parameter name is not available",
-                        );
-                        return None;
-                    }
-                    Err(reason) => {
-                        omit(
-                            &mut export.omissions,
-                            format!("automation \"{lane_id}\""),
-                            reason,
-                        );
-                        return None;
-                    }
-                }
+                parameter_name(export, device_id, parameter_id)?
+                    .ok_or("the plugin parameter name is not available")?
             };
             if let Some((owner, effect)) = ids.effects.get(device_id) {
-                json!({
-                    "effect": effect_target(owner, effect, "id"),
-                    "parameter": name,
-                })
-            } else {
-                let Some(track) = export.session.arrangement.tracks.iter().find(|track| {
-                    track
-                        .instrument
-                        .as_ref()
-                        .is_some_and(|instrument| instrument.id == *device_id)
-                }) else {
-                    omit(
-                        &mut export.omissions,
-                        format!("automation \"{lane_id}\""),
-                        "the target device is not exported",
-                    );
-                    return None;
-                };
-                if track
-                    .instrument
-                    .as_ref()
-                    .is_some_and(|instrument| instrument.as_vst3().is_none())
-                {
-                    omit(
-                        &mut export.omissions,
-                        format!("automation \"{lane_id}\""),
-                        "built-in instrument parameters are written as performance events, not mix automation",
-                    );
-                    return None;
-                }
-                if super::kit_of(export, &track.id).is_some() {
-                    omit(
-                        &mut export.omissions,
-                        format!("automation \"{lane_id}\""),
-                        "kit source parameters cannot be targeted by Score mix automation",
-                    );
-                    return None;
-                }
-                let Some(id) = track_score_id(export, &track.id) else {
-                    omit(
-                        &mut export.omissions,
-                        format!("automation \"{lane_id}\""),
-                        "the instrument is not exported",
-                    );
-                    return None;
-                };
-                json!({"source": id, "parameter": name})
+                return Ok((owner.clone(), format!("{effect}.{name}")));
             }
+            let (track, instrument) = export
+                .session
+                .arrangement
+                .tracks
+                .iter()
+                .filter_map(|track| Some((track, track.instrument.as_ref()?)))
+                .find(|(_, instrument)| instrument.id == *device_id)
+                .ok_or("the target device is not exported")?;
+            if instrument.as_vst3().is_none() {
+                return Err(
+                    "built-in instrument parameters are written as performance events, not mix automation"
+                        .into(),
+                );
+            }
+            if super::kit_of(export, &track.id).is_some() {
+                return Err(
+                    "kit source parameters cannot be targeted by Score mix automation".into(),
+                );
+            }
+            let id = track_score_id(export, &track.id).ok_or("the instrument is not exported")?;
+            Ok((ReferenceOwner::Instrument(id), format!("source:{name}")))
         }
-    };
-    Some(target)
+    }
 }
 
 /// Resolves a native effect parameter from the catalog.
@@ -1435,28 +1453,29 @@ mod tests {
             automation_target(
                 &mut export,
                 &ids,
-                &"lane".try_into().unwrap(),
                 &AutomationTarget::DeviceParameter {
                     device_id: "device:instrument".try_into().unwrap(),
                     parameter_id: "cutoff".into(),
                 },
             ),
-            Some(json!({"source": "lead", "parameter": "Cutoff"}))
+            Ok((
+                ReferenceOwner::Instrument("lead".into()),
+                "source:Cutoff".into()
+            ))
         );
         assert_eq!(
             automation_target(
                 &mut export,
                 &ids,
-                &"lane".try_into().unwrap(),
                 &AutomationTarget::DeviceParameter {
                     device_id: "device:effect".try_into().unwrap(),
                     parameter_id: "drive".into(),
                 },
             ),
-            Some(json!({
-                "effect": {"instrument": "lead", "id": "drive"},
-                "parameter": "Drive",
-            }))
+            Ok((
+                ReferenceOwner::Instrument("lead".into()),
+                "drive.Drive".into()
+            ))
         );
     }
 }

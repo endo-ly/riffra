@@ -43,7 +43,7 @@ const TOPICS: &[TopicMeta] = &[
         topic: ScoreSpecTopic::Materials,
         slug: "materials",
         heading: "## 5. フレーズと継承",
-        summary: "フレーズ辞書（phrases）の再利用・差し替え・弱起、セクションの継承（from）、ドラムの上書き",
+        summary: "フレーズ辞書（phrases）の再利用・差し替え・弱起、セクションの継承（from）、ドラムの再利用と上書き",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Sections,
@@ -67,7 +67,7 @@ const TOPICS: &[TopicMeta] = &[
         topic: ScoreSpecTopic::Mix,
         slug: "mix",
         heading: "## 9. ミックスとオートメーション",
-        summary: "mix（トラック・バス・センド・サイドチェイン・マスター）、音量などのオートメーション、ダッキング",
+        summary: "mix（トラック・バス・センド・サイドチェイン・マスター）、曲を通した音量やエフェクトの動き（automation）、ダッキング",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Diagnostics,
@@ -88,7 +88,7 @@ form:
 sections:
   verse:
     velocity: 100
-    chords: ["1:maj7 4:maj7", "5:7 1:maj7"]
+    chords: "1:maj7 4:maj7 || 5:7 1:maj7"
     parts:
       lead:
         instrument: lead
@@ -96,16 +96,17 @@ sections:
         phrase: ["(3 5 7)^!@96 . 1' . 3 . 2 . 1 . . . . . . . || 2' - . . 5 - . . 7 - . . 1' - - -"]
       keys:
         instrument: piano
-        pedal: ["p--- ---- p--- ----", "p--- ---- ---- ----"]
+        pedal: "p--- ---- | p--- ---- || p--- ---- | ---- ----"
         phrase: ["(1 3 5):4 (4 6 1'):4 (3 5 7):8 | (5 7 2'):8~ (4 6 1'):8"]
     drums:
-      kick: "X... .... | X... ...."
-      hat: "xoxx xoxx | xoxx xoxX"
+      items:
+        - kick: "X... .... | X... .... || X... ..x. | X... ...."
+          hat:  "xoxx xoxx | xoxx xoxX"
 instruments:
   lead: { preset: LEAD/001-analog-saw-lead }
   piano: { source: { vst3: { plugin: Example Piano } } }
   kick: { preset: DRUM/001-hard-punch-kick, trigger_note_midi: 36 }
-  hat: { preset: DRUM/002-closed-hat, trigger_note_midi: 42 }
+  hat: { preset: DRUM/006-808-closed-hat, trigger_note_midi: 42 }
 ```
 "#;
 

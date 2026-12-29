@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use super::{Error, Result, array, fields, integer, number, object, string};
 use riffra_api::output::PluginStatePatchOperation;
 
+pub(crate) mod automation;
 pub(crate) mod mix;
 
 #[derive(Debug, Clone)]
@@ -255,6 +256,15 @@ pub(super) fn parse_effects(value: &Value, path: &str) -> Result<Vec<EffectSpec>
                 "effect id must be nonempty and unique in its chain",
             ));
         }
+        if !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
+            return Err(Error::new(
+                format!("{item_path}.id"),
+                "effect id may contain only ASCII letters, digits, _, and -",
+            ));
+        }
         let source = match (value.get("vst3"), value.get("native")) {
             (Some(vst3), None) => {
                 EffectSource::Vst3(parse_vst3(vst3, &format!("{item_path}.vst3"))?)
@@ -373,10 +383,17 @@ pub(crate) fn discrete_label(number: f64) -> String {
     }
 }
 
+/// Drops the floating-point noise of a value, keeping ten significant digits.
+pub(crate) fn rounded(value: f64) -> f64 {
+    format!("{value:.9e}")
+        .parse()
+        .expect("a formatted number parses")
+}
+
 /// Renders one persisted physical value as Score YAML.
 pub fn param_value_json(value: &InternalParamValue) -> Value {
     match value {
-        InternalParamValue::Number(number) => Value::from(*number),
+        InternalParamValue::Number(number) => Value::from(rounded(*number)),
         InternalParamValue::Bool(value) => Value::Bool(*value),
         InternalParamValue::Choice(label) => Value::String(label.clone()),
     }
@@ -745,12 +762,14 @@ mod tests {
         ));
         assert_eq!(parsed[1].bypassed, Some(true));
 
-        let duplicate =
-            json!([{"id":"eq", "vst3":{"plugin":"a"}}, {"id":"eq", "vst3":{"plugin":"b"}}]);
-        assert_eq!(
-            parse_effects(&duplicate, "effects").unwrap_err().path,
-            "effects[1].id"
-        );
+        for id in ["eq", "eq.low", "eq:low", "音色"] {
+            let effects =
+                json!([{"id":"eq", "vst3":{"plugin":"a"}}, {"id":id, "vst3":{"plugin":"b"}}]);
+            assert_eq!(
+                parse_effects(&effects, "effects").unwrap_err().path,
+                "effects[1].id"
+            );
+        }
         let obsolete = json!([{"id":"eq", "use":"eq"}]);
         assert_eq!(
             parse_effects(&obsolete, "effects").unwrap_err().path,

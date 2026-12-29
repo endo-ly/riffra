@@ -803,7 +803,7 @@ mod tests {
                 "form":[{"section":"verse","bars":1,"tonic":"C"}],
                 "sections":{"verse":{"drums":"beat","parts":{"main":{"instrument":"lead","phrase":"theme"}}}},
                 "phrases":{"theme":["1:16"]},
-                "drums":{"beat":{"kick":["x..............."]}},
+                "drums":{"beat":{"kick":"x..............."}},
                 "instruments":{"kick":{"kit":"drums","trigger_note_midi":36},"lead":{"source":{"vst3":{"plugin":"Drums"}}}},
                 "kits":{"drums":{"source":{"vst3":{"plugin":"Drums"}}}}
             }"#,
