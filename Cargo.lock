@@ -3597,7 +3597,7 @@ dependencies = [
 
 [[package]]
 name = "riffra-cli"
-version = "2026.12.28"
+version = "2026.12.29"
 dependencies = [
  "axum",
  "clap",
@@ -3654,7 +3654,7 @@ dependencies = [
 
 [[package]]
 name = "riffra-desktop"
-version = "2026.12.28"
+version = "2026.12.29"
 dependencies = [
  "riffra-api",
  "riffra-control",
