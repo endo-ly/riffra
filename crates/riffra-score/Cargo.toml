@@ -12,7 +12,7 @@ riffra-catalog = { path = "../riffra-catalog" }
 riffra-core = { path = "../riffra-core" }
 riffra-host = { path = "../riffra-host" }
 base64 = "0.23"
-num-bigint = "0.4"
+num-bigint = "0.5"
 num-rational = "0.4"
 num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
