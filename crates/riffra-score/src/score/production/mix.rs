@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use num_bigint::BigInt;
 use num_rational::BigRational;
 use serde_json::Value;
 
@@ -380,7 +379,7 @@ fn parse_ducking(value: &Value) -> Result<Vec<Ducking>> {
             let release_path = format!("{path}.release_quarters");
             let release_quarters =
                 time::rational(required(value, "release_quarters", &path)?, &release_path)?;
-            if release_quarters <= BigRational::from_integer(BigInt::from(0)) {
+            if release_quarters <= BigRational::from_integer(0.into()) {
                 return Err(Error::new(release_path, "release must be positive"));
             }
             Ok(Ducking {

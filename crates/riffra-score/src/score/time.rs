@@ -1,6 +1,5 @@
-use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::{One, ToPrimitive, Zero};
+use num_traits::{One, Pow, ToPrimitive, Zero};
 use serde_json::Value;
 
 use super::{Error, Result};
@@ -51,7 +50,7 @@ impl Swing {
 }
 
 pub(super) fn q(n: i64, d: i64) -> Quarter {
-    Quarter::new(BigInt::from(n), BigInt::from(d))
+    Quarter::new(n.into(), d.into())
 }
 
 pub(super) fn rational(value: &Value, path: &str) -> Result<Quarter> {
@@ -66,18 +65,19 @@ pub(super) fn rational(value: &Value, path: &str) -> Result<Quarter> {
         }
     };
     let parse = |s: &str| {
-        s.parse::<BigInt>()
+        s.parse::<Quarter>()
             .map_err(|_| Error::new(path, "invalid rational number"))
     };
     if text.len() > 128 {
         return Err(Error::new(path, "rational number exceeds 128 characters"));
     }
     if let Some((n, d)) = text.split_once('/') {
-        let d = parse(d)?;
-        if d <= BigInt::zero() {
+        if parse(d)? <= Quarter::zero() {
             return Err(Error::new(path, "expected a positive denominator"));
         }
-        return Ok(Quarter::new(parse(n)?, d));
+        return format!("{n}/{d}")
+            .parse::<Quarter>()
+            .map_err(|_| Error::new(path, "invalid rational number"));
     }
     let (mantissa, exponent) = text
         .split_once(['e', 'E'])
@@ -90,11 +90,11 @@ pub(super) fn rational(value: &Value, path: &str) -> Result<Quarter> {
     let decimals = mantissa.split_once('.').map_or(0, |(_, d)| d.len());
     let n = parse(&mantissa.replace('.', ""))?;
     let power = i32::try_from(decimals).unwrap_or(128) - exponent;
-    let ten = BigInt::from(10);
+    let ten = Quarter::from_integer(10.into());
     Ok(if power >= 0 {
-        Quarter::new(n, ten.pow(power.unsigned_abs()))
+        n / ten.pow(power.unsigned_abs())
     } else {
-        Quarter::from_integer(n * ten.pow(power.unsigned_abs()))
+        n * ten.pow(power.unsigned_abs())
     })
 }
 

@@ -3694,7 +3694,6 @@ name = "riffra-score"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "num-bigint",
  "num-rational",
  "num-traits",
  "riffra-api",
