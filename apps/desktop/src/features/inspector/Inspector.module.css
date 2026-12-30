@@ -71,7 +71,7 @@ button.identityTile[aria-expanded='true'] {
 
 .identityName:focus-visible {
   background: var(--color-bg-panel);
-  border-color: var(--color-accent);
+  border-color: var(--color-border-focus);
   outline: none;
 }
 
@@ -168,7 +168,7 @@ button.identityTile[aria-expanded='true'] {
 
 .inlineField:focus-within,
 .splitControl:focus-within {
-  border-color: color-mix(in srgb, var(--color-accent) 70%, transparent);
+  border-color: var(--color-border-focus);
   outline: none;
 }
 

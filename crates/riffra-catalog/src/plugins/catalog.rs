@@ -352,9 +352,10 @@ fn load_fingerprints(data_root: &Path) -> BTreeMap<String, String> {
     }
 }
 
-/// Reuses validation results for plugins whose discovered path, filesystem timestamp, and
-/// content fingerprint are unchanged. Discovery still runs on every explicit scan, while the
-/// expensive isolated instance load is reserved for new or changed bundles.
+/// Reuses successful validation results for plugins whose discovered path, filesystem timestamp,
+/// and content fingerprint are unchanged. Discovery still runs on every explicit scan, while the
+/// expensive isolated instance load is reserved for new or changed bundles and for plugins that
+/// did not validate, whose failure may have been temporary.
 pub fn reuse_cached_scan_results(
     data_root: &Path,
     report: &mut ScanReport,
@@ -381,14 +382,9 @@ pub fn reuse_cached_scan_results(
             candidate.path == plugin.path
                 && plugin.modified_at_ms.is_some()
                 && candidate.modified_at_ms == plugin.modified_at_ms
-                && candidate.scan_state != PluginScanState::Discovered
-                && (candidate.identifier.is_some()
-                    || candidate.scan_state != PluginScanState::Validated)
-                && (candidate.role.is_some()
-                    || matches!(
-                        candidate.scan_state,
-                        PluginScanState::Failed | PluginScanState::Quarantined
-                    ))
+                && candidate.scan_state == PluginScanState::Validated
+                && candidate.identifier.is_some()
+                && candidate.role.is_some()
         }) else {
             continue;
         };
@@ -1175,16 +1171,20 @@ mod tests {
         );
         assert_eq!(discovered.plugins[0].scan_state, PluginScanState::Validated);
 
-        let mut without_identifier = cached;
+        let mut without_identifier = cached.clone();
         without_identifier.plugins[0].identifier = None;
-        save(&root, &without_identifier).unwrap();
-        discovered.plugins[0].scan_state = PluginScanState::Discovered;
-        discovered.plugins[0].identifier = None;
-        reuse_cached_scan_results(&root, &mut discovered, &stored);
-        assert_eq!(
-            discovered.plugins[0].scan_state,
-            PluginScanState::Discovered
-        );
+        let mut quarantined = cached;
+        quarantined.plugins[0].scan_state = PluginScanState::Quarantined;
+        for unusable in [without_identifier, quarantined] {
+            save(&root, &unusable).unwrap();
+            discovered.plugins[0].scan_state = PluginScanState::Discovered;
+            discovered.plugins[0].identifier = None;
+            reuse_cached_scan_results(&root, &mut discovered, &stored);
+            assert_eq!(
+                discovered.plugins[0].scan_state,
+                PluginScanState::Discovered
+            );
+        }
         let _ = fs::remove_dir_all(root);
     }
 
