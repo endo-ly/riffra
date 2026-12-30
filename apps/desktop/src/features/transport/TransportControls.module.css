@@ -179,7 +179,7 @@
 
 .tempo:focus-within,
 .timebase select:focus-visible {
-  border-color: color-mix(in srgb, var(--color-accent) 60%, transparent);
+  border-color: var(--color-border-focus);
 }
 
 @media (max-width: 1380px) {
