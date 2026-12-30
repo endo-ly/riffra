@@ -275,15 +275,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "trackMix"
+            },
             "trackId": {
               "$ref": "#/$defs/TrackId"
             },
             "parameter": {
               "$ref": "#/$defs/TrackMixParameter"
-            },
-            "kind": {
-              "type": "string",
-              "const": "trackMix"
             }
           },
           "required": [
@@ -296,15 +296,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "busMix"
+            },
             "busId": {
               "type": "string"
             },
             "parameter": {
               "$ref": "#/$defs/BusMixParameter"
-            },
-            "kind": {
-              "type": "string",
-              "const": "busMix"
             }
           },
           "required": [
@@ -330,12 +330,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "sendId": {
-              "$ref": "#/$defs/SendId"
-            },
             "kind": {
               "type": "string",
               "const": "sendLevel"
+            },
+            "sendId": {
+              "$ref": "#/$defs/SendId"
             }
           },
           "required": [
@@ -347,12 +347,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "sidechainSendId": {
-              "$ref": "#/$defs/SidechainSendId"
-            },
             "kind": {
               "type": "string",
               "const": "sidechainSendLevel"
+            },
+            "sidechainSendId": {
+              "$ref": "#/$defs/SidechainSendId"
             }
           },
           "required": [
@@ -364,15 +364,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "deviceParameter"
+            },
             "deviceId": {
               "$ref": "#/$defs/DeviceId"
             },
             "parameterId": {
               "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "const": "deviceParameter"
             }
           },
           "required": [
@@ -431,12 +431,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "id": {
-              "$ref": "#/$defs/TrackId"
-            },
             "kind": {
               "type": "string",
               "const": "track"
+            },
+            "id": {
+              "$ref": "#/$defs/TrackId"
             }
           },
           "required": [
@@ -449,12 +449,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "id": {
-              "$ref": "#/$defs/TrackId"
-            },
             "kind": {
               "type": "string",
               "const": "trackSource"
+            },
+            "id": {
+              "$ref": "#/$defs/TrackId"
             }
           },
           "required": [
@@ -467,13 +467,13 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
             "kind": {
               "type": "string",
               "const": "bus"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
@@ -498,12 +498,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "deviceId": {
-              "$ref": "#/$defs/DeviceId"
-            },
             "kind": {
               "type": "string",
               "const": "effectInput"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
             }
           },
           "required": [
@@ -516,12 +516,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "deviceId": {
-              "$ref": "#/$defs/DeviceId"
-            },
             "kind": {
               "type": "string",
               "const": "effectOutput"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
             }
           },
           "required": [
@@ -574,12 +574,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "id": {
-              "$ref": "#/$defs/TrackId"
-            },
             "kind": {
               "type": "string",
               "const": "track"
+            },
+            "id": {
+              "$ref": "#/$defs/TrackId"
             }
           },
           "required": [
@@ -591,12 +591,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "id": {
-              "type": "string"
-            },
             "kind": {
               "type": "string",
               "const": "bus"
+            },
+            "id": {
+              "type": "string"
             }
           },
           "required": [
@@ -678,14 +678,14 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "seekTimeline"
+            },
             "tick": {
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "seekTimeline"
             }
           },
           "required": [
@@ -723,6 +723,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "setLiveMidiTarget"
+            },
             "trackId": {
               "anyOf": [
                 {
@@ -732,10 +736,6 @@
                   "type": "null"
                 }
               ]
-            },
-            "type": {
-              "type": "string",
-              "const": "setLiveMidiTarget"
             }
           },
           "required": [
@@ -747,6 +747,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "sendTrackMidi"
+            },
             "trackId": {
               "$ref": "#/$defs/TrackId"
             },
@@ -758,10 +762,6 @@
                 "minimum": 0,
                 "maximum": 255
               }
-            },
-            "type": {
-              "type": "string",
-              "const": "sendTrackMidi"
             }
           },
           "required": [
@@ -774,12 +774,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "trackId": {
-              "$ref": "#/$defs/TrackId"
-            },
             "type": {
               "type": "string",
               "const": "panicTrackMidi"
+            },
+            "trackId": {
+              "$ref": "#/$defs/TrackId"
             }
           },
           "required": [
@@ -791,13 +791,13 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "gainDb": {
-              "type": "number",
-              "format": "double"
-            },
             "type": {
               "type": "string",
               "const": "previewMasterGainDb"
+            },
+            "gainDb": {
+              "type": "number",
+              "format": "double"
             }
           },
           "required": [
@@ -809,6 +809,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "previewChannelMix"
+            },
             "owner": {
               "$ref": "#/$defs/EffectOwner"
             },
@@ -825,10 +829,6 @@
                 "null"
               ],
               "format": "double"
-            },
-            "type": {
-              "type": "string",
-              "const": "previewChannelMix"
             }
           },
           "required": [
@@ -842,16 +842,16 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "previewSendLevel"
+            },
             "sendId": {
               "type": "string"
             },
             "levelDb": {
               "type": "number",
               "format": "double"
-            },
-            "type": {
-              "type": "string",
-              "const": "previewSendLevel"
             }
           },
           "required": [
@@ -864,6 +864,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "previewAutomationValue"
+            },
             "target": {
               "$ref": "#/$defs/AutomationTarget"
             },
@@ -878,10 +882,6 @@
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "previewAutomationValue"
             }
           },
           "required": [
@@ -895,6 +895,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "setInternalEffectPreviewParams"
+            },
             "owner": {
               "$ref": "#/$defs/EffectOwner"
             },
@@ -907,10 +911,6 @@
                 "type": "number",
                 "format": "double"
               }
-            },
-            "type": {
-              "type": "string",
-              "const": "setInternalEffectPreviewParams"
             }
           },
           "required": [
@@ -924,6 +924,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "previewDeviceParameter"
+            },
             "owner": {
               "$ref": "#/$defs/EffectOwner"
             },
@@ -938,10 +942,6 @@
             "value": {
               "type": "number",
               "format": "float"
-            },
-            "type": {
-              "type": "string",
-              "const": "previewDeviceParameter"
             }
           },
           "required": [
@@ -956,6 +956,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "openPluginEditor"
+            },
             "projectId": {
               "type": "string"
             },
@@ -974,10 +978,6 @@
                   "type": "null"
                 }
               ]
-            },
-            "type": {
-              "type": "string",
-              "const": "openPluginEditor"
             }
           },
           "required": [
@@ -992,14 +992,14 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "closePluginEditor"
+            },
             "timeoutMs": {
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "closePluginEditor"
             }
           },
           "required": [
@@ -1011,6 +1011,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "openRigEditor"
+            },
             "deviceId": {
               "$ref": "#/$defs/DeviceId"
             },
@@ -1023,10 +1027,6 @@
                   "type": "null"
                 }
               ]
-            },
-            "type": {
-              "type": "string",
-              "const": "openRigEditor"
             }
           },
           "required": [
@@ -1039,14 +1039,14 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "closeRigEditor"
+            },
             "timeoutMs": {
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "closeRigEditor"
             }
           },
           "required": [
@@ -1058,6 +1058,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "previewSample"
+            },
             "path": {
               "type": "string"
             },
@@ -1080,10 +1084,6 @@
             },
             "loop": {
               "type": "boolean"
-            },
-            "type": {
-              "type": "string",
-              "const": "previewSample"
             }
           },
           "required": [
@@ -1099,6 +1099,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "previewInstrument"
+            },
             "definitionJson": {
               "type": "string"
             },
@@ -1107,10 +1111,6 @@
             },
             "preview": {
               "$ref": "#/$defs/InstrumentPreviewDefinition"
-            },
-            "type": {
-              "type": "string",
-              "const": "previewInstrument"
             }
           },
           "required": [
@@ -1150,6 +1150,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "openPluginAudition"
+            },
             "path": {
               "type": "string"
             },
@@ -1162,10 +1166,6 @@
                   "type": "null"
                 }
               ]
-            },
-            "type": {
-              "type": "string",
-              "const": "openPluginAudition"
             }
           },
           "required": [
@@ -1178,6 +1178,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "startTakeComparison"
+            },
             "rawPath": {
               "type": "string"
             },
@@ -1203,10 +1207,6 @@
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "startTakeComparison"
             }
           },
           "required": [
@@ -1223,12 +1223,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "variant": {
-              "$ref": "#/$defs/TakeComparisonVariant"
-            },
             "type": {
               "type": "string",
               "const": "switchTakeComparisonVariant"
+            },
+            "variant": {
+              "$ref": "#/$defs/TakeComparisonVariant"
             }
           },
           "required": [
@@ -1253,6 +1253,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "startArrangeRecording"
+            },
             "directory": {
               "type": "string"
             },
@@ -1261,10 +1265,6 @@
               "format": "uint8",
               "minimum": 0,
               "maximum": 255
-            },
-            "type": {
-              "type": "string",
-              "const": "startArrangeRecording"
             }
           },
           "required": [
@@ -1290,6 +1290,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "openOutputTap"
+            },
             "silenceDevice": {
               "type": "boolean"
             },
@@ -1297,10 +1301,6 @@
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "openOutputTap"
             }
           },
           "required": [
@@ -1595,6 +1595,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "vst3"
+            },
             "id": {
               "$ref": "#/$defs/DeviceId"
             },
@@ -1609,10 +1613,6 @@
             },
             "state": {
               "$ref": "#/$defs/GraphPluginState"
-            },
-            "type": {
-              "type": "string",
-              "const": "vst3"
             }
           },
           "required": [
@@ -1627,6 +1627,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "internal"
+            },
             "id": {
               "$ref": "#/$defs/DeviceId"
             },
@@ -1643,10 +1647,6 @@
                 "format": "double"
               },
               "description": "Physical values in catalog index order."
-            },
-            "type": {
-              "type": "string",
-              "const": "internal"
             }
           },
           "required": [
@@ -1675,6 +1675,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "vst3"
+            },
             "id": {
               "$ref": "#/$defs/DeviceId"
             },
@@ -1695,10 +1699,6 @@
             },
             "playsOwnScore": {
               "type": "boolean"
-            },
-            "type": {
-              "type": "string",
-              "const": "vst3"
             }
           },
           "required": [
@@ -1715,6 +1715,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "internal"
+            },
             "id": {
               "$ref": "#/$defs/DeviceId"
             },
@@ -1726,10 +1730,6 @@
             },
             "midi": {
               "$ref": "#/$defs/InstrumentMidiSettings"
-            },
-            "type": {
-              "type": "string",
-              "const": "internal"
             }
           },
           "required": [
@@ -2265,12 +2265,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "down": {
-              "type": "boolean"
-            },
             "type": {
               "type": "string",
               "const": "sustainPedal"
+            },
+            "down": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -2282,13 +2282,13 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "value": {
-              "type": "number",
-              "format": "float"
-            },
             "type": {
               "type": "string",
               "const": "pitchBend"
+            },
+            "value": {
+              "type": "number",
+              "format": "float"
             }
           },
           "required": [
@@ -2300,31 +2300,13 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "value": {
-              "type": "number",
-              "format": "float"
-            },
             "type": {
               "type": "string",
               "const": "modWheel"
-            }
-          },
-          "required": [
-            "type",
-            "value"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
+            },
             "value": {
               "type": "number",
               "format": "float"
-            },
-            "type": {
-              "type": "string",
-              "const": "aftertouch"
             }
           },
           "required": [
@@ -2336,16 +2318,34 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "aftertouch"
+            },
+            "value": {
+              "type": "number",
+              "format": "float"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "parameterChange"
+            },
             "parameter": {
               "type": "string"
             },
             "nativeValue": {
               "type": "number",
               "format": "float"
-            },
-            "type": {
-              "type": "string",
-              "const": "parameterChange"
             }
           },
           "required": [
@@ -2358,6 +2358,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "parameterRamp"
+            },
             "parameter": {
               "type": "string"
             },
@@ -2373,10 +2377,6 @@
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "parameterRamp"
             }
           },
           "required": [
@@ -2391,6 +2391,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "keySwitch"
+            },
             "note": {
               "type": "integer",
               "format": "uint8",
@@ -2402,10 +2406,6 @@
             },
             "down": {
               "type": "boolean"
-            },
-            "type": {
-              "type": "string",
-              "const": "keySwitch"
             }
           },
           "required": [
@@ -2419,6 +2419,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "controlChange"
+            },
             "number": {
               "type": "integer",
               "format": "uint8",
@@ -2430,10 +2434,6 @@
               "format": "uint8",
               "minimum": 0,
               "maximum": 255
-            },
-            "type": {
-              "type": "string",
-              "const": "controlChange"
             }
           },
           "required": [
@@ -2817,12 +2817,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "muted": {
-              "type": "boolean"
-            },
             "type": {
               "type": "string",
               "const": "setEmergencyMute"
+            },
+            "muted": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -2834,12 +2834,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "active": {
-              "type": "boolean"
-            },
             "type": {
               "type": "string",
               "const": "setFeedbackProtection"
+            },
+            "active": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -2864,12 +2864,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "active": {
-              "type": "boolean"
-            },
             "type": {
               "type": "string",
               "const": "setEngineTransitionMute"
+            },
+            "active": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -2894,6 +2894,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "setAudioDriver"
+            },
             "driver": {
               "type": "string"
             },
@@ -2929,10 +2933,6 @@
               ],
               "format": "uint32",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "setAudioDriver"
             }
           },
           "required": [
@@ -3010,6 +3010,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "renderTimelineOffline"
+            },
             "protocolVersion": {
               "type": "integer",
               "format": "uint32",
@@ -3017,10 +3021,6 @@
             },
             "request": {
               "$ref": "#/$defs/OfflineRenderRequest"
-            },
-            "type": {
-              "type": "string",
-              "const": "renderTimelineOffline"
             }
           },
           "required": [
@@ -3038,12 +3038,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "destination": {
-              "type": "string"
-            },
             "kind": {
               "type": "string",
               "const": "mixdown"
+            },
+            "destination": {
+              "type": "string"
             }
           },
           "required": [
@@ -3055,6 +3055,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "capture"
+            },
             "outputs": {
               "type": "array",
               "items": {
@@ -3066,10 +3070,6 @@
               "items": {
                 "$ref": "#/$defs/OfflineGainReductionOutput"
               }
-            },
-            "kind": {
-              "type": "string",
-              "const": "capture"
             }
           },
           "required": [
@@ -3160,6 +3160,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "range"
+            },
             "start": {
               "type": "integer",
               "format": "uint8",
@@ -3171,10 +3175,6 @@
               "format": "uint8",
               "minimum": 0,
               "maximum": 255
-            },
-            "type": {
-              "type": "string",
-              "const": "range"
             }
           },
           "required": [
@@ -3187,6 +3187,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "set"
+            },
             "notes": {
               "type": "array",
               "items": {
@@ -3195,10 +3199,6 @@
                 "minimum": 0,
                 "maximum": 255
               }
-            },
-            "type": {
-              "type": "string",
-              "const": "set"
             }
           },
           "required": [
@@ -3321,6 +3321,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "pluginScanResult"
+            },
             "path": {
               "type": "string"
             },
@@ -3343,10 +3347,6 @@
             "scanDurationMs": {
               "type": "number",
               "format": "double"
-            },
-            "type": {
-              "type": "string",
-              "const": "pluginScanResult"
             }
           },
           "required": [
@@ -3363,6 +3363,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "pluginScanError"
+            },
             "kind": {
               "type": "string"
             },
@@ -3377,10 +3381,6 @@
             },
             "details": {
               "$ref": "#/$defs/PluginScanErrorDetails"
-            },
-            "type": {
-              "type": "string",
-              "const": "pluginScanError"
             }
           },
           "required": [
@@ -3396,6 +3396,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "pluginLoadTestResult"
+            },
             "path": {
               "type": "string"
             },
@@ -3408,10 +3412,6 @@
             "durationMs": {
               "type": "number",
               "format": "double"
-            },
-            "type": {
-              "type": "string",
-              "const": "pluginLoadTestResult"
             }
           },
           "required": [
@@ -3426,15 +3426,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "pluginSidechainCapability"
+            },
             "path": {
               "type": "string"
             },
             "sidechain": {
               "$ref": "#/$defs/WireDeviceSidechainCapability"
-            },
-            "type": {
-              "type": "string",
-              "const": "pluginSidechainCapability"
             }
           },
           "required": [
@@ -3447,6 +3447,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "pluginParameters"
+            },
             "path": {
               "type": "string"
             },
@@ -3477,10 +3481,6 @@
                   "$ref": "#/$defs/PluginParameterDisplayConversion"
                 }
               }
-            },
-            "type": {
-              "type": "string",
-              "const": "pluginParameters"
             }
           },
           "required": [
@@ -3581,6 +3581,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "audioDeviceProbe"
+            },
             "drivers": {
               "type": "array",
               "items": {
@@ -3599,10 +3603,6 @@
               "type": "integer",
               "format": "uint32",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "audioDeviceProbe"
             }
           },
           "required": [
@@ -3617,6 +3617,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "deviceChannels"
+            },
             "driver": {
               "type": "string"
             },
@@ -3637,10 +3641,6 @@
               "items": {
                 "$ref": "#/$defs/AudioChannelInfo"
               }
-            },
-            "type": {
-              "type": "string",
-              "const": "deviceChannels"
             }
           },
           "required": [
@@ -3690,12 +3690,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "snapshot": {
-              "$ref": "#/$defs/TimelineSnapshot"
-            },
             "type": {
               "type": "string",
               "const": "prepareTimelineSnapshot"
+            },
+            "snapshot": {
+              "$ref": "#/$defs/TimelineSnapshot"
             }
           },
           "required": [
@@ -3733,14 +3733,14 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "waitForTimelineIdle"
+            },
             "timeoutMs": {
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "waitForTimelineIdle"
             }
           },
           "required": [
@@ -3752,12 +3752,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "projection": {
-              "$ref": "#/$defs/RigProjection"
-            },
             "type": {
               "type": "string",
               "const": "openRig"
+            },
+            "projection": {
+              "$ref": "#/$defs/RigProjection"
             }
           },
           "required": [
@@ -3800,36 +3800,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "owner": {
-              "$ref": "#/$defs/EffectOwner"
-            },
-            "deviceId": {
-              "$ref": "#/$defs/DeviceId"
-            },
             "type": {
               "type": "string",
               "const": "getDeviceStatus"
-            }
-          },
-          "required": [
-            "type",
-            "owner",
-            "deviceId"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
+            },
             "owner": {
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
               "$ref": "#/$defs/DeviceId"
-            },
-            "type": {
-              "type": "string",
-              "const": "getDeviceParameters"
             }
           },
           "required": [
@@ -3842,6 +3821,31 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "getDeviceParameters"
+            },
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "getDeviceParameterValueForText"
+            },
             "owner": {
               "$ref": "#/$defs/EffectOwner"
             },
@@ -3857,10 +3861,6 @@
             "nearest": {
               "type": "boolean",
               "description": "Resolves numeric display text to the closest reachable value."
-            },
-            "type": {
-              "type": "string",
-              "const": "getDeviceParameterValueForText"
             }
           },
           "required": [
@@ -3876,6 +3876,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "getDeviceParameterDisplayValue"
+            },
             "owner": {
               "$ref": "#/$defs/EffectOwner"
             },
@@ -3890,10 +3894,6 @@
             "value": {
               "type": "number",
               "format": "float"
-            },
-            "type": {
-              "type": "string",
-              "const": "getDeviceParameterDisplayValue"
             }
           },
           "required": [
@@ -3908,15 +3908,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "getDevicePrograms"
+            },
             "owner": {
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
               "$ref": "#/$defs/DeviceId"
-            },
-            "type": {
-              "type": "string",
-              "const": "getDevicePrograms"
             }
           },
           "required": [
@@ -3929,15 +3929,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "getPluginState"
+            },
             "owner": {
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
               "$ref": "#/$defs/DeviceId"
-            },
-            "type": {
-              "type": "string",
-              "const": "getPluginState"
             }
           },
           "required": [
@@ -3955,6 +3955,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "offlineRenderComplete"
+            },
             "frames": {
               "type": "integer",
               "format": "uint64",
@@ -3970,10 +3974,6 @@
               "items": {
                 "type": "string"
               }
-            },
-            "type": {
-              "type": "string",
-              "const": "offlineRenderComplete"
             }
           },
           "required": [
@@ -3987,6 +3987,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "error"
+            },
             "kind": {
               "type": "string"
             },
@@ -3998,10 +4002,6 @@
             },
             "details": {
               "description": "Kind-specific diagnostic values."
-            },
-            "type": {
-              "type": "string",
-              "const": "error"
             }
           },
           "required": [
@@ -4304,6 +4304,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "timelineLoadProgress"
+            },
             "requestId": {
               "type": "integer",
               "format": "uint64",
@@ -4311,10 +4315,6 @@
             },
             "progress": {
               "$ref": "#/$defs/RuntimeLoadStep"
-            },
-            "type": {
-              "type": "string",
-              "const": "timelineLoadProgress"
             }
           },
           "required": [
@@ -4327,6 +4327,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "ready"
+            },
             "protocolVersion": {
               "type": "integer",
               "format": "uint32",
@@ -4334,10 +4338,6 @@
             },
             "status": {
               "$ref": "#/$defs/WireAudioStatus"
-            },
-            "type": {
-              "type": "string",
-              "const": "ready"
             }
           },
           "required": [
@@ -4351,6 +4351,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "audioStatus"
+            },
             "state": {
               "$ref": "#/$defs/WireAudioState"
             },
@@ -4512,10 +4516,6 @@
             },
             "diagnostics": {
               "$ref": "#/$defs/WireAudioDiagnostics"
-            },
-            "type": {
-              "type": "string",
-              "const": "audioStatus"
             }
           },
           "required": [
@@ -4556,6 +4556,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "audioMeters"
+            },
             "projectId": {
               "type": [
                 "string",
@@ -4614,10 +4618,6 @@
               "items": {
                 "$ref": "#/$defs/BusAudioMeter"
               }
-            },
-            "type": {
-              "type": "string",
-              "const": "audioMeters"
             }
           },
           "required": [
@@ -4641,6 +4641,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "transportStatus"
+            },
             "state": {
               "$ref": "#/$defs/WireTransportState"
             },
@@ -4714,10 +4718,6 @@
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "transportStatus"
             }
           },
           "required": [
@@ -4742,6 +4742,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "recordingComplete"
+            },
             "directory": {
               "type": "string"
             },
@@ -4753,10 +4757,6 @@
                 "string",
                 "null"
               ]
-            },
-            "type": {
-              "type": "string",
-              "const": "recordingComplete"
             }
           },
           "required": [
@@ -4770,6 +4770,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "pluginStateObserved"
+            },
             "target": {
               "$ref": "#/$defs/WirePluginObservationTarget"
             },
@@ -4797,10 +4801,6 @@
                 "string",
                 "null"
               ]
-            },
-            "type": {
-              "type": "string",
-              "const": "pluginStateObserved"
             }
           },
           "required": [
@@ -4818,6 +4818,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "fault"
+            },
             "kind": {
               "type": "string"
             },
@@ -4829,10 +4833,6 @@
             },
             "details": {
               "description": "Kind-specific diagnostic values."
-            },
-            "type": {
-              "type": "string",
-              "const": "fault"
             }
           },
           "required": [
@@ -4848,6 +4848,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "outputBlock"
+            },
             "sampleRate": {
               "type": "integer",
               "format": "uint32",
@@ -4870,10 +4874,6 @@
             },
             "samples": {
               "type": "string"
-            },
-            "type": {
-              "type": "string",
-              "const": "outputBlock"
             }
           },
           "required": [
@@ -4895,6 +4895,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "response"
+            },
             "requestId": {
               "type": "integer",
               "format": "uint64",
@@ -4902,10 +4906,6 @@
             },
             "response": {
               "$ref": "#/$defs/SidecarResponse"
-            },
-            "kind": {
-              "type": "string",
-              "const": "response"
             }
           },
           "required": [
@@ -4919,6 +4919,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "error"
+            },
             "requestId": {
               "type": "integer",
               "format": "uint64",
@@ -4926,10 +4930,6 @@
             },
             "error": {
               "$ref": "#/$defs/SidecarError"
-            },
-            "kind": {
-              "type": "string",
-              "const": "error"
             }
           },
           "required": [
@@ -4943,12 +4943,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "event": {
-              "$ref": "#/$defs/SidecarEvent"
-            },
             "kind": {
               "type": "string",
               "const": "event"
+            },
+            "event": {
+              "$ref": "#/$defs/SidecarEvent"
             }
           },
           "required": [
@@ -4966,6 +4966,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "audioStatus"
+            },
             "state": {
               "$ref": "#/$defs/WireAudioState"
             },
@@ -5127,10 +5131,6 @@
             },
             "diagnostics": {
               "$ref": "#/$defs/WireAudioDiagnostics"
-            },
-            "type": {
-              "type": "string",
-              "const": "audioStatus"
             }
           },
           "required": [
@@ -5171,14 +5171,14 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "transportAccepted"
+            },
             "commandSequence": {
               "type": "integer",
               "format": "uint64",
               "minimum": 0
-            },
-            "type": {
-              "type": "string",
-              "const": "transportAccepted"
             }
           },
           "required": [
@@ -5269,6 +5269,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "deviceStatus"
+            },
             "name": {
               "type": "string"
             },
@@ -5282,10 +5286,6 @@
             },
             "capabilities": {
               "$ref": "#/$defs/WireDeviceCapabilities"
-            },
-            "type": {
-              "type": "string",
-              "const": "deviceStatus"
             }
           },
           "required": [
@@ -5300,15 +5300,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "deviceParameters"
+            },
             "parameters": {
               "type": "array",
               "items": {
                 "$ref": "#/$defs/WireDeviceParameter"
               }
-            },
-            "type": {
-              "type": "string",
-              "const": "deviceParameters"
             }
           },
           "required": [
@@ -5320,6 +5320,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "devicePrograms"
+            },
             "currentIndex": {
               "type": [
                 "integer",
@@ -5334,10 +5338,6 @@
               "items": {
                 "$ref": "#/$defs/WireDeviceProgram"
               }
-            },
-            "type": {
-              "type": "string",
-              "const": "devicePrograms"
             }
           },
           "required": [
@@ -5350,6 +5350,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "type": "string",
+              "const": "pluginState"
+            },
             "state": {
               "$ref": "#/$defs/WirePluginState"
             },
@@ -5358,10 +5362,6 @@
               "format": "uint64",
               "minimum": 0,
               "description": "Latest edit token of the rack when the state was captured."
-            },
-            "type": {
-              "type": "string",
-              "const": "pluginState"
             }
           },
           "required": [
@@ -6050,6 +6050,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "scope": {
+              "type": "string",
+              "const": "timeline"
+            },
             "projectId": {
               "type": "string"
             },
@@ -6058,10 +6062,6 @@
             },
             "deviceId": {
               "$ref": "#/$defs/DeviceId"
-            },
-            "scope": {
-              "type": "string",
-              "const": "timeline"
             }
           },
           "required": [
@@ -6075,15 +6075,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "scope": {
+              "type": "string",
+              "const": "rig"
+            },
             "rigId": {
               "type": "string"
             },
             "deviceId": {
               "$ref": "#/$defs/DeviceId"
-            },
-            "scope": {
-              "type": "string",
-              "const": "rig"
             }
           },
           "required": [
