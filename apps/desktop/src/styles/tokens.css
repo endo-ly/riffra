@@ -20,6 +20,7 @@
   --color-border-subtle: #252c35;
   --color-border-default: #303943;
   --color-border-strong: #394550;
+  --color-border-focus: color-mix(in srgb, var(--color-accent) 70%, transparent);
 
   /* Text roles */
   --color-text-primary: #dbe8ec;

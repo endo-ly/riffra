@@ -65,7 +65,7 @@
 }
 
 .numberWell:focus-within {
-  border-color: color-mix(in srgb, var(--color-accent) 70%, transparent);
+  border-color: var(--color-border-focus);
 }
 
 .numberWell input {
