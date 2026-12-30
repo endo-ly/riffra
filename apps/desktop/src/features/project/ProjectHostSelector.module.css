@@ -166,7 +166,7 @@
 .nameInput:focus-visible {
   outline: 0;
   background: var(--color-bg-panel);
-  border-color: color-mix(in srgb, var(--color-accent) 60%, transparent);
+  border-color: var(--color-border-focus);
 }
 
 .nameInput::placeholder {
@@ -263,7 +263,7 @@
 }
 
 .search:focus-within {
-  border-color: color-mix(in srgb, var(--color-accent) 60%, transparent);
+  border-color: var(--color-border-focus);
 }
 
 .search svg {
