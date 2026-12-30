@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.1",
-    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
     "@fontsource/noto-music": "^5.3.2"
   }
 }
